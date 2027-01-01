@@ -11,8 +11,6 @@ module tb_pc9821_l1_counters;
   // ==== DUT ====
 
   localparam integer SET_BITS = 5;
-  localparam [2:0]   S_FILL   = 3'd3;
-  localparam [2:0]   S_LOOKUP = 3'd2;
   localparam integer WARM_D   = 8;
   localparam integer WARM_I   = 12;
   localparam integer STREAM   = 16;
@@ -101,31 +99,31 @@ module tb_pc9821_l1_counters;
 
   // ==== STIMULUS ====
 
-  integer n_fill_entry = 0, n_fill_launch = 0;
-  integer n_ifill_entry = 0, n_ifill_launch = 0;
-  integer n_iunc_fill = 0, n_iunc_launch = 0;
+  integer n_fill_launch = 0, n_dbypass_launch = 0, n_dwr_launch = 0;
+  integer n_ifill_launch = 0, n_iunc_launch = 0;
   integer n_lookup_d = 0, n_lookup_i = 0;
-  reg [2:0] d_state_d = 3'd0, i_state_d = 3'd0;
-
-  wire d_lookup_now = (dcache.state == S_LOOKUP) && (d_state_d != S_LOOKUP) &&
-                      dcache.req_valid_r && !dcache.req_uncacheable_r;
-  wire i_lookup_now = (icache.state == S_LOOKUP) && (i_state_d != S_LOOKUP) &&
-                      !icache.req_uncacheable_r;
+  reg     i_req_unc_q = 1'b0;
 
   always @(posedge clk) begin
-    d_state_d <= dcache.state;
-    i_state_d <= icache.state;
-    if (d_lookup_now) n_lookup_d <= n_lookup_d + 1;
-    if (i_lookup_now) n_lookup_i <= n_lookup_i + 1;
-    if (dcache.state == S_FILL && d_state_d != S_FILL) n_fill_entry <= n_fill_entry + 1;
-    if (icache.state == S_FILL && i_state_d != S_FILL) begin
-      if (icache.fill_uncached_r) n_iunc_fill <= n_iunc_fill + 1;
-      else                        n_ifill_entry <= n_ifill_entry + 1;
-    end
-    if (d_mem_valid && d_mem_ready && (d_mem_burst == 8'd4)) n_fill_launch  <= n_fill_launch  + 1;
-    if (i_mem_valid && i_mem_ready && (i_mem_burst == 8'd4)) begin
-      if (icache.req_uncacheable_r) n_iunc_launch  <= n_iunc_launch  + 1;
-      else                          n_ifill_launch <= n_ifill_launch + 1;
+    if (reset) begin
+      i_req_unc_q <= 1'b0;
+    end else begin
+      if (d_cpu_valid && d_cpu_ready && !d_cpu_uncacheable &&
+          !(d_cpu_write && (d_cpu_addr >= 32'h000C_0000) && (d_cpu_addr < 32'h0010_0000)))
+        n_lookup_d <= n_lookup_d + 1;
+      if (i_cpu_valid && i_cpu_ready) begin
+        i_req_unc_q <= !i_cache_enable;
+        if (i_cache_enable) n_lookup_i <= n_lookup_i + 1;
+      end
+      if (d_mem_valid && d_mem_ready) begin
+        if (d_mem_write)             n_dwr_launch     <= n_dwr_launch     + 1;
+        else if (d_mem_burst == 8'd4) n_fill_launch   <= n_fill_launch    + 1;
+        else                          n_dbypass_launch <= n_dbypass_launch + 1;
+      end
+      if (i_mem_valid && i_mem_ready && (i_mem_burst == 8'd4)) begin
+        if (i_req_unc_q) n_iunc_launch  <= n_iunc_launch  + 1;
+        else             n_ifill_launch <= n_ifill_launch + 1;
+      end
     end
   end
 
@@ -176,7 +174,7 @@ module tb_pc9821_l1_counters;
   // ==== CHECKS ====
 
   initial begin
-    integer dl0, dm0, il0, im0, fe0, fl0, ife0, ifl0, iu0, iul0, k;
+    integer dl0, il0, fl0, db0, dw0, ifl0, iul0, k;
     reset = 1'b1;
     settle(4);
     reset = 1'b0;
@@ -184,90 +182,87 @@ module tb_pc9821_l1_counters;
     k = 0;
     while (!(d_cpu_ready && i_cpu_ready) && k < 400) begin @(negedge clk); k = k + 1; end
     if (!(d_cpu_ready && i_cpu_ready))
-      $fatal(1, "the caches never left S_RESET_INIT");
-    if (n_lookup_d != 0 || n_fill_entry != 0 || n_lookup_i != 0 || n_ifill_entry != 0)
+      $fatal(1, "the caches never left reset init");
+    if (n_lookup_d != 0 || n_fill_launch != 0 || n_lookup_i != 0 || n_ifill_launch != 0)
       $fatal(1, "a lookup or a miss was counted before any access was issued");
 
-    dl0 = n_lookup_d; dm0 = n_fill_entry; fe0 = n_fill_entry; fl0 = n_fill_launch;
+    dl0 = n_lookup_d; fl0 = n_fill_launch;
     for (k = 0; k < WARM_D; k = k + 1) d_access(32'(k * 16), 1'b0, 1'b0, 1'b1);
-    if (n_lookup_d - dl0 != WARM_D || n_fill_entry - dm0 != WARM_D)
+    if (n_lookup_d - dl0 != WARM_D || n_fill_launch - fl0 != WARM_D)
       $fatal(1, "the D-cache's first pass over %0d cold lines made %0d lookups and %0d misses",
-             WARM_D, n_lookup_d - dl0, n_fill_entry - dm0);
-    dl0 = n_lookup_d; dm0 = n_fill_entry;
+             WARM_D, n_lookup_d - dl0, n_fill_launch - fl0);
+    dl0 = n_lookup_d; fl0 = n_fill_launch;
     for (k = 0; k < WARM_D; k = k + 1) d_access(32'(k * 16), 1'b0, 1'b0, 1'b1);
-    if (n_lookup_d - dl0 != WARM_D || n_fill_entry != dm0)
+    if (n_lookup_d - dl0 != WARM_D || n_fill_launch != fl0)
       $fatal(1, "re-reading the %0d warm lines made %0d lookups and %0d misses, want %0d and 0",
-             WARM_D, n_lookup_d - dl0, n_fill_entry - dm0, WARM_D);
+             WARM_D, n_lookup_d - dl0, n_fill_launch - fl0, WARM_D);
 
-    dl0 = n_lookup_d; dm0 = n_fill_entry;
+    dl0 = n_lookup_d; fl0 = n_fill_launch;
     for (k = 1; k <= STREAM; k = k + 1) d_access(32'(k * 32'h2000), 1'b0, 1'b0, 1'b1);
-    if (n_lookup_d - dl0 != STREAM || n_fill_entry - dm0 != STREAM)
+    if (n_lookup_d - dl0 != STREAM || n_fill_launch - fl0 != STREAM)
       $fatal(1, "the D-cache's miss stream made %0d lookups and %0d misses, want %0d and %0d",
-             n_lookup_d - dl0, n_fill_entry - dm0, STREAM, STREAM);
+             n_lookup_d - dl0, n_fill_launch - fl0, STREAM, STREAM);
 
-    if (n_fill_entry != WARM_D + STREAM)
-      $fatal(1, "the D-cache counted %0d misses for %0d", n_fill_entry, WARM_D + STREAM);
-    if (n_fill_launch != n_fill_entry)
-      $fatal(1, "the D-cache launched %0d 4-dword fill reads for %0d",
-             n_fill_launch, n_fill_entry);
+    if (n_fill_launch != WARM_D + STREAM)
+      $fatal(1, "the D-cache launched %0d 4-dword fill reads, want %0d",
+             n_fill_launch, WARM_D + STREAM);
     if (n_lookup_d != 2 * WARM_D + STREAM)
       $fatal(1, "the D-cache made %0d lookups, want %0d", n_lookup_d, 2 * WARM_D + STREAM);
 
-    dl0 = n_lookup_d; dm0 = n_fill_entry; fe0 = n_fill_entry; fl0 = n_fill_launch;
+    fl0 = n_fill_launch; db0 = n_dbypass_launch;
     d_access(32'h000A_0000, 1'b0, 1'b1, 1'b1);
-    if (n_fill_entry != fe0 || n_fill_launch != fl0)
-      $fatal(1, "an uncacheable D-cache read moved the miss counters by %0d fills/%0d fill launches",
-             n_fill_entry - fe0, n_fill_launch - fl0);
+    if (n_fill_launch != fl0 || (n_dbypass_launch - db0) != 1)
+      $fatal(1, "an uncacheable D-cache read launched %0d fills and %0d bypass reads, want 0 and 1",
+             n_fill_launch - fl0, n_dbypass_launch - db0);
 
-    dl0 = n_lookup_d; dm0 = n_fill_entry; fe0 = n_fill_entry; fl0 = n_fill_launch;
+    fl0 = n_fill_launch; dw0 = n_dwr_launch;
     d_access(PROTMEM, 1'b1, 1'b0, 1'b0);
-    if (n_fill_entry != fe0 || n_fill_launch != fl0)
-      $fatal(1, "a protection-fault write moved the miss counters by %0d fills/%0d fill launches",
-             n_fill_entry - fe0, n_fill_launch - fl0);
+    if (n_fill_launch != fl0 || n_dwr_launch != dw0)
+      $fatal(1, "a protection-fault write launched %0d fills and %0d mem writes, want 0 and 0",
+             n_fill_launch - fl0, n_dwr_launch - dw0);
 
-    il0 = n_lookup_i; im0 = n_ifill_entry; ife0 = n_ifill_entry; ifl0 = n_ifill_launch;
+    il0 = n_lookup_i; ifl0 = n_ifill_launch;
     for (k = 0; k < WARM_I; k = k + 1) i_access(32'(k * 16));
-    if (n_lookup_i - il0 != WARM_I || n_ifill_entry - im0 != WARM_I)
+    if (n_lookup_i - il0 != WARM_I || n_ifill_launch - ifl0 != WARM_I)
       $fatal(1, "the I-cache's first pass over %0d cold lines made %0d lookups and %0d misses",
-             WARM_I, n_lookup_i - il0, n_ifill_entry - im0);
-    il0 = n_lookup_i; im0 = n_ifill_entry;
+             WARM_I, n_lookup_i - il0, n_ifill_launch - ifl0);
+    il0 = n_lookup_i; ifl0 = n_ifill_launch;
     for (k = 0; k < WARM_I; k = k + 1) i_access(32'(k * 16));
-    if (n_lookup_i - il0 != WARM_I || n_ifill_entry != im0)
+    if (n_lookup_i - il0 != WARM_I || n_ifill_launch != ifl0)
       $fatal(1, "re-fetching the %0d warm lines made %0d lookups and %0d misses, want %0d and 0",
-             WARM_I, n_lookup_i - il0, n_ifill_entry - im0, WARM_I);
-    il0 = n_lookup_i; im0 = n_ifill_entry;
+             WARM_I, n_lookup_i - il0, n_ifill_launch - ifl0, WARM_I);
+    il0 = n_lookup_i; ifl0 = n_ifill_launch;
     for (k = 1; k <= STREAM; k = k + 1) i_access(32'(k * 32'h2000));
-    if (n_lookup_i - il0 != STREAM || n_ifill_entry - im0 != STREAM)
+    if (n_lookup_i - il0 != STREAM || n_ifill_launch - ifl0 != STREAM)
       $fatal(1, "the I-cache's miss stream made %0d lookups and %0d misses, want %0d and %0d",
-             n_lookup_i - il0, n_ifill_entry - im0, STREAM, STREAM);
-    if (n_ifill_entry != WARM_I + STREAM)
-      $fatal(1, "the I-cache counted %0d misses for %0d", n_ifill_entry, WARM_I + STREAM);
-    if (n_ifill_launch != n_ifill_entry)
-      $fatal(1, "the I-cache launched %0d 4-dword fill reads for %0d",
-             n_ifill_launch, n_ifill_entry);
+             n_lookup_i - il0, n_ifill_launch - ifl0, STREAM, STREAM);
+    if (n_ifill_launch != WARM_I + STREAM)
+      $fatal(1, "the I-cache launched %0d 4-dword fill reads, want %0d",
+             n_ifill_launch, WARM_I + STREAM);
     if (n_lookup_i != 2 * WARM_I + STREAM)
       $fatal(1, "the I-cache made %0d lookups, want %0d", n_lookup_i, 2 * WARM_I + STREAM);
 
-    il0 = n_lookup_i; im0 = n_ifill_entry; ife0 = n_ifill_entry; ifl0 = n_ifill_launch;
-    iu0 = n_iunc_fill; iul0 = n_iunc_launch;
+    ifl0 = n_ifill_launch; iul0 = n_iunc_launch;
     i_cache_enable = 1'b0;
     i_access(32'h000A_4000);
     i_cache_enable = 1'b1;
-    if (n_ifill_entry != ife0 || n_ifill_launch != ifl0)
-      $fatal(1, "an uncacheable fetch moved the miss counters by %0d fills/%0d fill launches",
-             n_ifill_entry - ife0, n_ifill_launch - ifl0);
-    if (n_iunc_fill - iu0 != 1 || n_iunc_launch - iul0 != 1)
-      $fatal(1, "the uncacheable fetch took %0d non-installing fills and %0d line reads, want 1 and 1",
-             n_iunc_fill - iu0, n_iunc_launch - iul0);
+    if (n_ifill_launch != ifl0 || (n_iunc_launch - iul0) != 1)
+      $fatal(1, "the uncacheable fetch launched %0d cacheable fills and %0d uncached line reads, want 0 and 1",
+             n_ifill_launch - ifl0, n_iunc_launch - iul0);
+    // Re-fetching 0x000A_4000 with cache enabled must miss, proving the uncacheable fetch did not install a line.
+    ifl0 = n_ifill_launch;
+    i_access(32'h000A_4000);
+    if (n_ifill_launch - ifl0 != 1)
+      $fatal(1, "uncacheable fetch installed a line in the I-cache (cacheable re-fetch did not miss)");
 
-    if (n_lookup_d != 2 * WARM_D + STREAM || n_lookup_i != 2 * WARM_I + STREAM)
+    if (n_lookup_d != 2 * WARM_D + STREAM || n_lookup_i != 2 * WARM_I + STREAM + 1)
       $fatal(1, "final lookup totals are %0d (D) and %0d (I), want %0d and %0d",
-             n_lookup_d, n_lookup_i, 2 * WARM_D + STREAM, 2 * WARM_I + STREAM);
+             n_lookup_d, n_lookup_i, 2 * WARM_D + STREAM, 2 * WARM_I + STREAM + 1);
 
-    $display("L1-COUNTERS d: lookups=%0d misses=%0d s_fill=%0d launches=%0d",
-             n_lookup_d, n_fill_entry, n_fill_entry, n_fill_launch);
-    $display("L1-COUNTERS i: lookups=%0d misses=%0d s_fill=%0d launches=%0d",
-             n_lookup_i, n_ifill_entry, n_ifill_entry, n_ifill_launch);
+    $display("L1-COUNTERS d: lookups=%0d misses=%0d launches=%0d",
+             n_lookup_d, n_fill_launch, n_fill_launch);
+    $display("L1-COUNTERS i: lookups=%0d misses=%0d launches=%0d",
+             n_lookup_i, n_ifill_launch, n_ifill_launch);
     // ==== VERDICT ====
     $display("TB_PC9821_L1_COUNTERS: PASS");
     $finish;

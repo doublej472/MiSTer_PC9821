@@ -516,8 +516,13 @@ always @(posedge clk) begin : memory_mapped_registers
                                     // Reset masked flags
                                     // this lasts a single clock cycle
                                     flag_ctl    <= {2'b00,din[4:0]};
-                                    clr_flag_A  <= din[0];
-                                    clr_flag_B  <= din[1];
+                                    // LOCAL CHANGE (flag-reset seam, this repository):
+                                    // Timer A/B flag resets from 0x110 (bit 7 clear) are
+                                    // held through jt12_top's host_clr_tmr at the bus write
+                                    // (pc9821_opna.sv); keep clr_flag_A/B clear at drain so
+                                    // an overflow after a later mask clear is not wiped.
+                                    clr_flag_A  <= 1'b0;
+                                    clr_flag_B  <= 1'b0;
                                 end else begin
                                     // Reset all flags
                                     // this lasts a single clock cycle

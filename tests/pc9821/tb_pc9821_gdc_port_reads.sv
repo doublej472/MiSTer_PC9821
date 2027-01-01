@@ -118,7 +118,7 @@ module tb_pc9821_gdc_port_reads;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   task automatic wr(input [15:0] portnum, input [7:0] data);
@@ -136,7 +136,7 @@ module tb_pc9821_gdc_port_reads;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -155,7 +155,7 @@ module tb_pc9821_gdc_port_reads;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 

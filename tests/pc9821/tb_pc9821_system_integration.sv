@@ -116,7 +116,7 @@ module tb_pc9821_system_integration;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   reg  [15:0] ds_addr = 16'd0;
@@ -138,7 +138,7 @@ module tb_pc9821_system_integration;
   wire rg_reset_n;
   pc9821_cpu_reset_gate #(.HOLD_CYCLES(RG_HOLD)) rgate (
       .clk(clk), .reset(rg_reset), .cpu_run(rg_cpu_run), .hps_apply_reset(rg_hps),
-      .cpu_reset_req(rg_req), .mem_busy(rg_busy), .cpu_reset_n(rg_reset_n)
+      .cpu_reset_req(rg_req), .mem_busy(rg_busy), .cpu_drain_busy(1'b0), .cpu_reset_n(rg_reset_n)
   );
 
   // ==== CHECKS ====
@@ -181,7 +181,7 @@ module tb_pc9821_system_integration;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -200,7 +200,7 @@ module tb_pc9821_system_integration;
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       cpu_be = 4'b0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -347,19 +347,14 @@ module tb_pc9821_system_integration;
       errors = errors + 1;
     end
     rg_busy = 1'b0;
-    while (!rgate.release_ok) @(posedge clk);
-    if (rg_reset_n !== 1'b0) begin
-      $display("FAIL cpu_reset_n rose on the release cycle itself");
-      errors = errors + 1;
+    // 1 cycle to latch sdram_ready + RG_HOLD cycles hold + 2 sync stages = RG_HOLD + 3 cycles.
+    rg_latency = 0;
+    while (rg_reset_n !== 1'b1 && rg_latency < 100) begin
+      @(posedge clk); rg_latency = rg_latency + 1;
     end
-    @(posedge clk);
-    if (rg_reset_n !== 1'b0) begin
-      $display("FAIL cpu_reset_n rose one clock after the release condition");
-      errors = errors + 1;
-    end
-    @(posedge clk);
-    if (rg_reset_n !== 1'b1) begin
-      $display("FAIL cpu_reset_n did not rise two clocks after the release condition");
+    if (rg_latency != RG_HOLD + 3) begin
+      $display("FAIL cpu_reset_n released after %0d cycles from SDRAM ready, expected %0d (1 + hold + 2)",
+               rg_latency, RG_HOLD + 3);
       errors = errors + 1;
     end
     rg_req = 1'b1; @(posedge clk); rg_req = 1'b0;

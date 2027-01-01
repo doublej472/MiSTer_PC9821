@@ -3,13 +3,58 @@
 // data size (NP2kai never reads it), 0x10 bytes per sector, 0x14 sectors, 0x18 heads, 0x1C cylinders. Fixed VHD
 // (Microsoft Virtual Hard Disk Image Format Specification): a 512-byte big-endian footer with cookie "conectix", data
 // offset all ones, disk type 2 and checksum = one's complement of the byte sum.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Single synchronous `clk` domain; no module parameters.
+//    - Mixed reset contract:
+//      - Active-low synchronous `rst_n` (warm/system reset) clears queued/in-flight guest state (`ata_pend`,
+//        `ata_inflight`, `ata_orphan`) and drops `probe_busy` (re-arming `probe_pending` if a probe was
+//        interrupted), while **preserving** mounted unit metadata (`live`, `mounted_r`, `size_secs`, `size_hi_r`,
+//        `tail_ok`, `hdr_off`, `readonly_r`, `capacity_r`). Mount strobes are accepted even while `!rst_n`.
+//      - Active-high synchronous `ata_reset` (controller-only reset) leaves probes and mount state running,
+//        drops any queued `ata_pend`, and marks an in-flight downstream guest request as `ata_orphan` so its
+//        eventual `a_req_done`/`a_buf_we` is absorbed without pulsing `req_done` or `buf_we`.
+// 2. Handshake:
+//    - Mount inputs (`img_mounted`, `img_mounted1`, `img_readonly`, `img_size[63:0]`): 1-cycle mount/eject
+//      pulses (`img_size < 512` = eject; `>= 512` schedules format probing). `img_readonly` and `img_size` are
+//      shared across both mount strobes: if `img_mounted` and `img_mounted1` pulse in the same cycle, both
+//      units latch the same `img_size` and `img_readonly`.
+//    - Guest request port (`req_read`, `req_write`, `req_lba[31:0]`, `req_unit`, `quiet[1:0]`, `req_done`,
+//      `req_error`, `busy`, `buf_we`, `buf_addr[7:0]`, `buf_data[15:0]`): `req_read`/`req_write` are mutually
+//      exclusive 1-cycle pulses, never asserted while a request is queued (`ata_pend`), with `req_lba < capacity`
+//      and `req_lba + hdr_off` fitting 32 bits (all sim-only `$fatal`). `quiet[1:0]` is active-high per unit
+//      (`[0]` = unit 0, `[1]` = unit 1): when `quiet[u] == 1` (e.g. swap quiet window), new requests for unit `u`
+//      are refused immediately (`req_done=1, req_error=1`), and no queued request may sit in `ata_pend` while
+//      `quiet[u] == 1` (sim-only `$fatal`).
+//    - Downstream block port (`a_req_read`, `a_req_write`, `a_req_lba[31:0]`, `a_req_window`, `a_req_unit`,
+//      `a_req_done`, `a_req_error`, `a_buf_we`, `a_buf_addr[7:0]`, `a_buf_data[15:0]`): `a_req_read`/
+//      `a_req_write` are 1-cycle pulses; `a_req_lba`, `a_req_window`, and `a_req_unit` hold from issue through
+//      `a_req_done` (probes drive `a_req_window = 0`; guest transfers drive `a_req_window = 1`). Downstream MUST
+//      deliver all 256 words in exact `a_buf_addr = 0..255` order via `a_buf_we` before an error-free probe
+//      `a_req_done` (sim-only `$fatal`).
+// 3. Latency & Mode Asymmetry:
+//    - Format probes have strict priority over guest requests: unit 0 probes before unit 1, first reading LBA 0
+//      (HDI header), then last sector (fixed-VHD footer) if HDI fails and `tail_ok == 1`. `mounted`/`mounted1`
+//      assert only once the probe completes.
+//    - `req_done`/`req_error` are registered 1-cycle pulses; `buf_we`/`buf_addr`/`buf_data` pass through
+//      combinationally from `a_buf_*` gated by `!probe_busy && !(ata_orphan || (ata_reset && ata_inflight))`.
+//    - Remounting a unit aborts a queued guest request immediately (`req_done=1, req_error=1`) and marks an
+//      in-flight guest request `ata_stale = 1` so completion reports `req_error = 1`.
+// 4. Packing & Valid Ranges:
+//    - `req_unit` / `a_req_unit`: `0` = unit 0 (`mounted`/`readonly`/`capacity`), `1` = unit 1 (`mounted1`/
+//      `readonly1`/`capacity1`).
+//    - `quiet[1:0]`: active-high per-unit block mask (`quiet[0]` = unit 0, `quiet[1]` = unit 1).
+//    - HDI `hdr_off[u]`: `1..2048` sectors (`512 B..1 MiB`), added to `req_lba`; fixed-VHD footer probing
+//      requires a whole-sector image >= 2 sectors and `< 2^41` bytes (`tail_ok`).
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_hdd_image (
     input wire clk,
     input wire rst_n,
-    // pc9821_ata's own reset, which leaves this module running.
+    // Controller-only active-high reset; leaves mount state and probes running.
     input wire ata_reset,
     input wire [1:0] quiet,
 
@@ -188,9 +233,9 @@ module pc9821_hdd_image (
   wire hdr_valid = words_ok && hdr_size_ok;
   wire vhd_ok    = words_ok && cur_nz && !room_q[32] && (&vhd_sum);
 
-  // Absorbs the answer to a request the ATA made before its own reset.
+  // Absorbs the answer to a request the ATA made before its own reset (including the reset cycle itself).
   wire   ata_done_now = a_req_done && !probe_busy && ata_inflight;
-  assign buf_we   = a_buf_we && !probe_busy && !ata_orphan;
+  assign buf_we   = a_buf_we && !probe_busy && !(ata_orphan || (ata_reset && ata_inflight));
   assign buf_addr = a_buf_addr;
   assign buf_data = a_buf_data;
 
@@ -220,11 +265,16 @@ module pc9821_hdd_image (
   wire [31:0] lba_sum = ((|probe_pending) ? raw_cap : ata_pend_lba) +
                         ((|probe_pending) ? 32'hFFFF_FFFF : {20'd0, hdr_off[ata_pend_unit]});
 
+  wire mnt_abort = rst_n && !ata_reset && ata_pend && mnt[ata_pend_unit];
+  wire ref_now   = rst_n && !ata_reset && (req_read || req_write) && !ata_pend && req_refused;
+  wire ata_fin   = rst_n && !ata_reset && ata_done_now && !ata_orphan;
+
   always @(posedge clk) begin
     out_read  <= 1'b0;
     out_write <= 1'b0;
-    req_done  <= 1'b0;
-    req_error <= 1'b0;
+    // R2/R4: fold all completion sources into one update so an orphaned a_req_done cannot cancel a mount-abort or refusal.
+    req_done  <= mnt_abort || ref_now || ata_fin;
+    req_error <= mnt_abort || ref_now || (ata_fin && (a_req_error || ata_stale));
 
     if (!rst_n) begin
       if (probe_busy && !mnt[probe_unit] && probing) begin
@@ -237,7 +287,7 @@ module pc9821_hdd_image (
       ata_orphan   <= 1'b0;
     end
 
-    // Taken in reset too, as pc9821_block_share and pc9821_block_io do.
+    // Taken in reset too so warm reset preserves media mounts.
     for (int u = 0; u < 2; u = u + 1) begin
       if (mnt[u]) begin
         if (ata_inflight && (out_unit == (u != 0))) ata_stale <= 1'b1;
@@ -253,8 +303,6 @@ module pc9821_hdd_image (
         if (img_size >= 64'd512) probe_kind[u] <= 1'b0;
         if (rst_n && ata_pend && (ata_pend_unit == (u != 0))) begin
           ata_pend  <= 1'b0;
-          req_done  <= 1'b1;
-          req_error <= 1'b1;
         end
       end
     end
@@ -300,16 +348,11 @@ module pc9821_hdd_image (
       ata_orphan <= (ata_orphan || (ata_reset && ata_inflight)) && !ata_done_now;
       if (ata_reset) begin
         ata_pend <= 1'b0;
-      end else if ((req_read || req_write) && !ata_pend) begin
-        if (req_refused) begin
-          req_done  <= 1'b1;
-          req_error <= 1'b1;
-        end else begin
-          ata_pend       <= 1'b1;
-          ata_pend_write <= req_write;
-          ata_pend_lba   <= req_lba;
-          ata_pend_unit  <= req_unit;
-        end
+      end else if ((req_read || req_write) && !ata_pend && !req_refused) begin
+        ata_pend       <= 1'b1;
+        ata_pend_write <= req_write;
+        ata_pend_lba   <= req_lba;
+        ata_pend_unit  <= req_unit;
       end
 
       if (ata_pend && !ata_reset && !ata_inflight && !probe_busy && !(|probe_pending) &&
@@ -342,23 +385,21 @@ module pc9821_hdd_image (
           end
         end else if (ata_inflight) begin
           ata_inflight <= 1'b0;
-          req_done     <= !ata_orphan;
-          req_error    <= !ata_orphan && (a_req_error || ata_stale);
         end
       end
     end
   end
 
   // synthesis translate_off
-  // pc9821_block_io answers a read without an error only after the sector's 256 words, each once and in order.
+  // Downstream answers a probe read without an error only after the sector's 256 words, each once and in order.
   reg [8:0] chk_words;
   always @(posedge clk) begin
     if (!probe_busy) chk_words <= 9'd0;
     else if (a_buf_we) chk_words <= (chk_words == {1'b0, a_buf_addr}) ? chk_words + 9'd1 : 9'h1FF;
     if (rst_n && verdict_go && !a_req_error && (chk_words != 9'd256))
-      $error("pc9821_hdd_image: a probe answered without the sector's 256 words (%0d)", chk_words);
+      $fatal(1, "pc9821_hdd_image %m: a probe answered without the sector's 256 words (%0d)", chk_words);
   end
-  // pc9821_ata's requests: one pulse at a time, none while one is queued, inside the unit's capacity when issued.
+  // Guest requests: one pulse at a time, none while one is queued, inside the unit's capacity when issued.
   wire chk_issue = ata_pend && !ata_reset && !ata_inflight && !probe_busy && !(|probe_pending) &&
                    !mnt[ata_pend_unit] && mounted_r[ata_pend_unit];
   always @(posedge clk)
@@ -374,7 +415,7 @@ module pc9821_hdd_image (
     end
   always @(posedge clk)
     if (rst_n && ata_pend && quiet[ata_pend_unit])
-      $error("pc9821_hdd_image: a guest request is queued for a drive inside its swap window");
+      $fatal(1, "pc9821_hdd_image %m: a guest request is queued for a drive inside its swap window");
   // synthesis translate_on
 
 endmodule

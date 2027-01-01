@@ -97,7 +97,7 @@ module tb_pc9821_video_scanout;
       .pal_mode16(1'b1), .pal_dig(32'd0),
       .pal_wr_en(pal_we), .pal_wr_idx(pal_widx), .pal_wr_chan(pal_wchan),
       .pal_wr_data(pal_wdata),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),

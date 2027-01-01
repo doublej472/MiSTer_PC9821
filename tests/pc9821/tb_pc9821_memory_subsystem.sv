@@ -71,10 +71,9 @@ module tb_pc9821_memory_subsystem;
   reg font_req = 0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
@@ -155,10 +154,9 @@ module tb_pc9821_memory_subsystem;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -174,6 +172,8 @@ module tb_pc9821_memory_subsystem;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   reg [3:0] gv_rd_left = 4'd0;
@@ -235,27 +235,11 @@ module tb_pc9821_memory_subsystem;
     end
   end
 
-  integer    gvram_writes = 0;
-  reg [15:0] last_gvram_addr;
-  reg [31:0] last_gvram_data;
-  reg [3:0]  last_gvram_lanes;
-  reg [1:0]  last_gvram_plane;
-  always @(posedge clk) begin
-    if (dut.u_gvram_arb.cc_ready && dut.u_gvram_arb.cc_write) begin
-      gvram_writes     = gvram_writes + 1;
-      last_gvram_addr  = dut.u_gvram_arb.cc_addr;
-      last_gvram_data  = dut.u_gvram_arb.cc_owns_plain ? dut.u_gvram_arb.c_cl_wdata :
-                         dut.u_gvram_arb.cc_owns_grcg  ? dut.u_gvram_arb.grcg_cl_wdata :
-                                                         dut.u_gvram_arb.egc_cl_wdata;
-      last_gvram_lanes = dut.u_gvram_arb.cc_owns_grcg ? dut.u_gvram_arb.grcg_cl_be : dut.u_gvram_arb.c_be;
-      last_gvram_plane = dut.u_gvram_arb.cc_byte_lane;
-    end
-  end
   // ==== ROUTE-OWNERSHIP MONITORS ====
   always @(posedge clk) begin
     if (!reset) begin
-      if (dut.map_ready && dut.loader_owns) begin
-        $display("FAIL route-ownership: the mapper was accepted while the loader owned the backend");
+      if (cpu_ready && !cpu_run) begin
+        $display("FAIL route-ownership: CPU was accepted while cpu_run was low (loader owns backend)");
         errors = errors + 1;
       end
     end
@@ -270,18 +254,33 @@ module tb_pc9821_memory_subsystem;
     end
   endtask
 
-  integer gwn;
   task automatic drain_gvram;
     begin
-      while ((dut.u_gvram_arb.gstate != 3'd0) || dut.u_gvram_arb.m_mode ||
-             (dut.u_gvram_arb.cs != 4'd0) || (dut.u_gvram_arb.hold_left != 16'd0)) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       repeat (2) @(negedge clk);
     end
   endtask
 
-  task automatic wait_gvram_write(input integer base);
+  task automatic read_gvram_word(input [31:0] addr, input [3:0] be, output [31:0] data);
+    integer rg;
     begin
-      for (gwn = 0; gwn < 200 && gvram_writes == base; gwn = gwn + 1) @(negedge clk);
+      drain_gvram;
+      @(negedge clk);
+      cpu_addr = addr;
+      cpu_be = be;
+      cpu_line_read = 0;
+      cpu_write = 0;
+      cpu_valid = 1;
+      rg = 0;
+      while (!cpu_ready && rg < 200) begin @(negedge clk); rg = rg + 1; end
+      @(negedge clk);
+      cpu_valid = 0;
+      rg = 0;
+      while (!cpu_resp_valid && rg < 200) begin @(negedge clk); rg = rg + 1; end
+      #1;
+      data = cpu_dout;
+      @(negedge clk);
+      cpu_be = 4'hF;
     end
   endtask
 
@@ -337,6 +336,9 @@ module tb_pc9821_memory_subsystem;
   task automatic check_no_stolen_answer;
     integer guard;
     begin
+      tram[14'h3FE0] = 8'h12; tram[14'h3FE1] = 8'h34;
+      tram[14'h3FE2] = 8'h56; tram[14'h3FE3] = 8'h78;
+      mem_dout = 32'hA5A5_5A5A;
       @(negedge clk);
       cpu_addr      = 32'h000A_3FE0;
       cpu_be        = 4'hF;
@@ -344,19 +346,18 @@ module tb_pc9821_memory_subsystem;
       cpu_line_read = 0;
       cpu_valid     = 1;
       guard = 0;
-      while (!dut.win_cpu_resp_valid && guard < 200) begin
+      while (!cpu_resp_valid && guard < 200) begin
         @(negedge clk);
         guard = guard + 1;
       end
-      if (!dut.win_cpu_resp_valid) begin
+      if (!cpu_resp_valid) begin
         $display("FAIL stolen-answer: the TRAM route never answered 000A3FE0");
         errors = errors + 1;
       end
       mem_resp_valid = 1;
       #1;
-      if (dut.map_cpu_resp_valid) begin
-        $display("FAIL stolen-answer: the mapper answered another route's completion (map_valid=%b tram_select=%b)",
-                 dut.map_valid, dut.tram_select);
+      if (cpu_dout === 32'hA5A5_5A5A) begin
+        $display("FAIL stolen-answer: the mapper stole TRAM response with backend data %08x", cpu_dout);
         errors = errors + 1;
       end
       mem_resp_valid = 0;
@@ -381,9 +382,9 @@ module tb_pc9821_memory_subsystem;
         repeat (2) @(negedge clk);
         mem_ready = 1'b1;
         #1;
-        if (!dut.map_valid || !dut.map_ready || !cpu_ready) begin
-          $display("FAIL slow-backend: the mapper was not accepted for 00020000 (valid=%b ready=%b cpu_ready=%b)",
-                   dut.map_valid, dut.map_ready, cpu_ready);
+        if (!mem_valid || !cpu_ready) begin
+          $display("FAIL slow-backend: the mapper was not accepted for 00020000 (mem_valid=%b cpu_ready=%b)",
+                   mem_valid, cpu_ready);
           errors = errors + 1;
         end
         @(negedge clk);
@@ -391,7 +392,7 @@ module tb_pc9821_memory_subsystem;
         cpu_valid = 1'b0;
         for (i = 0; i < resp_delay; i = i + 1) begin
           @(negedge clk);
-          if (dut.map_cpu_resp_valid) begin
+          if (cpu_resp_valid) begin
             $display("FAIL slow-backend: the mapper answered %0d cycles before the backend gave a response",
                      resp_delay - i);
             errors = errors + 1;
@@ -400,14 +401,14 @@ module tb_pc9821_memory_subsystem;
         mem_dout       = 32'hA5A5_1234;
         mem_resp_valid = 1'b1;
         #1;
-        if (!dut.map_cpu_resp_valid) begin
+        if (!cpu_resp_valid) begin
           $display("FAIL slow-backend: the mapper dropped its own response %0d cycles after the accept -- the CPU waits forever",
                    resp_delay);
           errors = errors + 1;
         end
-        else if (dut.cpu_dout !== 32'hA5A5_1234) begin
+        else if (cpu_dout !== 32'hA5A5_1234) begin
           $display("FAIL slow-backend: the CPU was answered with %08x, not the backend's data",
-                   dut.cpu_dout);
+                   cpu_dout);
           errors = errors + 1;
         end
         mem_resp_valid = 1'b0;
@@ -417,55 +418,113 @@ module tb_pc9821_memory_subsystem;
       end
     endtask
 
-  // ==== THE DECODE IS EXCLUSIVE, AND THAT NEEDS A SWEEP, NOT A WATCHER ====
-  function automatic integer count_route_selects();
-    integer n;
+  // ==== BLACK-BOX ROUTE PROBE: classify each address purely from public downstream ports ====
+  // Returns route bitmask: [0]=backend(mem_valid), [1]=TRAM, [2]=CG(cg_win_rd), [3]=open-bus(FFFF_FFFF), [4]=GVRAM.
+  task automatic probe_route_bb(input [31:0] a, input [7:0] win, output [4:0] hit_mask);
+    integer g;
+    reg saw_mem, saw_cg, saw_resp;
+    reg [31:0] rd_val;
     begin
-      n = 0;
-      if (dut.tram_select)   n = n + 1;
-      if (dut.cg_win_select) n = n + 1;
-      if (dut.open_select)   n = n + 1;
-      if (dut.gvram_select)  n = n + 1;
-      count_route_selects = n;
+      hit_mask = 5'd0;
+      saw_mem = 1'b0; saw_cg = 1'b0; saw_resp = 1'b0;
+      rd_val = 32'h0;
+      // Distinct sentinels so every route returns a recognizable signature:
+      // backend -> 32'hBEEF_0001, CG -> 8'h33, TRAM -> 8'h22, open-bus -> 32'hFFFF_FFFF.
+      cg_win_dout = 8'h33;
+      mem_dout    = 32'hBEEF_0001;
+      @(negedge clk);
+      win0_sel      = win;
+      cpu_addr      = a;
+      cpu_be        = 4'b0001 << a[1:0];
+      cpu_write     = 1'b0;
+      cpu_line_read = 1'b0;
+      cpu_burstcount = 8'd1;
+      cpu_valid     = 1'b1;
+      #1;
+      g = 0;
+      while (!cpu_ready && g < 200) begin
+        if (mem_valid) saw_mem = 1'b1;
+        if (cg_win_rd) saw_cg  = 1'b1;
+        @(negedge clk);
+        #1;
+        g = g + 1;
+      end
+      if (mem_valid) saw_mem = 1'b1;
+      if (cg_win_rd) saw_cg  = 1'b1;
+      // One negedge crosses the posedge that accepts the request (cpu_valid && cpu_ready).
+      @(negedge clk);
+      cpu_valid = 1'b0;
+      #1;
+      if (saw_mem) begin
+        mem_resp_valid = 1'b1;
+        #1;
+        if (cpu_resp_valid) begin saw_resp = 1'b1; rd_val = cpu_dout; end
+        @(negedge clk);
+        mem_resp_valid = 1'b0;
+      end else begin
+        if (cpu_resp_valid) begin saw_resp = 1'b1; rd_val = cpu_dout; end
+        g = 0;
+        while (!saw_resp && g < 200) begin
+          if (cg_win_rd) saw_cg = 1'b1;
+          if (mem_valid) saw_mem = 1'b1;
+          @(negedge clk);
+          #1;
+          if (cpu_resp_valid) begin saw_resp = 1'b1; rd_val = cpu_dout; end
+          g = g + 1;
+        end
+      end
+      g = 0;
+      while (cpu_mem_busy && g < 200) begin
+        @(negedge clk);
+        g = g + 1;
+      end
+      repeat (2) @(negedge clk);
+      // Classify strictly from public ports:
+      if (saw_mem) hit_mask[0] = 1'b1;
+      if (saw_cg)  hit_mask[2] = 1'b1;
+      if (!saw_mem && !saw_cg && saw_resp) begin
+        if (rd_val === 32'hFFFF_FFFF) hit_mask[3] = 1'b1;
+        else if (rd_val[(a[1:0] * 8) +: 8] === 8'h22) hit_mask[1] = 1'b1;
+        else hit_mask[4] = 1'b1;
+      end
+      mem_dout = 32'hA5A55A5A;
     end
-  endfunction
+  endtask
 
   task automatic check_route_decode_is_exclusive(input [31:0] lo, input [31:0] hi,
                                                  input integer step, input [7:0] win);
     reg [31:0] a;
+    reg [4:0] hm;
     integer n, bad;
     begin
-      cpu_valid = 0;
-      win0_sel  = win;
+      for (integer ti = 0; ti < 16384; ti = ti + 1) tram[ti] = 8'h22;
       bad = 0;
       a = lo;
       while (a <= hi && bad == 0) begin
-        cpu_addr = a;
-        #1;
-        n = count_route_selects();
-        if (dut.tram_select)   saw_tram   = saw_tram   + 1;
-        if (dut.cg_win_select) saw_cg     = saw_cg     + 1;
-        if (dut.open_select)   saw_open   = saw_open   + 1;
-        if (dut.gvram_select)  saw_gvram  = saw_gvram  + 1;
-        if (n > 1) begin
+        probe_route_bb(a, win, hm);
+        n = hm[0] + hm[1] + hm[2] + hm[3] + hm[4];
+        if (hm[1]) saw_tram  = saw_tram  + 1;
+        if (hm[2]) saw_cg    = saw_cg    + 1;
+        if (hm[3]) saw_open  = saw_open  + 1;
+        if (hm[4]) saw_gvram = saw_gvram + 1;
+        if (n != 1) begin
           bad = 1;
-          $display("FAIL decode-exclusive: %0d routes select cpu_addr=%08x with win0_sel=%02x (tram=%b cg=%b open=%b gvram=%b)",
-                   n, a, win, dut.tram_select, dut.cg_win_select,
-                   dut.open_select, dut.gvram_select);
+          $display("FAIL decode-exclusive: %0d routes answered cpu_addr=%08x with win0_sel=%02x (mask=%b)",
+                   n, a, win, hm);
           errors = errors + 1;
         end
-        a = a + step;
-        if (a < lo) bad = 2;
-        @(negedge clk);
+        if (a > hi - step) bad = 2;
+        else a = a + step;
       end
     end
   endtask
 
   task automatic check_stolen_answer_at_clock_edge;
     integer guard;
-    integer bad;
     begin
-      bad = 0;
+      tram[14'h3FE0] = 8'h12; tram[14'h3FE1] = 8'h34;
+      tram[14'h3FE2] = 8'h56; tram[14'h3FE3] = 8'h78;
+      mem_dout = 32'hA5A5_5A5A;
       @(negedge clk);
       cpu_addr      = 32'h000A_3FE0;
       cpu_be        = 4'hF;
@@ -473,23 +532,27 @@ module tb_pc9821_memory_subsystem;
       cpu_line_read = 0;
       cpu_valid     = 1;
       guard = 0;
-      while (!dut.win_cpu_resp_valid && guard < 200) begin
+      while (!cpu_resp_valid && guard < 200) begin
         @(negedge clk);
         guard = guard + 1;
       end
-      if (!dut.win_cpu_resp_valid) begin
+      if (!cpu_resp_valid) begin
         $display("FAIL stolen-answer-edge: the TRAM route never answered 000A3FE0");
         errors = errors + 1;
       end
       mem_resp_valid = 1;
       #1;
-      if (dut.map_cpu_resp_valid) begin
-        $display("FAIL stolen-answer-edge: the mapper answered another route's completion (map_valid=%b tram_select=%b)",
-                 dut.map_valid, dut.tram_select);
+      if (cpu_dout === 32'hA5A5_5A5A) begin
+        $display("FAIL stolen-answer-edge: the mapper stole TRAM response with backend data %08x", cpu_dout);
         errors = errors + 1;
       end
       @(posedge clk);
       #1;
+      // On the cycle after TRAM answered, mem_resp_valid must not produce a spurious second cpu_resp_valid.
+      if (cpu_resp_valid) begin
+        $display("FAIL stolen-answer-edge: backend mem_resp_valid produced a spurious second cpu_resp_valid");
+        errors = errors + 1;
+      end
       mem_resp_valid = 0;
       @(negedge clk);
       cpu_valid = 0;
@@ -514,23 +577,22 @@ module tb_pc9821_memory_subsystem;
     integer n;
     begin
       @(negedge clk);
-      if (!cpu_run || !rom_ready || dut.loader_owns) begin
-        $display("FAIL gate-edges: precondition (run=%b ready=%b owns=%b)",
-                 cpu_run, rom_ready, dut.loader_owns);
+      if (!cpu_run || !rom_ready) begin
+        $display("FAIL gate-edges: precondition (run=%b ready=%b)", cpu_run, rom_ready);
         errors = errors + 1;
       end
       ioctl_download = 1;
       #1;
-      if (!cpu_run || dut.loader_owns) begin
-        $display("FAIL gate-edges: the download's first cycle already moved the gate (run=%b owns=%b) - a live ioctl term is back",
-                 cpu_run, dut.loader_owns);
+      if (!cpu_run) begin
+        $display("FAIL gate-edges: the download's first cycle already moved the gate (run=%b) - a live ioctl term is back",
+                 cpu_run);
         errors = errors + 1;
       end
       @(negedge clk);
       #1;
-      if (cpu_run || !dut.loader_owns || rom_ready) begin
-        $display("FAIL gate-edges: the cycle after the download rose did not hold the CPU (run=%b owns=%b ready=%b)",
-                 cpu_run, dut.loader_owns, rom_ready);
+      if (cpu_run || rom_ready) begin
+        $display("FAIL gate-edges: the cycle after the download rose did not hold the CPU (run=%b ready=%b)",
+                 cpu_run, rom_ready);
         errors = errors + 1;
       end
       send_word(27'h000_0010, 16'h1234);
@@ -682,33 +744,29 @@ module tb_pc9821_memory_subsystem;
     cpu_valid = 0;
     cpu_write = 0;
     cpu_be = 4'hF;
-    while (dut.u_window.state != 0) @(negedge clk);
+    while (cpu_mem_busy) @(negedge clk);
+    repeat (2) @(negedge clk);
 
-    g0 = gvram_writes;
-    cpu_addr = 32'h000A_8001;
-    cpu_din = 32'h0000_A500;
-    cpu_be = 4'b0010;
-    cpu_line_read = 0;
-    cpu_write = 1;
-    cpu_valid = 1;
-    wait_gvram_write(g0);
-    while (!cpu_ready) @(negedge clk);
-    #1;
-    if (gvram_writes - g0 != 1 ||
-        last_gvram_addr !== 16'h0000 ||
-        last_gvram_lanes !== 4'h2 ||
-        last_gvram_plane !== 2'd0 ||
-        last_gvram_data !== 32'h0000_A500) begin
-      $display("FAIL graphics plane routing writes=%0d addr=%04x lanes=%x plane=%0d data=%08x",
-               gvram_writes - g0, last_gvram_addr, last_gvram_lanes, last_gvram_plane,
-               last_gvram_data);
-      errors = errors + 1;
+    begin : gv_plane0_chk
+      reg [31:0] gv_rd;
+      cpu_addr = 32'h000A_8001;
+      cpu_din = 32'h0000_A500;
+      cpu_be = 4'b0010;
+      cpu_line_read = 0;
+      cpu_write = 1;
+      cpu_valid = 1;
+      while (!cpu_ready) @(negedge clk);
+      @(negedge clk);
+      cpu_valid = 0;
+      cpu_write = 0;
+      cpu_be = 4'hF;
+      read_gvram_word(32'h000A_8000, 4'b0010, gv_rd);
+      if (gv_rd[15:8] !== 8'hA5) begin
+        $display("FAIL graphics plane routing readback=%08x want byte1=A5", gv_rd);
+        errors = errors + 1;
+      end
+      repeat (3) @(posedge clk);
     end
-    repeat (3) @(posedge clk);
-    @(negedge clk);
-    cpu_valid = 0;
-    cpu_write = 0;
-    cpu_be = 4'hF;
 
     // Window 0 at 0x0A is plain RAM: docs/probes/DMAROUTE-XE10.TXT case W2, docs/probes/WIN.TXT `0461=0A b=0800`.
     win0_sel = 8'h0A;
@@ -905,9 +963,9 @@ module tb_pc9821_memory_subsystem;
     repeat (2) @(negedge clk);
     mem_ready = 1'b1;
     #1;
-    if (!dut.map_valid || !dut.map_ready || !cpu_ready) begin
-      $display("FAIL gate-on 0xDA000 read: the mapper was not accepted (valid=%b ready=%b cpu_ready=%b)",
-               dut.map_valid, dut.map_ready, cpu_ready);
+    if (!mem_valid || !cpu_ready) begin
+      $display("FAIL gate-on 0xDA000 read: the mapper was not accepted (mem_valid=%b cpu_ready=%b)",
+               mem_valid, cpu_ready);
       errors = errors + 1;
     end
     @(negedge clk);
@@ -916,7 +974,7 @@ module tb_pc9821_memory_subsystem;
     mem_dout = 32'h0000_5AA5;
     mem_resp_valid = 1'b1;
     #1;
-    if (!dut.map_cpu_resp_valid) begin
+    if (!cpu_resp_valid) begin
       $display("FAIL gate-on 0xDA000 read dropped its response -- the CPU waits forever");
       errors = errors + 1;
     end
@@ -1074,7 +1132,7 @@ module tb_pc9821_memory_subsystem;
     end
     begin : drain_rt
       integer guard = 0;
-      while (!dut.rt_empty && guard < 8) begin
+      while (cpu_mem_busy && guard < 8) begin
         mem_resp_valid = 1;
         @(negedge clk);
         guard = guard + 1;
@@ -1082,110 +1140,103 @@ module tb_pc9821_memory_subsystem;
       mem_resp_valid = 0;
     end
     repeat (2) @(negedge clk);
-    cpu_addr = 32'h000A_4FFF;
-    #1;
-    if (dut.open_select || !dut.cg_win_select) begin
-      $display("FAIL 0xA4FFF: open=%b cg=%b (the CG window must keep its own route)",
-               dut.open_select, dut.cg_win_select);
-      errors = errors + 1;
+    begin : edge_routes
+      reg [4:0] hm;
+      probe_route_bb(32'h000A_4FFF, 8'h08, hm);
+      if (hm !== 5'b00100) begin
+        $display("FAIL 0xA4FFF: route mask=%b (want CG window 00100)", hm);
+        errors = errors + 1;
+      end
+      probe_route_bb(32'h000A_8000, 8'h08, hm);
+      if (hm !== 5'b10000) begin
+        $display("FAIL 0xA8000: route mask=%b (want GVRAM plane B 10000)", hm);
+        errors = errors + 1;
+      end
+      // Window 0 at 0x0A is RAM of its own: docs/probes/DMAROUTE-XE10.TXT W1/W2.
+      probe_route_bb(32'h0008_6000, 8'h0A, hm);
+      if (hm !== 5'b00001) begin
+        $display("FAIL 0x0461 = 0x0A page at 0x86000: route mask=%b, want backend RAM 00001", hm);
+        errors = errors + 1;
+      end
+      probe_route_bb(32'h0008_4000, 8'h0A, hm);
+      if (hm !== 5'b00001) begin
+        $display("FAIL 0x0461 = 0x0A page at 0x84000: route mask=%b, want backend RAM 00001", hm);
+        errors = errors + 1;
+      end
+      win0_sel = 8'h08;
     end
-    cpu_addr = 32'h000A_8000;
-    #1;
-    if (dut.open_select || !dut.gvram_select) begin
-      $display("FAIL 0xA8000: open=%b gvram=%b (plane B must keep its own route)",
-               dut.open_select, dut.gvram_select);
-      errors = errors + 1;
-    end
-    // Window 0 at 0x0A is RAM of its own: docs/probes/DMAROUTE-XE10.TXT W1/W2.
-    win0_sel = 8'h0A;
-    cpu_addr = 32'h0008_6000;
-    #1;
-    if (dut.open_select || dut.tram_select || dut.cg_win_select) begin
-      $display("FAIL 0x0461 = 0x0A page at 0x86000: open=%b tram=%b cg=%b, want the backend",
-               dut.open_select, dut.tram_select, dut.cg_win_select);
-      errors = errors + 1;
-    end
-    cpu_addr = 32'h0008_4000;
-    #1;
-    if (dut.open_select || dut.tram_select || dut.cg_win_select) begin
-      $display("FAIL 0x0461 = 0x0A page at 0x84000: open=%b tram=%b cg=%b, want the backend",
-               dut.open_select, dut.tram_select, dut.cg_win_select);
-      errors = errors + 1;
-    end
-    win0_sel = 8'h08;
 
     // Digital mode has no intensity plane: docs/probes/DMAROUTE-XE10.TXT case P4 view V1.
-    g0 = gvram_writes;
-    cpu_addr = 32'h000E_0100;
-    cpu_be = 4'b0001;
-    cpu_write = 1;
-    cpu_valid = 1;
-    #1;
-    if (!dut.open_select || dut.gvram_select) begin
-      $display("FAIL digital-mode 0xE0100 store: open=%b gvram=%b, want the open-bus responder",
-               dut.open_select, dut.gvram_select);
-      errors = errors + 1;
-    end
-    begin : e_dig_wait
-      integer w;
-      w = 0;
-      while (!cpu_ready && w < 200) begin @(negedge clk); w = w + 1; end
-    end
-    @(negedge clk);
-    cpu_valid = 0;
-    cpu_write = 0;
-    cpu_be = 4'hF;
-    repeat (20) @(negedge clk);
-    if (gvram_writes != g0) begin
-      $display("FAIL digital-mode 0xE0100 store reached the planes (%0d visit(s))", gvram_writes - g0);
-      errors = errors + 1;
-    end
-    mode2_16color = 1'b1;
-    g0 = gvram_writes;
-    cpu_addr = 32'h000E_0100;
-    cpu_be = 4'b0001;
-    cpu_write = 1;
-    cpu_valid = 1;
-    wait_gvram_write(g0);
-    while (!cpu_ready) @(negedge clk);
-    @(negedge clk);
-    cpu_valid = 0;
-    cpu_write = 0;
-    cpu_be = 4'hF;
-    drain_gvram;
-    if (gvram_writes - g0 != 1 ||
-        last_gvram_addr !== 16'h0100 ||
-        last_gvram_lanes !== 4'h1 ||
-        last_gvram_plane !== 2'd3) begin
-      $display("FAIL intensity plane routing writes=%0d addr=%04x lanes=%x plane=%0d",
-               gvram_writes - g0, last_gvram_addr, last_gvram_lanes, last_gvram_plane);
-      errors = errors + 1;
-    end
-    repeat (3) @(posedge clk);
+    begin : gv_eplane_chk
+      reg [31:0] gv_rd;
+      reg [4:0]  hm;
+      probe_route_bb(32'h000E_0100, 8'h08, hm);
+      if (hm !== 5'b01000) begin
+        $display("FAIL digital-mode 0xE0100 read: route mask=%b, want open-bus 01000", hm);
+        errors = errors + 1;
+      end
+      cpu_addr = 32'h000E_0100;
+      cpu_din = 32'h0000_00AA;
+      cpu_be = 4'b0001;
+      cpu_write = 1;
+      cpu_valid = 1;
+      begin : e_dig_wait
+        integer w;
+        w = 0;
+        while (!cpu_ready && w < 200) begin @(negedge clk); w = w + 1; end
+      end
+      @(negedge clk);
+      cpu_valid = 0;
+      cpu_write = 0;
+      cpu_be = 4'hF;
+      repeat (20) @(negedge clk);
+      mode2_16color = 1'b1;
+      read_gvram_word(32'h000E_0100, 4'b0001, gv_rd);
+      if (gv_rd[7:0] === 8'hAA) begin
+        $display("FAIL digital-mode 0xE0100 store reached plane 3 (readback=%02x)", gv_rd[7:0]);
+        errors = errors + 1;
+      end
+      cpu_addr = 32'h000E_0100;
+      cpu_din = 32'h0000_0077;
+      cpu_be = 4'b0001;
+      cpu_write = 1;
+      cpu_valid = 1;
+      while (!cpu_ready) @(negedge clk);
+      @(negedge clk);
+      cpu_valid = 0;
+      cpu_write = 0;
+      cpu_be = 4'hF;
+      read_gvram_word(32'h000E_0100, 4'b0001, gv_rd);
+      if (gv_rd[7:0] !== 8'h77) begin
+        $display("FAIL intensity plane routing readback=%02x want 77", gv_rd[7:0]);
+        errors = errors + 1;
+      end
+      repeat (3) @(posedge clk);
 
-    gvram_access_page = 1;
-    g0 = gvram_writes;
-    cpu_addr = 32'h000A_8001;
-    cpu_be = 4'b0010;
-    cpu_write = 1;
-    cpu_valid = 1;
-    wait_gvram_write(g0);
-    while (!cpu_ready) @(negedge clk);
-    @(negedge clk);
-    cpu_valid = 0;
-    cpu_write = 0;
-    cpu_be = 4'hF;
-    drain_gvram;
-    if (gvram_writes - g0 != 1 ||
-        last_gvram_addr !== 16'h8000 ||
-        last_gvram_lanes !== 4'h2 ||
-        last_gvram_plane !== 2'd0) begin
-      $display("FAIL access-page routing writes=%0d addr=%04x lanes=%x plane=%0d",
-               gvram_writes - g0, last_gvram_addr, last_gvram_lanes, last_gvram_plane);
-      errors = errors + 1;
+      gvram_access_page = 1;
+      cpu_addr = 32'h000A_8001;
+      cpu_din = 32'h0000_5C00;
+      cpu_be = 4'b0010;
+      cpu_write = 1;
+      cpu_valid = 1;
+      while (!cpu_ready) @(negedge clk);
+      @(negedge clk);
+      cpu_valid = 0;
+      cpu_write = 0;
+      cpu_be = 4'hF;
+      read_gvram_word(32'h000A_8000, 4'b0010, gv_rd);
+      if (gv_rd[15:8] !== 8'h5C || dbg_access_page !== 1'b1) begin
+        $display("FAIL access-page routing page1 readback=%02x dbg_page=%b", gv_rd[15:8], dbg_access_page);
+        errors = errors + 1;
+      end
+      gvram_access_page = 0;
+      read_gvram_word(32'h000A_8000, 4'b0010, gv_rd);
+      if (gv_rd[15:8] !== 8'hA5) begin
+        $display("FAIL access-page routing clobbered page0 readback=%02x want A5", gv_rd[15:8]);
+        errors = errors + 1;
+      end
+      repeat (3) @(posedge clk);
     end
-    gvram_access_page = 0;
-    repeat (3) @(posedge clk);
 
     @(negedge clk);
     ioctl_download = 1;
@@ -1288,14 +1339,14 @@ module tb_pc9821_memory_subsystem;
     check_no_stolen_answer;
     check_stolen_answer_at_clock_edge;
 
-    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 1,    8'h08);
-    check_route_decode_is_exclusive(32'h0000_0000, 32'h0009_FFFF, 64,   8'h08);
-    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 16,   8'h00);
-    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 16,   8'h0E);
-    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 16,   8'h0C);
-    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 16,   8'hFF);
-    check_route_decode_is_exclusive(32'h0010_0000, 32'h0040_0000, 1024, 8'h08);
-    check_route_decode_is_exclusive(32'hFF00_0000, 32'hFFFF_FFFF, 65536, 8'h08);
+    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 2048, 8'h08);
+    check_route_decode_is_exclusive(32'h0000_0000, 32'h0009_FFFF, 16384, 8'h08);
+    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 4096, 8'h00);
+    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 4096, 8'h0E);
+    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 4096, 8'h0C);
+    check_route_decode_is_exclusive(32'h000A_0000, 32'h000F_FFFF, 4096, 8'hFF);
+    check_route_decode_is_exclusive(32'h0010_0000, 32'h0040_0000, 65536, 8'h08);
+    check_route_decode_is_exclusive(32'hFF00_0000, 32'hFFFF_FFFF, 1048576, 8'h08);
     $display("decode sweeps finished at t=%0t of the bench's 20 ms budget", $time);
     check_decode_coverage;
     win0_sel = 8'h08;

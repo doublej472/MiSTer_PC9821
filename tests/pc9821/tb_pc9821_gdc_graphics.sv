@@ -73,10 +73,19 @@ module tb_pc9821_gdc_graphics;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire        hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
@@ -126,6 +135,7 @@ module tb_pc9821_gdc_graphics;
       .egc_sft(16'd0), .egc_leng(16'd0), .egc_shift_we(1'b0),
       .scan_enable(disp_on), .scan_line_tick(scan_line_tick),
       .scan_page(gfx_line_addr[15]), .scan_line_base(gfx_line_addr[14:0]),
+      .gfx_odd_line(gfx_odd_line), .line_double(1'b0),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
@@ -144,11 +154,12 @@ module tb_pc9821_gdc_graphics;
       .clk(clk),
       .pal_mode16(gfx_mode16), .pal_dig(gfx_dig),
       .pal_wr_en(1'b0), .pal_wr_idx(4'd0), .pal_wr_chan(2'd0), .pal_wr_data(4'd0),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),
       .comp_rule(2'b00), .grph_disp(gfx_disp),
+      .gfx_odd_line(gfx_odd_line), .line_double(1'b0),
       .r_out(r_out), .g_out(g_out), .b_out(b_out)
   );
 
@@ -366,18 +377,18 @@ module tb_pc9821_gdc_graphics;
   reg        cap_seen [0:79];
   always @(posedge clk) begin
     if (armed && pixel_ce && pix_h_active && pix_v_active &&
-        (u_gdc.u_crtc.vline == cap_line) && (u_gdc.u_crtc.hdot[2:0] == 3'd0)) begin
-      cap_r[u_gdc.u_crtc.hdot[9:3]] <= r_out;
-      cap_g[u_gdc.u_crtc.hdot[9:3]] <= g_out;
-      cap_b[u_gdc.u_crtc.hdot[9:3]] <= b_out;
-      cap_seen[u_gdc.u_crtc.hdot[9:3]] <= 1'b1;
+        (o_vline == cap_line) && (o_hdot[2:0] == 3'd0)) begin
+      cap_r[o_hdot[9:3]] <= r_out;
+      cap_g[o_hdot[9:3]] <= g_out;
+      cap_b[o_hdot[9:3]] <= b_out;
+      cap_seen[o_hdot[9:3]] <= 1'b1;
     end
   end
 
   task automatic next_frame();
     begin
-      while (u_gdc.u_crtc.frame_end) @(negedge clk);
-      while (!u_gdc.u_crtc.frame_end) @(negedge clk);
+      while (o_frame_end) @(negedge clk);
+      while (!o_frame_end) @(negedge clk);
     end
   endtask
 
@@ -396,7 +407,7 @@ module tb_pc9821_gdc_graphics;
       next_frame();
       next_frame();
       armed = 1'b1;
-      wait (u_gdc.u_crtc.vline == (L + 9'd1));
+      wait (o_vline == (L + 9'd1));
       armed = 1'b0;
       repeat (2) @(posedge clk);
     end
@@ -405,8 +416,8 @@ module tb_pc9821_gdc_graphics;
   task automatic sample_rgb(input [8:0] L, input [9:0] D,
                             output [7:0] cr, output [7:0] cg, output [7:0] cb);
     begin
-      wait (u_gdc.u_crtc.vline == L);
-      wait (u_gdc.u_crtc.hdot == D);
+      wait (o_vline == L);
+      wait (o_hdot == D);
       @(negedge clk);
       cr = r_out; cg = g_out; cb = b_out;
     end
@@ -416,8 +427,8 @@ module tb_pc9821_gdc_graphics;
     reg [9:0] want_v;
     begin
       want_v = (oline >= 10'd2) ? (oline - 10'd2) : (oline + 10'd438);
-      wait (u_gdc.u_crtc.vline == want_v[8:0]);
-      wait (u_gdc.u_crtc.hdot == 10'd0);
+      wait (o_vline == want_v[8:0]);
+      wait (o_hdot == 10'd0);
       @(negedge clk);
       base = gfx_line_addr[14:0];
       page = gfx_line_addr[15];
@@ -559,13 +570,11 @@ module tb_pc9821_gdc_graphics;
 
     write_io(8'h68, 8'h09);
     capture_raster(9'd1);
-    if (!cap_seen[0] || {cap_r[0], cap_g[0], cap_b[0]} !== BLUE) begin
-      fail("line_double_mode1_4_blank: expected the core's duplicate (blue) in the 200-line mode");
-    end else begin
-      $display("KNOWN-DEVIATION line_double_mode1_4_blank: core raster 1 col 0 = %02x%02x%02x (GDC line 0 duplicated); NP2kai makegrph.c:155 and QEMU pc98-vga.c:4475 blank the repeated line when mode1[4] is set - a documented deviation",
-               cap_r[0], cap_g[0], cap_b[0]);
-      notes = notes + 1;
-    end
+    // Real Xe10 (docs/probes/LINE200-XE10.TXT), NP2kai makegrph.c:155, and QEMU pc98-vga.c:4475 blank the odd line.
+    if (!cap_seen[0] || {cap_r[0], cap_g[0], cap_b[0]} !== BLACK)
+      fail("line_double_mode1_4_blank: expected black on odd raster line in 200-line mode");
+    else
+      $display("ok       line_double_mode1_4_blank (raster 1 col 0 blanked under 0x68 <- 0x09)");
     write_io(8'h68, 8'h08);
     csrform(8'h00);
 

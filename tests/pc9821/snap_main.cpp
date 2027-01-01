@@ -18,6 +18,7 @@
 #define SNAP_STR(x) SNAP_STR2(x)
 #include SNAP_STR(VM_TOP.h)
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -29,14 +30,87 @@
 
 namespace {
 
+// Spawn zstd directly via pipe()+fork()+execvp() without a shell.
+struct ChildPipe {
+    FILE* fp = nullptr;
+    pid_t pid = -1;
+};
+
+ChildPipe spawnZstd(const std::vector<std::string>& args, bool writeEnd) {
+    int fds[2];
+    if (pipe(fds) != 0) {
+        std::perror("snap: pipe");
+        std::exit(1);
+    }
+    std::fflush(nullptr);
+    const pid_t pid = fork();
+    if (pid < 0) {
+        std::perror("snap: fork");
+        ::close(fds[0]);
+        ::close(fds[1]);
+        std::exit(1);
+    }
+    if (pid == 0) {
+        if (writeEnd) {
+            ::close(fds[1]);
+            if (dup2(fds[0], STDIN_FILENO) < 0) _exit(127);
+            ::close(fds[0]);
+        } else {
+            ::close(fds[0]);
+            if (dup2(fds[1], STDOUT_FILENO) < 0) _exit(127);
+            ::close(fds[1]);
+        }
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    if (writeEnd) {
+        ::close(fds[0]);
+        FILE* fp = fdopen(fds[1], "wb");
+        if (!fp) {
+            std::perror("snap: fdopen");
+            ::close(fds[1]);
+            std::exit(1);
+        }
+        return {fp, pid};
+    } else {
+        ::close(fds[1]);
+        FILE* fp = fdopen(fds[0], "rb");
+        if (!fp) {
+            std::perror("snap: fdopen");
+            ::close(fds[0]);
+            std::exit(1);
+        }
+        return {fp, pid};
+    }
+}
+
+int reapChild(pid_t pid) {
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+}
+
 // Serialize through a pipe (zstd) or into memory (the state hash).
 class PipeSave final : public VerilatedSerialize {
     FILE* m_fp = nullptr;
+    pid_t m_pid = -1;
     bool m_hashOnly = false;
 public:
     uint64_t m_hash = 1469598103934665603ULL;
     uint64_t m_bytes = 0;
-    void openPipe(const std::string& cmd) { m_fp = popen(cmd.c_str(), "w"); m_isOpen = m_fp; header(); }
+    void openZstd(const std::string& file) {
+        ChildPipe cp = spawnZstd({"zstd", "-q", "-1", "-T1", "-f", "-o", file}, true);
+        m_fp = cp.fp;
+        m_pid = cp.pid;
+        m_isOpen = (m_fp != nullptr);
+        header();
+    }
     void openHash() { m_hashOnly = true; m_isOpen = true; header(); }
     void flush() override {
         const size_t n = m_cp - m_bufp;
@@ -54,17 +128,29 @@ public:
         trailer();
         flush();
         m_isOpen = false;
-        if (m_fp && pclose(m_fp) != 0) { std::fprintf(stderr, "snap: compressor failed\n"); std::exit(1); }
+        if (m_fp) {
+            const int rc_close = std::fclose(m_fp);
+            m_fp = nullptr;
+            const int rc_wait = (m_pid > 0) ? reapChild(m_pid) : 0;
+            m_pid = -1;
+            if (rc_close != 0 || rc_wait != 0) {
+                std::fprintf(stderr, "snap: compressor failed\n");
+                std::exit(1);
+            }
+        }
     }
     ~PipeSave() override { close(); }
 };
 
 class PipeRestore final : public VerilatedDeserialize {
     FILE* m_fp = nullptr;
+    pid_t m_pid = -1;
 public:
-    void openPipe(const std::string& cmd) {
-        m_fp = popen(cmd.c_str(), "r");
-        m_isOpen = m_fp;
+    void openZstd(const std::string& file) {
+        ChildPipe cp = spawnZstd({"zstd", "-q", "-dc", "--", file}, false);
+        m_fp = cp.fp;
+        m_pid = cp.pid;
+        m_isOpen = (m_fp != nullptr);
         m_endp = m_bufp;
         header();
     }
@@ -73,13 +159,28 @@ public:
         for (const uint8_t* sp = m_cp; sp < m_endp; *rp++ = *sp++) {}
         m_endp = m_bufp + (m_endp - m_cp);
         m_cp = m_bufp;
-        m_endp += fread(m_endp, 1, m_bufp + bufferSize() - m_endp, m_fp);
+        const size_t want = m_bufp + bufferSize() - m_endp;
+        const size_t got = fread(m_endp, 1, want, m_fp);
+        if (got == 0 && ferror(m_fp)) {
+            std::fprintf(stderr, "snap: read failed\n");
+            std::exit(1);
+        }
+        m_endp += got;
     }
     void close() override {
         if (!m_isOpen) return;
         trailer();
         m_isOpen = false;
-        pclose(m_fp);
+        if (m_fp) {
+            std::fclose(m_fp);
+            m_fp = nullptr;
+            const int rc_wait = (m_pid > 0) ? reapChild(m_pid) : 0;
+            m_pid = -1;
+            if (rc_wait != 0) {
+                std::fprintf(stderr, "snap: decompressor failed\n");
+                std::exit(1);
+            }
+        }
     }
     ~PipeRestore() override { close(); }
 };
@@ -110,7 +211,7 @@ void writeState(VerilatedContext& ctx, VM_TOP& top, const std::string& file, con
     const auto t0 = std::chrono::steady_clock::now();
     if (endsWith(file, ".zst")) {
         PipeSave os;
-        os.openPipe("zstd -q -1 -T1 -f -o '" + file + "'");
+        os.openZstd(file);
         os << key << posedges << &ctx << top;
         os.close();
         std::printf("SNAP %s %s at posedge %llu: %llu bytes raw (%.2f s)\n", what, file.c_str(),
@@ -154,7 +255,7 @@ int main(int argc, char** argv) {
         std::string fkey;
         if (endsWith(restore, ".zst")) {
             PipeRestore is;
-            is.openPipe("zstd -q -dc '" + restore + "'");
+            is.openZstd(restore);
             is >> fkey;
             if (fkey != key) {
                 std::fprintf(stderr, "SNAP STALE %s: key %s, this build %s\n", restore.c_str(),
@@ -167,6 +268,10 @@ int main(int argc, char** argv) {
         } else {
             VerilatedRestore is;
             is.open(restore.c_str());
+            if (!is.isOpen()) {
+                std::fprintf(stderr, "snap: cannot read %s\n", restore.c_str());
+                return 1;
+            }
             is >> fkey;
             if (fkey != key) {
                 std::fprintf(stderr, "SNAP STALE %s: key %s, this build %s\n", restore.c_str(),
@@ -196,19 +301,44 @@ int main(int argc, char** argv) {
             vals.push_back(std::strtoul(sweepS.substr(p, q - p).c_str(), nullptr, 0));
             p = q + 1;
         }
-        const size_t jobs = jobsS.empty() ? 1 : std::strtoul(jobsS.c_str(), nullptr, 0);
+        const size_t jobsRaw = jobsS.empty() ? 1 : std::strtoul(jobsS.c_str(), nullptr, 0);
+        const size_t jobs = jobsRaw ? jobsRaw : 1;
         size_t running = 0, failed = 0;
+        bool isChild = false;
+        auto reapOne = [&]() {
+            int st = 0;
+            pid_t r;
+            do { r = wait(&st); } while (r < 0 && errno == EINTR);
+            if (r < 0) {
+                std::perror("snap: wait");
+                ++failed;
+                return false;
+            }
+            --running;
+            if (!WIFEXITED(st) || WEXITSTATUS(st)) ++failed;
+            return true;
+        };
         std::fflush(stdout);
         for (size_t i = 0; i < vals.size(); ++i) {
-            if (running == jobs) { int st; wait(&st); --running; if (!WIFEXITED(st) || WEXITSTATUS(st)) ++failed; }
+            if (running == jobs) { if (!reapOne()) break; }
             const pid_t pid = fork();
-            if (pid == 0) { speed = vals[i]; std::printf("SWEEP child speed=%u\n", speed); break; }
-            ++running;
-            if (i + 1 == vals.size()) {
-                while (running) { int st; wait(&st); --running; if (!WIFEXITED(st) || WEXITSTATUS(st)) ++failed; }
-                std::printf("SWEEP done: %zu variants, %zu failed, %.2f s wall\n", vals.size(), failed, secs(t0));
-                return failed ? 1 : 0;
+            if (pid < 0) {
+                std::perror("snap: fork");
+                ++failed;
+                continue;
             }
+            if (pid == 0) {
+                speed = vals[i];
+                std::printf("SWEEP child speed=%u\n", speed);
+                isChild = true;
+                break;
+            }
+            ++running;
+        }
+        if (!isChild) {
+            while (running) { if (!reapOne()) break; }
+            std::printf("SWEEP done: %zu variants, %zu failed, %.2f s wall\n", vals.size(), failed, secs(t0));
+            return failed ? 1 : 0;
         }
     }
 

@@ -104,10 +104,11 @@ REGIONS: tuple[Region, ...] = (
            SPEAK_NAME, optional=True,
            note=("The Speak Board's 16 KiB option ROM, served read-only in the same",
                  "0xCC000-0xCFFFF window while the OSD's Sound board is the Speak Board",
-                 "(the -86's SOUND.ROM is not shown then). Without the image the window",
-                 "reads 0xFF; software that does not call the board's BIOS does not need it.",
-                 "build_pack.py --speak-rom takes the 16 KiB image or the two 8 KiB EPROM",
-                 "dumps (even bytes first), see the module docstring.")),
+                 "(the -86's SOUND.ROM is not shown then). Without SPEAKBOARD.ROM,",
+                 "build_pack.py copies SOUND.ROM into this slot when SOUND.ROM is",
+                 "supplied (matching NP2kai's fallback); if neither is supplied the",
+                 "window reads 0xFF. build_pack.py --speak-rom takes the 16 KiB image",
+                 "or the two 8 KiB EPROM dumps (even bytes first), see the module docstring.")),
 )
 
 EXTRACTS: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] = tuple(

@@ -15,7 +15,7 @@ module tb_pc9821_crtc_geom_equiv;
   reg [13:0] tram_cpu_addr = 0;
   reg  [7:0] tram_cpu_din = 0;
   reg        tram_cpu_we = 0;
-  reg  [2:0] cfg_fdd_mode = 0;
+  reg  [2:0] boot_order_sel = 0;
   reg        wk_tr_read = 0;
   reg [13:0] wk_tr_addr = 0;
   reg [15:0] ank_word = 0;
@@ -86,7 +86,7 @@ module tb_pc9821_crtc_geom_equiv;
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .rst_n_vid(rst_n_sys), .pixel_ce(pixel_ce), .io_wr(io_wr),
       .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din), .tram_cpu_we(tram_cpu_we),
-      .cfg_fdd_mode(cfg_fdd_mode), .wk_tr_read(wk_tr_read), .wk_tr_addr(wk_tr_addr),
+      .boot_order_sel(boot_order_sel), .wk_tr_read(wk_tr_read), .wk_tr_addr(wk_tr_addr),
       .ank_word(ank_word), .jc_rd_q(jc_rd_q), .cg_ram_vid_q(cg_ram_vid_q),
       .vsync_irq_arm(vsync_irq_arm), .io_dout(d_io_dout), .gdc_ff2_state(d_gdc_ff2_state),
       .tram_cpu_dout(d_tram_cpu_dout), .o_tram_vid_q(d_o_tram_vid_q),
@@ -123,7 +123,7 @@ module tb_pc9821_crtc_geom_equiv;
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce), .io_wr(io_wr),
       .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din), .tram_cpu_we(tram_cpu_we),
-      .cfg_fdd_mode(cfg_fdd_mode), .wk_tr_read(wk_tr_read), .wk_tr_addr(wk_tr_addr),
+      .boot_order_sel(boot_order_sel), .wk_tr_read(wk_tr_read), .wk_tr_addr(wk_tr_addr),
       .ank_word(ank_word), .jc_rd_q(jc_rd_q), .cg_ram_vid_q(cg_ram_vid_q),
       .vsync_irq_arm(vsync_irq_arm), .io_dout(r_io_dout), .gdc_ff2_state(r_gdc_ff2_state),
       .tram_cpu_dout(r_tram_cpu_dout), .o_tram_vid_q(r_o_tram_vid_q),
@@ -154,9 +154,73 @@ module tb_pc9821_crtc_geom_equiv;
   // Out of the compare, where the shipped module differs from the pre-change text on purpose: the SYNC C/R byte loads the text pitch and the 24 kHz x floor is 90, not NP2kai's 100
   // (docs/probes/KIT2-XE10-TXTMODE.TXT:36); the digital palette is live (docs/probes/XE10T-XE10-RASTER.TXT:28); status bit 6 rises at the VSYNC fall
   // (docs/probes/XE10Y-XE10-K3M.TXT:38); hs_out porches follow the uPD7220 field map (MAME upd7220.cpp:1243-1246), vs_out moves on the HSYNC edge (MAME update_vsync_timer).
-  wire p_diff = (dut.pitch != ref0.pitch) || (dut.v_pitch != ref0.v_pitch) ||
+  // Black-box trackers for the intentional DUT-vs-ref differences (SYNC C/R loads pitch; HACTIVE < 640 clamps last cell).
+  reg [7:0] tb_sync [0:7];
+  reg [7:0] tb_dut_pitch;
+  reg       tb_sync_pend, tb_cmd_act, tb_pram_act;
+  reg [2:0] tb_sync_cnt, tb_cur_k, tb_param_cnt;
+  reg [3:0] tb_pram_ptr;
+  reg       tb_lc_diff;
+  wire      tb_rst_cmd = (io_din == 8'h00) || (io_din == 8'h01) || (io_din == 8'h09);
+  function automatic [9:0] tb_hact_of(input [7:0] b1, b2, b3, b4);
+    reg [9:0] cr, x_raw, x_cl, hactmax;
+    reg [12:0] hact8;
+    begin
+      cr      = {2'b00, b1} + 10'd2;
+      x_raw   = cr + {5'd0, b2[4:0]} + {4'd0, b3[7:2]} + {4'd0, b4[5:0]} + 10'd3;
+      x_cl    = (x_raw < 10'd90) ? 10'd90 : (x_raw > 10'd112) ? 10'd112 : x_raw;
+      hact8   = {cr, 3'b000};
+      hactmax = (x_cl * 10'd8) - 10'd8;
+      tb_hact_of = (hact8 > {3'b000, hactmax}) ? hactmax : hact8[9:0];
+    end
+  endfunction
+  always @(posedge clk_sys) begin
+    if (!rst_n_sys) begin
+      tb_sync[0] <= 8'h10; tb_sync[1] <= 8'h4e; tb_sync[2] <= 8'h07; tb_sync[3] <= 8'h25;
+      tb_sync[4] <= 8'h07; tb_sync[5] <= 8'h07; tb_sync[6] <= 8'h90; tb_sync[7] <= 8'h65;
+      tb_dut_pitch <= 8'd80;
+      tb_sync_pend <= 1'b0; tb_sync_cnt <= 3'd0;
+      tb_cmd_act   <= 1'b0; tb_cur_k <= 3'd0; tb_param_cnt <= 3'd0;
+      tb_pram_act  <= 1'b0; tb_pram_ptr <= 4'd0;
+      tb_lc_diff   <= 1'b0;
+    end else begin
+      if (pixel_ce && d_o_frame_end)
+        tb_lc_diff <= (tb_hact_of(tb_sync[1], tb_sync[2], tb_sync[3], tb_sync[4]) < 10'd640);
+      if (io_wr && io_addr == 8'h60) begin
+        if (tb_sync_pend) begin
+          tb_sync[tb_sync_cnt] <= io_din;
+          if (tb_sync_cnt == 3'd1) tb_dut_pitch <= {io_din[7:1], 1'b0};
+          if (tb_sync_cnt == 3'd7) begin tb_sync_pend <= 1'b0; tb_sync_cnt <= 3'd0; end
+          else tb_sync_cnt <= tb_sync_cnt + 3'd1;
+        end else if (tb_pram_act) begin
+          tb_pram_ptr <= tb_pram_ptr + 4'd1;
+          if (tb_pram_ptr == 4'd15) tb_pram_act <= 1'b0;
+        end else if (tb_cmd_act) begin
+          if (tb_param_cnt + 3'd1 == ((tb_cur_k == 3'd1 || tb_cur_k == 3'd2) ? 3'd3 : 3'd1)) begin
+            tb_cmd_act <= 1'b0; tb_param_cnt <= 3'd0;
+            if (tb_cur_k == 3'd0) tb_dut_pitch <= {io_din[7:1], 1'b0};
+          end else tb_param_cnt <= tb_param_cnt + 3'd1;
+        end
+      end else if (io_wr && io_addr == 8'h62) begin
+        tb_cur_k <= (io_din == 8'h47) ? 3'd0 : (io_din == 8'h49) ? 3'd1 : (io_din == 8'h4B) ? 3'd2 :
+                    (io_din == 8'h06) ? 3'd3 : (io_din == 8'hE0) ? 3'd4 : 3'd5;
+        tb_sync_pend <= (io_din == 8'h0E) || (io_din == 8'h0F) || tb_rst_cmd;
+        tb_sync_cnt  <= 3'd0;
+        tb_pram_act  <= (io_din[7:4] == 4'h7);
+        tb_pram_ptr  <= io_din[3:0];
+        if (io_din == 8'h0E || io_din == 8'h0F || io_din == 8'h0D || io_din == 8'h6B ||
+            io_din == 8'h0C || io_din == 8'h05 || tb_rst_cmd)
+          tb_cmd_act <= 1'b0;
+        else if (io_din == 8'h06 || io_din == 8'h47 || io_din == 8'h49 || io_din == 8'h4B) begin
+          tb_cmd_act <= 1'b1; tb_param_cnt <= 3'd0;
+        end else tb_cmd_act <= 1'b0;
+      end
+    end
+  end
+
+  wire p_diff = (tb_dut_pitch != ref0.pitch) || (d_o_v_pitch != ref0.v_pitch) ||
                 (d_o_v_row0_stale != r_o_v_row0_stale);
-  wire lc_diff = (dut.s_lc80_r != 7'd79) || (dut.s_lc40_r != 6'd39);
+  wire lc_diff = tb_lc_diff;
   reg [1:0] p_tail = 2'd0, lc_tail = 2'd0;
   wire line_tick = pixel_ce && (r_o_hdot == r_o_htotal - 10'd1);
   always @(posedge clk_sys) begin
@@ -227,7 +291,7 @@ module tb_pc9821_crtc_geom_equiv;
     jc_rd_q      <= $random(seed);
     cg_ram_vid_q <= $random(seed);
     wk_tr_read   <= (($random(seed) & 63) == 0);
-    wk_tr_addr   <= $random(seed);
+    wk_tr_addr   <= ($random(seed) & 14'h3FFF) % 14'd12288;
     tram_cpu_we  <= (($random(seed) & 31) == 0);
     tram_cpu_addr <= $random(seed);
     tram_cpu_din <= $random(seed);

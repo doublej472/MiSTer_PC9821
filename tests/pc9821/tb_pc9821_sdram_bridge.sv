@@ -31,23 +31,20 @@ module tb_pc9821_sdram_bridge;
   wire  [1:0] SDRAM_BA, SDRAM_DQM;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
-  split_sdram_backend #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)
   ) backend (
-      .clk(clk), .reset(reset), .refresh_allowed(refresh_allowed),
+      .clk(clk), .reset(reset), .warm_reset(1'b0), .refresh_allowed(refresh_allowed),
       .sdram_size(2'd3), .busy(busy),
-      .mem0_valid(valid[0]), .mem0_ready(ready[0]), .mem0_write(wr[0]), .mem0_addr(addr[0]),
+      .mem0_valid(valid[0]), .mem0_ready(ready[0]), .mem0_write(wr[0]), .mem0_addr(addr[0][26:0]),
       .mem0_din(din[0]), .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
-      .mem0_dout(dout[0]), .mem0_resp_valid(resp[0]), .mem0_be(be[0]), .mem0_burstcount(burst[0]),
-      .mem1_valid(valid[1]), .mem1_ready(ready[1]), .mem1_write(wr[1]), .mem1_addr(addr[1]),
-      .mem1_din(din[1]), .mem1_dout(dout[1]), .mem1_resp_valid(resp[1]), .mem1_be(be[1]),
-      .mem1_burstcount(burst[1]),
-      .mem2_valid(valid[2]), .mem2_ready(ready[2]), .mem2_write(wr[2]), .mem2_addr(addr[2]),
+      .mem0_dout(dout[0]), .mem0_resp_valid(resp[0]), .mem0_be(be[0]), .mem0_burst(burst[0][3:0]),
+      .mem1_valid(valid[1]), .mem1_ready(ready[1]), .mem1_addr(addr[1][26:0]),
+      .mem1_dout(dout[1]), .mem1_resp_valid(resp[1]), .mem1_burst(burst[1][3:0]),
+      .mem2_valid(valid[2]), .mem2_ready(ready[2]), .mem2_write(wr[2]), .mem2_addr(addr[2][26:0]),
       .mem2_din(din[2]), .mem2_dout(dout[2]), .mem2_resp_valid(resp[2]), .mem2_be(be[2]),
-      .mem2_burstcount(burst[2]),
-      .mem3_valid(valid[3]), .mem3_ready(ready[3]), .mem3_write(wr[3]), .mem3_addr(addr[3]),
-      .mem3_din(din[3]), .mem3_dout(dout[3]), .mem3_resp_valid(resp[3]), .mem3_be(be[3]),
-      .mem3_burstcount(burst[3]),
+      .mem3_valid(valid[3]), .mem3_ready(ready[3]), .mem3_addr(addr[3][26:0]),
+      .mem3_dout(dout[3]), .mem3_resp_valid(resp[3]), .mem3_burst(burst[3][3:0]),
       .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_ba(SDRAM_BA), .sdram_dqm(SDRAM_DQM),
       .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS), .sdram_cke(CKE)
   );
@@ -145,18 +142,21 @@ module tb_pc9821_sdram_bridge;
       chk(w, 32'hC0C0_0100, "port 1..3 read of the same chip-0 offset");
     end
     write(0, 32'h0000_0200, 32'h0C0C_0200, 4'hF);
-    write(1, 32'h0400_0200, 32'h1C1C_0200, 4'hF);
+    write(2, 32'h0400_0200, 32'h1C1C_0200, 4'hF);
     read(0, 32'h0400_0200, w);
-    chk(w, 32'h1C1C_0200, "port 1 write lands in chip 1");
+    chk(w, 32'h1C1C_0200, "port 2 write lands in chip 1");
     read(0, 32'h0000_0200, w);
-    chk(w, 32'h0C0C_0200, "port 1 write leaves chip 0's word alone");
+    chk(w, 32'h0C0C_0200, "port 2 write leaves chip 0's word alone");
 
-    for (p = 1; p < 4; p = p + 1) begin
-      write(0, 32'h0000_0400 + p * 4, 32'h1122_3344, 4'hF);
-      write(p, 32'h0000_0400 + p * 4, 32'h0000_AB00, 4'b0010);
-      read(0, 32'h0000_0400 + p * 4, w);
-      chk(w, 32'h1122_AB44, "port 1..3 byte store keeps the other three bytes");
-    end
+    // Byte-masked writes on the two writable ports (0 and 2).
+    write(0, 32'h0000_0400, 32'h1122_3344, 4'hF);
+    write(0, 32'h0000_0400, 32'h0000_AB00, 4'b0010);
+    read(1, 32'h0000_0400, w);
+    chk(w, 32'h1122_AB44, "port 0 byte store keeps the other three bytes");
+    write(0, 32'h0000_0408, 32'h1122_3344, 4'hF);
+    write(2, 32'h0000_0408, 32'h0000_AB00, 4'b0010);
+    read(3, 32'h0000_0408, w);
+    chk(w, 32'h1122_AB44, "port 2 byte store keeps the other three bytes");
 
     @(negedge clk);
     refresh_allowed = 1'b0;

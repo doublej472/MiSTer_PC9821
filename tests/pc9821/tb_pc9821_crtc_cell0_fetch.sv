@@ -40,6 +40,15 @@ module tb_pc9821_crtc_cell0_fetch;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
   reg cg_record_restore = 0;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
@@ -58,7 +67,7 @@ module tb_pc9821_crtc_cell0_fetch;
   wire         gfx_disp;
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (.*);
@@ -99,9 +108,9 @@ module tb_pc9821_crtc_cell0_fetch;
   endtask
   task automatic next_frame();
     begin
-      while (dut.u_crtc.frame_end) @(negedge clk_sys);
-      while (!dut.u_crtc.frame_end) @(negedge clk_sys);
-      wait (dut.u_crtc.vline == 0);
+      while (o_frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
+      wait (o_vline == 0);
     end
   endtask
 
@@ -111,7 +120,7 @@ module tb_pc9821_crtc_cell0_fetch;
   reg        op0 = 1'b0, op1 = 1'b0;
   wire       act = pix_h_active && pix_v_active;
   always @(negedge clk_sys) begin
-    if (dut.u_crtc.frame_end) begin armed = 1'b1; line_n = -1; end
+    if (o_frame_end) begin armed = 1'b1; line_n = -1; end
     if (armed && act && !act_d) begin
       line_n = line_n + 1;
       if (line_n == 0) begin op0 = 1'b0; op1 = 1'b0; end
@@ -126,31 +135,33 @@ module tb_pc9821_crtc_cell0_fetch;
 
   task automatic case_vblank(input [7:0] code, input exp, input string name);
     begin
-      wait (dut.u_crtc.vline == 10'd420);
+      wait (o_vline == 10'd420);
       write_tram(14'h0000, code);
       next_frame();
-      wait (dut.u_crtc.vline == 10'd4);
+      wait (o_vline == 10'd4);
       if (op1 !== exp) fail($sformatf("%0s: line 1 dots 0-7 opaque=%0d, want %0d", name, op1, exp));
       if (op0 !== exp) fail($sformatf("%0s: line 0 dots 0-7 opaque=%0d, want %0d (the first raster line shows the previous frame)", name, op0, exp));
     end
   endtask
 
-  // A master SCROLL written after the frame's row-0 snapshot (WK_SNAP) and before its end.
+  // A master SCROLL written after the frame's row-0 snapshot (WK_SNAP = vtotal - 9) and before its end.
+  wire [9:0] wk_snap_line = o_vtotal - 10'd9;
+  wire [9:0] vtot_m1_line = o_vtotal - 10'd1;
   integer snap_line = 0;
   task automatic case_scroll(input [7:0] sad_lo, input exp, input string name);
     begin
-      wait (dut.u_crtc.vline == dut.u_crtc.WK_SNAP + 10'd3);
+      wait (o_vline == wk_snap_line + 10'd3);
       write_io(8'h62, 8'h70);
       write_io(8'h60, sad_lo); write_io(8'h60, 8'h00);
       write_io(8'h60, 8'h00); write_io(8'h60, 8'h19);
       snap_line = -1;
-      while (!dut.u_crtc.frame_end) begin
+      while (!o_frame_end) begin
         @(negedge clk_sys);
-        if (snap_line < 0 && dut.u_crtc.cfg_dirty_sync[1]) snap_line = dut.u_crtc.vline;
+        if (snap_line < 0 && o_cfg_pending) snap_line = o_vline;
       end
-      if (snap_line <= dut.u_crtc.WK_SNAP || snap_line > dut.u_crtc.VTOT_M1)
+      if (snap_line <= wk_snap_line || snap_line > vtot_m1_line)
         fail($sformatf("%0s: the SCROLL reached the CRTC at line %0d, not between the row-0 snapshot and the frame end (vacuous case)", name, snap_line));
-      wait (dut.u_crtc.vline == 10'd4);
+      wait (o_vline == 10'd4);
       if (op1 !== exp) fail($sformatf("%0s: line 1 dots 0-7 opaque=%0d, want %0d", name, op1, exp));
       if (op0 !== exp) fail($sformatf("%0s: line 0 dots 0-7 opaque=%0d, want %0d (cell 0 drawn from the previous start address)", name, op0, exp));
     end
@@ -168,7 +179,7 @@ module tb_pc9821_crtc_cell0_fetch;
     write_tram(14'h2000, 8'hE1);
     write_io(8'h62, 8'h0D);
     next_frame(); next_frame();
-    wait (dut.u_crtc.vline == 10'd4);
+    wait (o_vline == 10'd4);
     if (op0 !== 1'b1 || op1 !== 1'b1) fail("the 'A' in cell 0 is not drawn on lines 0 and 1 (vacuous case)");
 
     case_vblank(8'h20, 1'b0, "blank written in vblank");
@@ -181,7 +192,7 @@ module tb_pc9821_crtc_cell0_fetch;
     write_tram(14'h00A1, 8'h00);
     write_tram(14'h2050, 8'hE1);
     next_frame(); next_frame();
-    wait (dut.u_crtc.vline == 10'd4);
+    wait (o_vline == 10'd4);
     if (op0 !== 1'b1 || op1 !== 1'b1) fail("the 'A' at start address 0 is not drawn (vacuous case)");
     case_scroll(8'h50, 1'b0, "late SCROLL to the blank cell");
     case_scroll(8'h00, 1'b1, "late SCROLL back to 'A'");

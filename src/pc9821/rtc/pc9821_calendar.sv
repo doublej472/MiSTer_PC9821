@@ -1,7 +1,87 @@
-// The serial calendar, a uPD4990A with the uPD4993A's extended form (docs/dev/calendar.md). Follows NP2kai
-// io/upd4990.c and QEMU hw/misc/pc98-sys.c. The firmware's reader is BANK7@0x5DA2 and its TIMESET writer
-// BANK7@0x5D76-0x5D8E.
+// The serial calendar, a uPD4990A with the uPD4993A's extended form. Follows NP2kai
+// io/upd4990.c, QEMU hw/misc/pc98-sys.c, and Xe10 captures (KIT2/KIT13/KIT14/KIT15). The firmware's
+// reader is BANK7@0x5DA2 and its TIMESET writer BANK7@0x5D76-0x5D8E.
+//
+// Port-group contract:
+// 1. Clock, Reset & Parameters:
+//    - Single synchronous clock `clk`; synchronous active-low `rst_n`.
+//    - Parameter `SYS_CLOCK_HZ` (default 0): must satisfy `SYS_CLOCK_HZ > 0`,
+//      `(SYS_CLOCK_HZ % 64) == 0`, and `SYS_CLOCK_HZ / 64 >= 2` (i.e., multiple of 64 Hz and
+//      >= 128 Hz; guarded at elaboration). Serial TP opcodes 5..7 (256/2048/4096 Hz) require
+//      `SYS_CLOCK_HZ >= 4096` (enforced by sim-only assertion when `SYS_CLOCK_HZ < 4096`).
+//    - Battery-backed registers ignoring `rst_n`: `c_sec`, `c_min`, `c_hour`, `c_day`, `c_month`,
+//      `c_year`, `c_wday`, `hz_pre`, `hz_cnt`, `hz_wrap_r` (powered up via `initial` to
+//      `00-01-01 00:00:00` wday `0`; updated via `rtc_load`, guest `TIME SET`, or 1 Hz rollover).
+//    - Reset by `!rst_n`: `mode_reg <= 8'hEF`, serial command/shift registers (`cmd_last`,
+//      `cmd_serial`, `parallel`, `sreg`, `shifting`, `wave`), TP/interval unit (`tp_mode <= 3'd0`
+//      [opcode 4, 64 Hz], `iv_run <= 1'b0`, `iv_sub <= 6'd0`, `iv_sec <= 6'd0`, TP prescaler),
+//      and tick unit (`tick_rate <= 2'd1` [/2 -> 32 Hz at default 64 Hz TP], `tick_en <= 1'b1`,
+//      `tick_flag <= 1'b0`, `tick_line <= 1'b0` — `irq` is ACTIVE-LOW and resets asserted LOW
+//      matching real Xe10 hardware, `tick_ph <= 2'd0`, `tick_low <= '0`).
+// 2. Handshake:
+//    - `rtc_load` / `rtc_bcd[55:0]`: 1-cycle synchronous host time load strobe (active even during
+//      `!rst_n`); resets `hz_pre` and `hz_cnt`. Priority on collision: if `rtc_load` coincides with
+//      guest `TIME SET` (`ts_load && rst_n`), `rtc_load` wins for all calendar registers and clears
+//      both `hz_pre` and `hz_cnt`, while `timeset_stb` still pulses for 1 cycle.
+//    - `cmd_we` / `cmd_din[7:0]`: 1-cycle synchronous write strobe (port `0x20`). Commands execute
+//      on rising `cmd_din[3]` (STB) and serial shifts occur on rising `cmd_din[4]` (CLK) relative
+//      to the previously written `cmd_last`. Opcodes `4..7` select continuous TP (64/256/2048/
+//      4096 Hz); `8..B` select and start the 1/10/30/60 s interval timer (resetting its counter);
+//      `C` resets the interval counter without altering TP mode or run state; `D` runs/resumes the
+//      interval timer without resetting it or altering TP mode; `E` stops the interval timer
+//      without altering TP mode. Opcodes `0..3` preserve TP/interval state.
+//    - `mode_we` / `mode_din[7:0]` / `mode_dout[7:0]`: 1-cycle synchronous write strobe (port
+//      `0x12A`); `mode_dout` continuously exposes registered `mode_reg`.
+//    - `tick_we` / `tick_rd` / `tick_din[7:0]` / `tick_dout[7:0]`: 1-cycle synchronous write/read
+//      strobes (port `0x128`). `tick_rd` side effect: clears `tick_flag` (`tick_dout[4]`), unless a
+//      tick occurs in the same cycle (set wins). `tick_we` updates `tick_rate`/`tick_en` without
+//      restarting the free-running TP divider and takes effect immediately for same-cycle ticks.
+//      Coincident `cmd_stb` (`4..E`) and TP/interval ticks merge on the same cycle.
+//    - `irq`: registered ACTIVE-LOW pulse output (`tick_line`); resets LOW (`0`), pulses LOW for
+//      `round(1889 ns * SYS_CLOCK_HZ)` cycles (>= 1) per enabled tick, then returns HIGH (`1`).
+//    - `timeset_stb`: combinational 1-cycle pulse (`ts_load && rst_n`) on a guest `TIME SET` STB
+//      rising edge while `rst_n == 1`.
+// 3. Latency & Mode Asymmetry:
+//    - `cdat`: 0-cycle combinational (`shifting ? sreg[0] : (wave && hz_half)`), emitting LSB-first
+//      shift data in SHIFT mode or the 1 Hz half-second wave (low first half, rising at +0.5 s) in
+//      HOLD / TIME READ mode (`docs/probes/D3-XE10-CALH.TXT`).
+//    - `mode_dout`, `tick_dout`: registered outputs continuously driven (0-cycle read of state).
+//      `mode_reg` resets to `0xEF` (bit 5 = uPD4993A extended form).
+//    - `TIME READ` snapshots the 48-bit payload into `sreg` and clears `shifting`; a subsequent
+//      `SHIFT` command enables bit shifting on rising `CLK`.
+//    - `TIME SET` loads the 48-bit `sreg` regardless of shifted bit count (40-bit and 1-bit sets
+//      shift into the same 48-bit register without padding/realignment; `docs/probes/LNX-XE10-CAL40.TXT`),
+//      clears `hz_cnt` while preserving the free-running 64 Hz `hz_pre` phase (so the first second is
+//      short by `< 1/64 s`; `docs/probes/D3-XE10-CALH.TXT`, `docs/probes/KIT15-XE10-CALS3.TXT`,
+//      `docs/probes/XE10Z-XE10.TXT`), and clears `shifting`.
+//    - `TIME SET` digit folding & BCD rollover (`docs/probes/XE10Z-XE10.TXT`,
+//      `docs/probes/KIT14-XE10-CALS2.TXT`): any units nibble with bits 3 and 1 both set (`A/B/E/F`)
+//      clears to `0` (seconds carries into tens, all other fields drop the carry); sec/min tens keep
+//      3 bits and fold `6..7 -> 0` (seconds tens fold carries into minutes via BCD increment); hour
+//      tens keep 2 bits and `tens[1] && units[2]` clears hour to `00`; day units with bits 3 and 1
+//      set keep bit 0 alone (`{3'd0, u[0]}`) with tens kept; month `0xD`/`0xF` fold to `1` while
+//      `0xE` is kept; weekday keeps 3 bits and `7 -> 0`; year folds both nibbles via `u[3]&&u[1]->0`.
+//      During 1 Hz increment, out-of-range units digits count up until `(u+1)` has bits 3 and 1 set,
+//      carrying into tens (`0x1C -> 0x1D -> 0x20`).
+//    - `0x128` writes do not restart the free-running TP divider (`docs/probes/KIT2-XE10-AUDIT2.TXT`);
+//      reading `0x128` clears `tick_flag` (bit 4) only and never raises/clears `irq`
+//      (`docs/probes/XE10T-XE10-AUDIT.TXT`, `docs/probes/KIT2-XE10-AUDIT2.TXT`). Disabling `tick_en`
+//      or selecting rate `2'd2` suppresses new tick pulses without altering an active low `irq` pulse
+//      (`docs/probes/XAUTO2-XE10-IRQS.TXT`, `docs/probes/KIT14-XE10-CALC.TXT`); each enabled tick
+//      drives `irq` low for 1889 ns (2 CALW samples; `docs/probes/KIT13-XE10-AUDIT2.TXT`).
+// 4. Packing & Valid Ranges:
+//    - `rtc_bcd[55:0]`: `{wday[55:48], year[47:40], month[39:32], day[31:24], hour[23:16],
+//      min[15:8], sec[7:0]}` (packed BCD; `wday` `0..6`; `month` BCD `0x01..0x12`).
+//    - `cmd_din[5:0]` (`[7:6]` unused): `[2:0]` parallel command (`0`=HOLD, `1`=SHIFT, `2`=TIMESET,
+//      `3`=TIMEREAD, `7`=serial command mode), `[3]` STB, `[4]` CLK, `[5]` DATA.
+//      4-bit serial opcodes: `0`=HOLD, `1`=SHIFT, `2`=TIMESET, `3`=TIMEREAD, `4..7`=TP
+//      64/256/2048/4096 Hz, `8..B`=interval 1/10/30/60 s, `C`=interval reset, `D`=interval run,
+//      `E`=interval stop, `F`=unused.
+//    - `tick_din[7:0]`: `[7]` enable, `[1:0]` TP divider (`0`=/1, `1`=/2, `2`=disabled, `3`=/4;
+//      at default 64 Hz TP: 64/32/off/16 Hz); `[6:2]` unused.
+//    - `tick_dout[7:0]`: `{tick_en[7], 2'b00, tick_flag[4], 2'b00, tick_rate[1:0]}`.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_calendar #(
@@ -25,13 +105,17 @@ module pc9821_calendar #(
     /* verilator lint_on UNUSEDSIGNAL */
     output wire [7:0]  tick_dout,
     output wire        cdat,
-    output wire        irq
+    output wire        irq,
+    output wire        timeset_stb
 );
 
-  localparam [3:0] CMD_HOLD     = 4'd0;
-  localparam [3:0] CMD_SHIFT    = 4'd1;
-  localparam [3:0] CMD_TIMESET  = 4'd2;
-  localparam [3:0] CMD_TIMEREAD = 4'd3;
+  localparam [3:0] CMD_HOLD      = 4'h0;
+  localparam [3:0] CMD_SHIFT     = 4'h1;
+  localparam [3:0] CMD_TIMESET   = 4'h2;
+  localparam [3:0] CMD_TIMEREAD  = 4'h3;
+  localparam [3:0] CMD_INT_RESET = 4'hC;
+  localparam [3:0] CMD_INT_RUN   = 4'hD;
+  localparam [3:0] CMD_INT_STOP  = 4'hE;
 
   reg [7:0] c_sec, c_min, c_hour, c_day, c_month, c_year, c_wday;
   reg [7:0] mode_reg;
@@ -53,6 +137,10 @@ module pc9821_calendar #(
   reg        tick_flag;
   reg        tick_line;
   reg [1:0]  tick_ph;
+  reg [2:0]  tp_mode;   // 0..3: TP 64/256/2048/4096 Hz (op 4..7); 4..7: interval 1/10/30/60 s (op 8..B)
+  reg        iv_run;
+  reg [5:0]  iv_sub;
+  reg [5:0]  iv_sec;
   reg        hz_wrap_r;
 
   // The month is decimal in the high nibble (NP2kai calendar.c:163, :177).
@@ -120,33 +208,128 @@ module pc9821_calendar #(
     endcase
   endfunction
 
-  // Free-running: a 0x128 write does not restart it (docs/probes/KIT2-XE10-AUDIT2.TXT:31-41).
-  localparam integer TICK64_N = SYS_CLOCK_HZ / 64;
-  localparam integer TICK_W = (TICK64_N > 1) ? $clog2(TICK64_N) : 1;
-  reg [TICK_W-1:0] tick_div;
-  reg              tick_step_r;
-  wire             tick_step = tick_step_r;
-  wire [1:0]  tick_rate_eff = tick_we ? tick_din[1:0] : tick_rate;
-  wire        tick_en_eff   = tick_we ? tick_din[7]   : tick_en;
-  wire        tick_now      = tick_step && ((tick_rate_eff == 2'd0) ||
-                                            ((tick_rate_eff == 2'd1) && tick_ph[0]) ||
-                                            ((tick_rate_eff == 2'd3) && (tick_ph == 2'd3)));
+  // Free-running TP divider: a 0x128 write does not restart it (docs/probes/KIT2-XE10-AUDIT2.TXT:31-41).
+  // Serial opcodes 4-7 select 64/256/2048/4096 Hz TP and 8-B select 1/10/30/60 s intervals, feeding
+  // the 0x128 /1, /2, /4 divider (KIT14-XE10-CALS2.TXT:222-242, KIT15-XE10-CALS3.TXT:40-60).
+  // A Bresenham accumulator modulo TICK64_N (= SYS_CLOCK_HZ / 64) stepping by 64 yields exact
+  // clock-invariant 4096/2048/256 Hz averages while keeping 64 Hz cycle-exact at TICK64_N cycles.
+  localparam integer TICK64_N   = SYS_CLOCK_HZ / 64;
+  localparam integer TICK_W     = (TICK64_N > 1) ? $clog2(TICK64_N) : 1;
+  localparam integer TICK_W1    = TICK_W + 1;
+  localparam integer TP_SUB_K   = (TICK64_N > 64) ? (TICK64_N - 64) : 1;
+  localparam integer TP_STEP_K  = (TICK64_N > 64) ? 64 : 1;
+  localparam integer TICK64_M2  = (TICK64_N >= 2) ? (TICK64_N - 2) : 0;
+
   // Two CALW samples low at 944.7 ns a sample (docs/probes/KIT13-XE10-AUDIT2.TXT:31 `art=38040 pulses=4 zeros=8`).
   localparam integer TICK_LOW_NS = 1889;
   localparam [63:0]  TICK_LOW_C  = (64'(SYS_CLOCK_HZ) * 64'(TICK_LOW_NS) + 64'd500_000_000) / 64'd1_000_000_000;
   localparam integer TICK_LOW_N  = (TICK_LOW_C > 64'd0) ? int'(TICK_LOW_C) : 1;
-  localparam integer TICK_LOW_W = $clog2(TICK_LOW_N + 1);
+  localparam integer TICK_LOW_W  = $clog2(TICK_LOW_N + 1);
   reg [TICK_LOW_W-1:0] tick_low;
-  generate if ((SYS_CLOCK_HZ % 64) != 0 || TICK64_N < 2 || TICK_LOW_N < 1) begin : g_bad_clock
+
+  generate if (SYS_CLOCK_HZ <= 0 || (SYS_CLOCK_HZ % 64) != 0 || TICK64_N < 2) begin : g_bad_clock
     pc9821_calendar_needs_sys_clock_a_multiple_of_64_hz bad_clock ();
   end endgenerate
+
+  wire cmd_stb    = cmd_we && cmd_din[3] && !cmd_last[3];
+  wire cmd_tp     = cmd_stb && (command[3:2] == 2'b01); // 4..7: TP 64/256/2048/4096 Hz
+  wire cmd_iv     = cmd_stb && (command[3:2] == 2'b10); // 8..B: interval 1/10/30/60 s
+  wire cmd_iv_rst = cmd_stb && (command == CMD_INT_RESET);
+  wire cmd_iv_run = cmd_stb && (command == CMD_INT_RUN);
+  wire cmd_iv_stp = cmd_stb && (command == CMD_INT_STOP);
+
+  wire tp4096_step, tp2048_step, tp256_step, tp64_step;
+  generate
+    if (TICK64_N > 64) begin : g_tp_frac
+      reg  [TICK_W-1:0] tick_div;
+      reg  [5:0]        tp_sub;
+      wire [TICK_W:0]   tp_sub_diff = {1'b0, tick_div} - TICK_W1'(TP_SUB_K);
+      wire              tp_ovf      = !tp_sub_diff[TICK_W];
+      wire [TICK_W-1:0] tp_div_nx   = tp_ovf ? tp_sub_diff[TICK_W-1:0] : (tick_div + TICK_W'(TP_STEP_K));
+      assign tp4096_step = tp_ovf;
+      assign tp2048_step = tp_ovf && tp_sub[0];
+      assign tp256_step  = tp_ovf && (&tp_sub[3:0]);
+      assign tp64_step   = tp_ovf && (&tp_sub);
+      always @(posedge clk) begin
+        if (!rst_n) begin
+          tick_div <= '0;
+          tp_sub   <= 6'd0;
+        end else begin
+          tick_div <= tp_div_nx;
+          if (tp_ovf) tp_sub <= tp_sub + 6'd1;
+        end
+      end
+    end else if (TICK64_N == 64) begin : g_tp_exact
+      reg [5:0] tp_sub;
+      assign tp4096_step = 1'b1;
+      assign tp2048_step = tp_sub[0];
+      assign tp256_step  = &tp_sub[3:0];
+      assign tp64_step   = &tp_sub;
+      always @(posedge clk) begin
+        if (!rst_n) tp_sub <= 6'd0;
+        else        tp_sub <= tp_sub + 6'd1;
+      end
+    end else begin : g_tp_64only
+      // Scaled simulation clocks < 4096 Hz support 64 Hz TP and interval modes only.
+      reg [TICK_W-1:0] tick_div;
+      reg              tick_step_r;
+      assign tp4096_step = 1'b0;
+      assign tp2048_step = 1'b0;
+      assign tp256_step  = 1'b0;
+      assign tp64_step   = tick_step_r;
+      always @(posedge clk) begin
+        if (!rst_n) begin
+          tick_div    <= '0;
+          tick_step_r <= 1'b0;
+        end else begin
+          tick_div    <= tick_step_r ? '0 : (tick_div + TICK_W'(1));
+          tick_step_r <= !tick_step_r && (tick_div == TICK_W'(TICK64_M2));
+          // synthesis translate_off
+          if (cmd_tp && (command[1:0] != 2'd0)) begin
+            $fatal(1, "pc9821_calendar: TP opcode 4'h%0x requires SYS_CLOCK_HZ >= 4096 (got %0d)",
+                   command, SYS_CLOCK_HZ);
+          end
+          // synthesis translate_on
+        end
+      end
+    end
+  endgenerate
+
+  // Interval timer (opcodes 8..B: 1/10/30/60 s; C reset, D run, E stop). Opcodes C..E do not
+  // alter tp_mode, so continuous TP 4..7 keeps running (KIT14-XE10-CALS2.TXT:238-242).
+  wire [2:0] tp_mode_nx = cmd_tp ? {1'b0, command[1:0]} :
+                          cmd_iv ? {1'b1, command[1:0]} : tp_mode;
+  wire       iv_run_nx  = (cmd_iv || cmd_iv_run) ? 1'b1 :
+                          cmd_iv_stp             ? 1'b0 : iv_run;
+  wire [5:0] iv_limit   = (tp_mode[1:0] == 2'd0) ? 6'd0  :
+                          (tp_mode[1:0] == 2'd1) ? 6'd9  :
+                          (tp_mode[1:0] == 2'd2) ? 6'd29 : 6'd59;
+  wire       iv_clr     = cmd_iv || cmd_iv_rst;
+  wire       iv_tick    = tp64_step && iv_run_nx && !iv_clr;
+  wire       iv_sec_end = (iv_sec >= iv_limit);
+  wire       iv_step    = iv_tick && (&iv_sub) && iv_sec_end;
+  wire [5:0] iv_sub_nx  = iv_clr  ? 6'd0 :
+                          iv_tick ? (iv_sub + 6'd1) : iv_sub;
+  wire [5:0] iv_sec_nx  = iv_clr                ? 6'd0 :
+                          (iv_tick && (&iv_sub)) ? (iv_sec_end ? 6'd0 : (iv_sec + 6'd1)) : iv_sec;
+
+  wire       tick_step     = tp_mode_nx[2]            ? iv_step     :
+                             (tp_mode_nx[1:0] == 2'd0) ? tp64_step   :
+                             (tp_mode_nx[1:0] == 2'd1) ? tp256_step  :
+                             (tp_mode_nx[1:0] == 2'd2) ? tp2048_step : tp4096_step;
+  wire [1:0] tick_rate_eff = tick_we ? tick_din[1:0] : tick_rate;
+  wire       tick_en_eff   = tick_we ? tick_din[7]   : tick_en;
+  wire       tick_now      = tick_step && ((tick_rate_eff == 2'd0) ||
+                                           ((tick_rate_eff == 2'd1) && tick_ph[0]) ||
+                                           ((tick_rate_eff == 2'd3) && (tick_ph == 2'd3)));
   // Clearing bit 7 or writing rate 2 leaves the line alone (docs/probes/XAUTO2-XE10-IRQS.TXT:50-60, k=D):
   // docs/probes/KIT14-XE10-CALC.TXT:39 `X CALC C cfg=82 d=0 to=1 l0=1 nr=0 nf=0 e= w2f=0`
   wire        tick_line_nx = (tick_now && tick_en_eff) ? 1'b0 :
                              (tick_low == TICK_LOW_W'(1)) ? 1'b1 : tick_line;
   wire [TICK_LOW_W-1:0] tick_low_nx = (tick_now && tick_en_eff) ? TICK_LOW_W'(TICK_LOW_N) :
                              (tick_low != '0) ? (tick_low - TICK_LOW_W'(1)) : '0;
-  wire        tick_flag_nx = tick_now ? 1'b1 : ((tick_we || tick_rd) ? 1'b0 : tick_flag);
+  // Bit 4 (tick flag) is cleared by reading 0x128 (uPD4993A extended status).
+  wire        tick_flag_nx = tick_now ? 1'b1 : (tick_rd ? 1'b0 : tick_flag);
   // The second is 64 periods of a 64 Hz stage (hz_pre) counted by hz_cnt. A TIME SET clears the count and leaves the
   // stage running, so the first second after a set is short by the stage's phase, under 1/64 s:
   // docs/probes/D3-XE10-CALH.TXT:32 `X CALH CDS d=23 l0=00 n=6 e=149528,...` (the first rise 4083 ticks before half
@@ -214,6 +397,7 @@ module pc9821_calendar #(
 
   // A set restarts the second (docs/probes/XE10Z-XE10.TXT:234-247) but for the 64 Hz stage's phase.
   wire hz_cnt_clr = rtc_load || (ts_load && rst_n);
+  assign timeset_stb = ts_load && rst_n;
 
   // The uPD4990A is battery-backed, so it has no reset: the host's time loads at rtc_load.
   initial begin
@@ -264,11 +448,14 @@ module pc9821_calendar #(
       tick_rate    <= 2'd1;
       tick_en      <= 1'b1;
       tick_flag    <= 1'b0;
+      // docs/probes/KIT2-XE10-AUDIT2.TXT:27 `cfg=FF mode=N first=0 ... rises=3 falls=2`
       tick_line    <= 1'b0;
-      tick_div     <= '0;
-      tick_step_r  <= 1'b0;
       tick_ph      <= 2'd0;
       tick_low     <= '0;
+      tp_mode      <= 3'd0;
+      iv_run       <= 1'b0;
+      iv_sub       <= 6'd0;
+      iv_sec       <= 6'd0;
     end else begin
 
       // docs/probes/XE10T-XE10-AUDIT.TXT CAL rows, KIT2-XE10-AUDIT2.TXT:27-41. NP2kai's read lowers the request; the
@@ -276,8 +463,10 @@ module pc9821_calendar #(
       tick_line <= tick_line_nx;
       tick_low  <= tick_low_nx;
       tick_flag <= tick_flag_nx;
-      tick_div    <= tick_step ? '0 : (tick_div + TICK_W'(1));
-      tick_step_r <= !tick_step && (tick_div == TICK_W'(TICK64_N - 2));
+      tp_mode   <= tp_mode_nx;
+      iv_run    <= iv_run_nx;
+      iv_sub    <= iv_sub_nx;
+      iv_sec    <= iv_sec_nx;
       if (tick_step) tick_ph <= tick_ph + 2'd1;
       if (tick_we) begin
         tick_rate <= tick_din[1:0];

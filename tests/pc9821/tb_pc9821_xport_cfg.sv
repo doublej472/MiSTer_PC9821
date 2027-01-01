@@ -118,7 +118,7 @@ module tb_pc9821_xport_cfg;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   // The XPIDE capture's machine: an IDE HDD on unit 0 (bit 5 clear) and a unit-2 device (bit 6
   // clear), which the shipped CD-ROM build gives (pc9821_system `ide_unit2_present ... : CDROM_EN`).
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b1), .ide_unit2_present(1'b1),.*);
 
 
@@ -152,7 +152,7 @@ module tb_pc9821_xport_cfg;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -169,7 +169,7 @@ module tb_pc9821_xport_cfg;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -188,7 +188,7 @@ module tb_pc9821_xport_cfg;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -205,7 +205,7 @@ module tb_pc9821_xport_cfg;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 

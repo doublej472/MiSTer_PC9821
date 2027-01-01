@@ -225,20 +225,28 @@ module tb_pc9821_calendar_tick_phase;
       fail($sformatf("0x83 written: first fall after %0d cycles, not inside one 1/16 s period (machine: 14994 and 17858 of 19200)", n));
 
     // ==== a write on the tick's own cycle (R4 merge) ====
+    // Sync to an 0x81 fall (tick_ph was odd and just became even, tick_div just reset to 0).
+    // Exactly P64 cycles later is the next 64 Hz step (even tick_ph, where 0x81 would NOT fire,
+    // so writing 0x80 on that exact cycle must fire via R4 merge).
     write_128(8'h81);
+    cycles_to_fall(2 * P32, n);
+    if (n < 0) fail("R4 merge: no 0x81 fall to sync from");
+    // read_128 passes 1 posedge (T+1); repeat(P64-2) reaches T+P64-1, then the next posedge is T+P64.
     read_128(v);
-    @(negedge clk);
-    while (dut.tick_div != 23'(P64 - 2)) @(negedge clk);
+    repeat (P64 - 2) @(posedge clk);
     @(negedge clk); tick_din = 8'h80; tick_we = 1;
-    #1 if (dut.tick_div !== 23'(P64 - 1)) fail("bench: the write did not land on the step");
+    @(posedge clk); #1;
+    if (irq !== 1'b0) fail("0x80 written on a tick's cycle: the tick did not lower the line");
     @(negedge clk); tick_we = 0;
-    #1 if (irq !== 1'b0) fail("0x80 written on a tick's cycle: the tick did not lower the line");
     read_128(v);
     if (v !== 8'h90) fail($sformatf("0x80 written on a tick's cycle: 0x128 read %02x, not 0x90 (the tick lost)", v));
-    repeat (20) @(posedge clk);
-    @(negedge clk);
-    while (dut.tick_div != 23'(P64 - 2)) @(negedge clk);
+    // Exactly P64 cycles after that 0x80 tick is the next 64 Hz step (where 0x80 WOULD fire).
+    // Since tick_we=0 was at negedge, read_128 crosses 2 posedges (T+1, T+2), so repeat(P64-3) reaches T+P64-1.
+    // Writing 0x82 on the next posedge (T+P64) must suppress the tick via R4 merge.
+    repeat (P64 - 3) @(posedge clk);
     @(negedge clk); tick_din = 8'h82; tick_we = 1;
+    @(posedge clk); #1;
+    if (irq !== 1'b1) fail("0x82 written on a tick's cycle: the tick still lowered the line");
     @(negedge clk); tick_we = 0;
     read_128(v);
     if (v !== 8'h82) fail($sformatf("0x82 written on a tick's cycle: 0x128 read %02x, not 0x82", v));

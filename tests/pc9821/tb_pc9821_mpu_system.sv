@@ -15,12 +15,12 @@ module tb_pc9821_mpu_system;
   integer t_absent = 0;
 
   // ==== DUT ====
-  reg [31:2] cpu_addr = 30'd0;
-  reg [3:0]  cpu_be = 4'd0;
-  reg        cpu_write = 1'b0;
-  reg [31:0] cpu_din = 32'd0;
-  reg        valid_off = 1'b0, valid_on = 1'b0;
-  reg        present_on = 1'b1;
+  reg         dl_off = 1'b0, dl_on = 1'b0;
+  reg         wr_off = 1'b0, wr_on = 1'b0;
+  reg  [26:0] addr_off = 27'd0, addr_on = 27'd0;
+  reg  [15:0] dout_off = 16'd0, dout_on = 16'd0;
+  wire        wait_off, wait_on;
+  reg         present_on = 1'b1;
 
   pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b0)) dut_off (
@@ -31,10 +31,11 @@ module tb_pc9821_mpu_system;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(dl_off), .ioctl_index(16'd0), .ioctl_wr(wr_off),
+      .ioctl_addr(addr_off), .ioctl_dout(dout_off), .ioctl_wait(wait_off),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0), .img_buff_addr(13'd0),
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(1'b1));
@@ -48,28 +49,16 @@ module tb_pc9821_mpu_system;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(dl_on), .ioctl_index(16'd0), .ioctl_wr(wr_on),
+      .ioctl_addr(addr_on), .ioctl_dout(dout_on), .ioctl_wait(wait_on),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0), .img_buff_addr(13'd0),
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(present_on));
 
-  // ==== THE CPU SIDE ====
-  initial begin
-    force dut_off.memory.loader.cpu_run = 1'b1;   force dut_on.memory.loader.cpu_run = 1'b1;
-    force dut_off.z_inta = 1'b0;    force dut_on.z_inta = 1'b0;
-    force dut_off.z_io = 1'b1;      force dut_on.z_io = 1'b1;
-    force dut_off.z_valid = valid_off; force dut_on.z_valid = valid_on;
-    force dut_off.z_addr = cpu_addr;   force dut_on.z_addr = cpu_addr;
-    force dut_off.z_be = cpu_be;       force dut_on.z_be = cpu_be;
-    force dut_off.z_write = cpu_write; force dut_on.z_write = cpu_write;
-    force dut_off.z_dout = cpu_din;    force dut_on.z_dout = cpu_din;
-  end
-
-  wire irq6_off = dut_off.interrupts.master_aux_irq[3];
-  wire irq6_on  = dut_on.interrupts.master_aux_irq[3];
+  int id_off, id_on;
 
   task automatic fail(input string message);
     begin
@@ -78,30 +67,86 @@ module tb_pc9821_mpu_system;
     end
   endtask
 
+  task automatic load_packs_both();
+    integer waited;
+    begin
+      @(negedge clk_sys);
+      dl_off = 1'b1; dl_on = 1'b1;
+      repeat (4) @(negedge clk_sys);
+      while (wait_off || wait_on) @(negedge clk_sys);
+      addr_off = 27'h00F_FFFE; dout_off = 16'hFFFF; wr_off = 1'b1;
+      addr_on  = 27'h00F_FFFE; dout_on  = 16'hFFFF; wr_on  = 1'b1;
+      @(negedge clk_sys);
+      wr_off = 1'b0; wr_on = 1'b0;
+      while (wait_off || wait_on) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      dl_off = 1'b0; dl_on = 1'b0;
+      waited = 0;
+      while (z486_bfm_pkg::obs_reset_n[id_off] !== 1'b1 ||
+             z486_bfm_pkg::obs_reset_n[id_on]  !== 1'b1) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_MPU_SYSTEM: FAIL - CPUs never left reset after pack load");
+      end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
+  task automatic reload_pack_on();
+    integer waited;
+    begin
+      @(negedge clk_sys);
+      dl_on = 1'b1;
+      repeat (6) @(negedge clk_sys);
+      if (z486_bfm_pkg::obs_reset_n[id_on] !== 1'b0)
+        fail("(f) firmware-pack reload did not drop CPU reset_n");
+      while (wait_on) @(negedge clk_sys);
+      addr_on = 27'h00F_FFFE; dout_on = 16'hFFFF; wr_on = 1'b1;
+      @(negedge clk_sys);
+      wr_on = 1'b0;
+      while (wait_on) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      dl_on = 1'b0;
+      waited = 0;
+      while (z486_bfm_pkg::obs_reset_n[id_on] !== 1'b1) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_MPU_SYSTEM: FAIL - dut_on CPU never left reset after pack reload");
+      end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
   integer last_wait = 0;
   task automatic io_byte(input bit on, input [15:0] port, input bit wr, input [7:0] wdata,
                          output [7:0] rdata);
+    int id;
+    logic prev_rsp;
     integer waited;
-    reg [31:0] got;
+    reg [31:0] got, din_w;
     begin
+      id = on ? id_on : id_off;
+      din_w = 32'd0;
+      din_w[{port[1:0], 3'b000} +: 8] = wdata;
       @(negedge clk_sys);
-      cpu_addr = {16'd0, port[15:2]};
-      cpu_be = 4'b0001 << port[1:0];
-      cpu_write = wr;
-      cpu_din = 32'd0;
-      cpu_din[{port[1:0], 3'b000} +: 8] = wdata;
-      if (on) valid_on = 1'b1; else valid_off = 1'b1;
+      prev_rsp = z486_bfm_pkg::rsp_tog[id];
+      z486_bfm_pkg::req_io[id]    = 1'b1;
+      z486_bfm_pkg::req_write[id] = wr;
+      z486_bfm_pkg::req_line[id]  = 1'b0;
+      z486_bfm_pkg::req_addr[id]  = {16'd0, port[15:2]};
+      z486_bfm_pkg::req_be[id]    = 4'b0001 << port[1:0];
+      z486_bfm_pkg::req_burst[id] = 8'd1;
+      z486_bfm_pkg::req_wdata[id] = din_w;
+      z486_bfm_pkg::req_tog[id]   = ~z486_bfm_pkg::req_tog[id];
       waited = 0;
-      while (!(on ? dut_on.io_cpu_ready : dut_off.io_cpu_ready)) begin
+      while (z486_bfm_pkg::rsp_tog[id] === prev_rsp) begin
         @(negedge clk_sys);
         waited = waited + 1;
         if (waited > 5000) $fatal(1, "TB_PC9821_MPU_SYSTEM: FAIL - an I/O access to %04x never completed", port);
       end
-      last_wait = waited;
-      got = on ? dut_on.io_cpu_dout : dut_off.io_cpu_dout;
+      last_wait = z486_bfm_pkg::rsp_wait_cycles[id];
+      got = z486_bfm_pkg::rsp_rdata[id];
       rdata = got[{port[1:0], 3'b000} +: 8];
-      @(negedge clk_sys);
-      valid_on = 1'b0; valid_off = 1'b0; cpu_be = 4'd0; cpu_write = 1'b0;
       repeat (4) @(negedge clk_sys);
     end
   endtask
@@ -122,27 +167,50 @@ module tb_pc9821_mpu_system;
     end
   endtask
 
+  // Master PIC IR6 carries mpu_irq (WD_MASK/WD_UNMASKED/WD_FILTER bit 6 all set -> IRR bit 6 tracks live level).
+  task automatic expect_irq6(input bit on, input bit want, input string what);
+    reg [7:0] irr;
+    int id;
+    begin
+      id = on ? id_on : id_off;
+      repeat (6) @(negedge clk_sys);
+      io_byte(on, 16'h0000, 1'b0, 8'h00, irr);
+      if (irr[6] !== want)
+        fail($sformatf("[%s] %s: master PIC IRR bit 6 (IRQ6) = %b, want %b (IRR=%02x)",
+                       on ? "MPU_EN 1" : "MPU_EN 0", what, irr[6], want, irr));
+      if (z486_bfm_pkg::obs_intr[id] !== want)
+        fail($sformatf("[%s] %s: CPU INTR = %b, want %b",
+                       on ? "MPU_EN 1" : "MPU_EN 0", what, z486_bfm_pkg::obs_intr[id], want));
+    end
+  endtask
+
   // ==== CHECKS ====
   initial begin
     repeat (8) @(negedge clk_sys);
+    id_off = z486_bfm_pkg::find_inst("dut_off");
+    id_on  = z486_bfm_pkg::find_inst("dut_on");
     reset = 0;
-    repeat (200) @(negedge clk_sys);
+    load_packs_both();
+
+    // Unmask ONLY master IR6 (MPU IRQ6) on both DUTs so CPU INTR tracks IRQ6 directly too.
+    wr(0, 16'h0002, 8'hBF);
+    wr(1, 16'h0002, 8'hBF);
 
     expect8(0, 16'hE0D2, 8'hFF, "(a) no card: status port is open bus");
     expect8(0, 16'hE0D0, 8'hFF, "(a) no card: data port is open bus");
     wr(0, 16'hE0D2, 8'h94);
-    if (irq6_off !== 1'b0) fail("(a) no card: IRQ6 rose after a write to 0xE0D2");
+    expect_irq6(0, 1'b0, "(a) no card: IRQ6 must stay low after a write to 0xE0D2");
     expect8(0, 16'hE0D2, 8'hFF, "(a) no card: status port after a command write");
 
-    if (irq6_on !== 1'b0) fail("(b) the card's IRQ6 is up with nothing queued");
+    expect_irq6(1, 1'b0, "(b) the card's IRQ6 must be low with nothing queued");
     expect8(1, 16'hE0D2, 8'h80, "(b) idle status: response queue empty, not busy");
     expect8(1, 16'hE0D0, 8'hFE, "(b) data port of an empty queue: the reset latch MPUMSG_ACK");
 
     wr(1, 16'hE0D2, 8'h94);
-    if (irq6_on !== 1'b1) fail("(c) IRQ6 did not rise with the command's ACK queued");
+    expect_irq6(1, 1'b1, "(c) IRQ6 must rise with the command's ACK queued");
     expect8(1, 16'hE0D2, 8'h00, "(c) status with the ACK queued");
     expect8(1, 16'hE0D0, 8'hFE, "(c) the queued ACK");
-    if (irq6_on !== 1'b0) fail("(c) IRQ6 stayed up after the queue drained");
+    expect_irq6(1, 1'b0, "(c) IRQ6 must drop after the queue drained");
     expect8(1, 16'hE0D2, 8'h80, "(c) status after the queue drained");
 
     @(negedge clk_sys); present_on = 1'b0; repeat (4) @(negedge clk_sys);
@@ -154,7 +222,7 @@ module tb_pc9821_mpu_system;
                      t_absent, last_wait));
     expect8(1, 16'hE0D0, 8'hFF, "(d) not MIDI: data port is open bus");
     wr(1, 16'hE0D2, 8'h94);
-    if (irq6_on !== 1'b0) fail("(d) not MIDI: IRQ6 rose after a command write");
+    expect_irq6(1, 1'b0, "(d) not MIDI: IRQ6 must stay low after a command write");
     expect8(1, 16'hE0D2, 8'hFF, "(d) not MIDI: status after a command write");
     expect8(1, 16'hE0D0, 8'hFF, "(d) not MIDI: no ACK on the data port");
     @(negedge clk_sys); present_on = 1'b1; repeat (4) @(negedge clk_sys);
@@ -162,16 +230,16 @@ module tb_pc9821_mpu_system;
 
     wr(1, 16'hE0D2, 8'h95);
     expect8(1, 16'hE0D0, 8'hFE, "(e) 0x95's ACK");
-    if (irq6_on !== 1'b1) fail("(e) IRQ6 not up with the H.CLK byte queued");
+    expect_irq6(1, 1'b1, "(e) IRQ6 must be up with the H.CLK byte queued");
     @(negedge clk_sys); present_on = 1'b0; repeat (4) @(negedge clk_sys);
-    if (irq6_on !== 1'b0) fail("(e) IRQ6 stayed up after the card disappeared");
+    expect_irq6(1, 1'b0, "(e) IRQ6 must drop after the card disappeared");
     expect8(1, 16'hE0D2, 8'hFF, "(e) gone: status port is open bus");
     @(negedge clk_sys); present_on = 1'b1; repeat (4) @(negedge clk_sys);
-    if (irq6_on !== 1'b0) fail("(e) IRQ6 up when the card came back (its queue was not emptied)");
+    expect_irq6(1, 1'b0, "(e) IRQ6 must stay low when the card came back (queue emptied)");
     expect8(1, 16'hE0D2, 8'h80, "(e) back: the power-on status, queue empty");
     repeat (600_000) @(negedge clk_sys);
     expect8(1, 16'hE0D2, 8'h80, "(e) back: no H.CLK byte (clock-to-host off at power-on)");
-    if (irq6_on !== 1'b0) fail("(e) IRQ6 rose: the H.CLK survived the card's removal");
+    expect_irq6(1, 1'b0, "(e) IRQ6 must stay low (H.CLK did not survive removal)");
     wr(1, 16'hE0D2, 8'h3F);
     expect8(1, 16'hE0D0, 8'hFE, "(e) 0x3F's ACK");
     @(negedge clk_sys); present_on = 1'b0; repeat (4) @(negedge clk_sys);
@@ -180,21 +248,18 @@ module tb_pc9821_mpu_system;
     expect8(1, 16'hE0D2, 8'h00, "(e) back: a command is ACKed (intelligent mode, not UART mode)");
     expect8(1, 16'hE0D0, 8'hFE, "(e) back: that ACK");
 
-    // (f) Firmware-pack reload drops cpu_run without asserting rst_q[R_MPU]: MPU must still reset.
+    // (f) Real firmware-pack reload drops cpu_run without asserting reset: MPU must still reset.
     wr(1, 16'hE0D2, 8'h95);
-    expect8(1, 16'hE0D0, 8'hFE, "(f) 0x95 ACK before cpu_run drop");
-    if (irq6_on !== 1'b1) fail("(f) setup: IRQ6 not up before cpu_run drop");
+    expect8(1, 16'hE0D0, 8'hFE, "(f) 0x95 ACK before pack reload");
+    expect_irq6(1, 1'b1, "(f) setup: IRQ6 must be up before pack reload");
     wr(1, 16'hE0D2, 8'h3F); // enter UART mode
-    @(negedge clk_sys);
-    force dut_on.cpu_run = 1'b0;
-    repeat (8) @(negedge clk_sys);
-    release dut_on.cpu_run;
-    repeat (200) @(negedge clk_sys);
-    if (irq6_on !== 1'b0) fail("(f) cpu_run drop did not clear MPU IRQ6 / queue");
-    expect8(1, 16'hE0D2, 8'h80, "(f) after cpu_run reload: idle status 0x80");
+    reload_pack_on();
+    wr(1, 16'h0002, 8'hBF); // re-unmask master IR6 after cpu_run reload reset PIC
+    expect_irq6(1, 1'b0, "(f) pack reload must clear MPU IRQ6 / queue");
+    expect8(1, 16'hE0D2, 8'h80, "(f) after pack reload: idle status 0x80");
     wr(1, 16'hE0D2, 8'h94);
-    expect8(1, 16'hE0D2, 8'h00, "(f) after cpu_run reload: command ACKed (intelligent mode, not UART)");
-    expect8(1, 16'hE0D0, 8'hFE, "(f) after cpu_run reload: ACK byte 0xFE");
+    expect8(1, 16'hE0D2, 8'h00, "(f) after pack reload: command ACKed (intelligent mode, not UART)");
+    expect8(1, 16'hE0D0, 8'hFE, "(f) after pack reload: ACK byte 0xFE");
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "TB_PC9821_MPU_SYSTEM: FAIL - %0d check(s) failed", errors);
@@ -203,7 +268,7 @@ module tb_pc9821_mpu_system;
   end
 
   initial begin
-    #100_000_000;
+    #200_000_000;
     $fatal(1, "TB_PC9821_MPU_SYSTEM: TIMEOUT");
   end
 endmodule

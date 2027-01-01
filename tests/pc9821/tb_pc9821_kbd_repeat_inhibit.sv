@@ -16,15 +16,21 @@ module tb_pc9821_kbd_repeat_inhibit;
   wire irq;
   reg [10:0] ps2_key = 0;
 
+  localparam integer REP_DELAY    = 400;
+  localparam integer REP_INTERVAL = 200;
+
   // ==== DUT ====
   pc9821_kbd #(
       .SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8),
-      .REPEAT_DELAY(26'd400),
-      .REPEAT_INTERVAL(26'd200)
+      .REPEAT_DELAY(26'(REP_DELAY)),
+      .REPEAT_INTERVAL(26'(REP_INTERVAL))
   ) dut (
       .clk(clk), .rst_n(rst_n), .cs(cs), .a0(a0), .wr(wr), .rd(rd), .din(din),
       .dout(dout), .irq(irq), .ps2_key(ps2_key)
   );
+
+  integer cyc = 0;
+  always @(posedge clk) cyc <= rst_n ? (cyc + 1) : 0;
 
   // ==== STIMULUS ====
   reg toggle = 0;
@@ -38,23 +44,43 @@ module tb_pc9821_kbd_repeat_inhibit;
     end
   endtask
 
-  // The 0x70 parameter byte, written in the cycle `which` names: 0 = the delay/interval timer
-  // expires (a new pair would start), 1 = the pending pair's break is being queued.
-  task write_inhibit_on(input integer which);
-    integer guard;
+  // Write the 0x70 parameter byte on the exact target cycle `target_cyc` (sampled at posedge target_cyc).
+  task write_inhibit_at(input integer target_cyc);
     begin
-      guard = 0;
       @(negedge clk);
-      while (guard < 5000 &&
-             !(which == 0 ? (dut.rep_pend == 2'd0 && &dut.rep_timer)
-                          : (dut.rep_pend == 2'd2 && dut.repeat_push))) begin
-        @(negedge clk);
-        guard = guard + 1;
-      end
-      if (guard >= 5000) fail("the coincidence cycle never came");
+      if (cyc >= target_cyc) fail("target coincidence cycle already passed");
+      while (cyc < target_cyc - 1) @(negedge clk);
       a0 = 0; din = 8'h70; cs = 1; wr = 1;
       @(negedge clk);
       cs = 0; wr = 0;
+    end
+  endtask
+
+  task read_byte_timed(input [7:0] expected, output integer at_cyc);
+    integer guard;
+    reg [7:0] val;
+    begin
+      guard = 0;
+      while (!irq && guard < 1000) begin
+        @(posedge clk);
+        #1;
+        guard = guard + 1;
+      end
+      at_cyc = cyc;
+      if (!irq) begin
+        fail("timed byte never arrived");
+      end else begin
+        @(negedge clk);
+        a0 = 0; cs = 1; rd = 1;
+        #1 val = dout;
+        @(posedge clk);
+        @(negedge clk);
+        cs = 0; rd = 0;
+        if (val !== expected) begin
+          $display("FAIL: timed byte got %02x want %02x @ %0t", val, expected, $time);
+          errors = errors + 1;
+        end
+      end
     end
   endtask
 
@@ -113,6 +139,8 @@ module tb_pc9821_kbd_repeat_inhibit;
     end
   endtask
 
+  integer t_make, t_rep1, t_ack;
+
   initial begin
     repeat (4) @(posedge clk);
     @(negedge clk);
@@ -120,30 +148,37 @@ module tb_pc9821_kbd_repeat_inhibit;
     write_port(1'b1, 8'h5E);
     write_port(1'b1, 8'h05);
 
-    // Case 1: the 0x70 write in the cycle the delay expires.
+    // Case 1: the 0x70 write in the exact cycle the delay expires.
+    // Make delivers at t_make (1 cycle after rep_load loaded ~REP_DELAY); carry-out lands
+    // at posedge (t_make + REP_DELAY).
     send_key(1'b1, 8'h1D);
+    read_byte_timed(8'h11, t_make);
     write_port(1'b0, 8'h9C);
     collect(40);
     keys_only;
-    if (!(nkey == 1 && keyb[0] == 8'h11)) fail("the held key's make was not the only key byte before the delay");
-    write_inhibit_on(0);
+    if (nkey != 0) fail("unexpected key byte before the delay expired");
+    write_inhibit_at(t_make + REP_DELAY);
     collect(2000);
     keys_only;
     $display("case 1 (write on the delay's expiry): %0d key bytes after 0x9C 0x70", nkey);
     if (nkey != 0) fail("a repeat followed 0x9C 0x70 written in the delay-expiry cycle");
 
-    // Re-enable (0x9C 0x00): the held key repeats again.
+    // Re-enable (0x9C 0x00): the held key repeats again immediately on the frozen timer.
     write_port(1'b0, 8'h9C);
     collect(40);
     write_port(1'b0, 8'h00);
+    read_byte_timed(8'hFA, t_ack);
+    read_byte_timed(8'h91, t_rep1);
     collect(40);
     keys_only;
-    if (!(nkey >= 2 && keyb[0] == 8'h91 && keyb[1] == 8'h11)) fail("the key did not repeat after 0x9C 0x00");
+    if (!(nkey == 1 && keyb[0] == 8'h11)) fail("the key did not repeat cleanly after 0x9C 0x00");
 
-    // Case 2: the 0x70 write in the cycle a repeat's break is queued.
+    // Case 2: the 0x70 write in the exact cycle a repeat's break is queued.
+    // Break 0x91 delivered at t_rep1 (when rep_timer still held ~REP_INTERVAL); next expiry
+    // sets rep_pend=2 at posedge (t_rep1 + REP_INTERVAL + 1), and break enqueues at +2.
     write_port(1'b0, 8'h9C);
     collect(40);
-    write_inhibit_on(1);
+    write_inhibit_at(t_rep1 + REP_INTERVAL + 2);
     collect(2000);
     keys_only;
     $display("case 2 (write as a break is queued): %0d key bytes after 0x9C 0x70", nkey);

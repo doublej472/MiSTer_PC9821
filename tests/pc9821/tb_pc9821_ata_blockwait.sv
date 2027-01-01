@@ -1,6 +1,7 @@
 // tb_pc9821_ata_blockwait — the drive must not lose a block request while the engine is busy.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_BLOCKWAIT:
@@ -53,13 +54,14 @@ module tb_pc9821_ata_blockwait;
   integer n;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -99,6 +101,18 @@ module tb_pc9821_ata_blockwait;
     end
   endtask
 
+  task read_byte(input [15:0] addr, output [7:0] data);
+    begin
+      @(negedge clk);
+      io_addr = addr;
+      io_rd   = 1;
+      #1 data = io_dout;
+      @(posedge clk);
+      @(negedge clk);
+      io_rd = 0;
+    end
+  endtask
+
   reg     active = 0;
   integer index  = 0;
   integer seen   = 0;
@@ -124,11 +138,11 @@ module tb_pc9821_ata_blockwait;
   task wait_drq(input [8*80-1:0] what);
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 2000) begin
+      while (!dbg_state[0] && n < 2000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail(what);
+      if (!dbg_state[0]) fail(what);
     end
   endtask
 
@@ -145,18 +159,20 @@ module tb_pc9821_ata_blockwait;
 
   // ==== CHECKS ====
 
+  reg [7:0] st;
   initial begin
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
 
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
-    repeat (4) @(negedge clk);
+    repeat (80) @(negedge clk);
 
-    if (!dut.status_reg[6]) fail("drive is not ready at the start");
+    read_byte(16'h074C, st);
+    if (!st[6]) fail("drive is not ready at the start");
 
     write_byte(16'h0432, 8'h00);
-    if (dut.status_reg !== 8'h50) fail("the task file does not answer at bank 0x00 after the bank select");
+    read_byte(16'h074C, st);
+    if (st !== 8'h50) fail("the task file does not answer at bank 0x00 after the bank select");
 
     read_sectors_lba(8'h05);
     repeat (3) @(negedge clk);
@@ -170,11 +186,11 @@ module tb_pc9821_ata_blockwait;
     write_byte(16'h074C, 8'h00);
 
     n = 0;
-    while (dut.status_reg[7] && n < 4000) begin
+    while (dbg_state[1] && n < 4000) begin
       @(negedge clk);
       n = n + 1;
     end
-    if (dut.status_reg[7])
+    if (dbg_state[1])
       fail("the drive stayed BSY after the soft reset, so the guest can never issue another command");
 
     read_sectors_lba(8'h06);
@@ -184,7 +200,7 @@ module tb_pc9821_ata_blockwait;
       fail("the drive issued a second block request while the adapter was still busy: the adapter never saw it (it acts only in its idle state), so the command waits forever");
 
     wait_drq("the drive never reached DRQ after the reissued command");
-    if (dut.xfer_state !== 3'd3)
+    if (dbg_state[4:2] !== 3'd3)
       fail("the reissued command did not reach its data phase");
 
     // ==== VERDICT ====

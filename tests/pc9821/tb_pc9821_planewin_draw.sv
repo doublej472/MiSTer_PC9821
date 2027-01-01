@@ -48,6 +48,7 @@ module tb_pc9821_planewin_draw;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -66,7 +67,8 @@ module tb_pc9821_planewin_draw;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle));
 
   reg [7:0] exp_mem [0:3][0:ROWS-1][0:COLS-1];
   function automatic [7:0] marker(input integer plane, input integer row, input integer col);
@@ -108,7 +110,7 @@ module tb_pc9821_planewin_draw;
       while (!cpu_ready) begin @(posedge clk); #1; end
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
-      while (dut.u_arb.cs != 3'd0) @(posedge clk);
+      while (dbg_walk_cycle) @(posedge clk);
     end
   endtask
 
@@ -130,7 +132,7 @@ module tb_pc9821_planewin_draw;
       while (!cpu_resp_valid) begin @(posedge clk); #1; end
       d = cpu_dout;
       @(negedge clk);
-      while (dut.u_arb.cs != 3'd0) @(posedge clk);
+      while (dbg_walk_cycle) @(posedge clk);
       v = off[1] ? d[31:16] : d[15:0];
     end
   endtask

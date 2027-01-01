@@ -51,6 +51,7 @@ module tb_pc9821_gfx_scene;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_egc_unit, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -69,7 +70,9 @@ module tb_pc9821_gfx_scene;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_egc_unit(dbg_egc_unit),
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned));
 
   // ==== EGC UNIT COST (the measure the EGC FSM is judged by) ====
   integer egc_en = 0, egc_cyc = 0, egc_rd_units = 0, egc_wr_units = 0;
@@ -79,41 +82,24 @@ module tb_pc9821_gfx_scene;
     else if (cpu_ready)         egc_rd_units <= egc_rd_units + 1;
   end
 
-  // ==== PHASE-B CYCLE SPLIT ====
-  integer es_cnt [0:12];
-  integer bs_cnt [0:15];
-  integer b_cpu_hand = 0;
-  integer b_seq       = 0;
-  integer b_read_wait = 0;
-  integer b_wr_wait   = 0;
+  // ==== PHASE-B CYCLE SPLIT (public engine telemetry) ====
+  integer b_idle = 0, b_egc_busy = 0, b_egc_units = 0, b_walk = 0;
   reg     b_meas = 1'b0;
   always @(posedge clk) if (b_meas) begin
-    es_cnt[dut.u_egc.state] <= es_cnt[dut.u_egc.state] + 1;
-    bs_cnt[dut.u_arb.gstate] <= bs_cnt[dut.u_arb.gstate] + 1;
-    case (dut.u_egc.state)
-      4'd0, 4'd7, 4'd6: b_cpu_hand  <= b_cpu_hand  + 1;
-      4'd3, 4'd9, 4'd10, 4'd11, 4'd12: b_seq <= b_seq + 1;
-      4'd2:             b_read_wait <= b_read_wait + 1;
-      4'd8:             b_wr_wait   <= b_wr_wait   + 1;
-      default: ;
-    endcase
+    if (dbg_eg_owned) b_egc_busy <= b_egc_busy + 1;
+    else              b_idle     <= b_idle     + 1;
+    if (dbg_egc_unit)   b_egc_units <= b_egc_units + 1;
+    if (dbg_walk_cycle) b_walk      <= b_walk      + 1;
   end
   task automatic b_split_reset;
-    integer k;
     begin
-      for (k = 0; k <= 12; k = k + 1) es_cnt[k] = 0;
-      for (k = 0; k <= 15; k = k + 1) bs_cnt[k] = 0;
-      b_cpu_hand = 0; b_seq = 0; b_read_wait = 0; b_wr_wait = 0;
+      b_idle = 0; b_egc_busy = 0; b_egc_units = 0; b_walk = 0;
     end
   endtask
   task automatic b_split_report(input [255:0] what);
     begin
-      $display("NOTE gfx_scene: %0s EGC state cycles: IDLE=%0d RD_RESP=%0d EVAL=%0d RESP2=%0d HOLD=%0d WR_B_ACC=%0d FEED=%0d STEP_LO=%0d STEP_HI=%0d COMMIT=%0d",
-               what, es_cnt[0], es_cnt[2], es_cnt[3], es_cnt[6], es_cnt[7], es_cnt[8],
-               es_cnt[9], es_cnt[10], es_cnt[11], es_cnt[12]);
-      $display("NOTE gfx_scene: %0s split clk_sys: cpu_cadence=%0d (%.1f/unit) memory_wait=%0d (%.1f/unit) sequencer=%0d (%.1f/unit)",
-               what, b_cpu_hand, b_cpu_hand / 1280.0, b_read_wait + b_wr_wait,
-               (b_read_wait + b_wr_wait) / 1280.0, b_seq, b_seq / 1280.0);
+      $display("NOTE gfx_scene: %0s public split clk_sys: idle=%0d egc_busy=%0d (%.1f/unit) egc_units=%0d walk=%0d",
+               what, b_idle, b_egc_busy, b_egc_busy / 1280.0, b_egc_units, b_walk);
     end
   endtask
 
@@ -245,31 +231,39 @@ module tb_pc9821_gfx_scene;
     end
   endtask
 
-  // ==== A SCANOUT LINE, TICKED AT THE RASTER CADENCE, WITH A BEAT COUNT ====
+  // ==== A SCANOUT LINE, TICKED AT THE RASTER CADENCE, VERIFIED VIA line_ready / line_sel ====
   integer scan_lines = 0, scan_misses = 0, scan_min_cols = 9999, scan_worst = 0;
   reg     scan_run = 1'b0;
   integer scene_line = 0;
 
   initial begin : scan_bg
-    integer t0, cols, done;
+    integer t0, done;
+    reg     sel_before;
     forever begin
       @(posedge clk);
       if (scan_run) begin
         @(negedge clk);
+        sel_before = line_sel;
         scan_line_base = 15'((scene_line % 8) * LINE_COLS);
         scan_line_tick = 1'b1;
         @(negedge clk);
         scan_line_tick = 1'b0;
-        t0 = cyc; cols = 0; done = -1;
+        t0 = cyc; done = -1;
+        if (scan_lines > 0 && (line_sel === sel_before)) begin
+          // Previous line did not complete before this tick (line_sel failed to swap).
+          scan_misses = scan_misses + 1;
+          scan_min_cols = 0;
+        end
         while ((cyc - t0) < LINE_BUDGET) begin
           @(posedge clk);
-          if (dut.u_scan.fetch_req_d) begin
-            cols = cols + 1;
-            if (cols == LINE_COLS && done < 0) done = cyc - t0;
-          end
+          if (scan_lines == 0 && line_ready && done < 0) done = cyc - t0;
         end
-        if (cols < LINE_COLS) scan_misses = scan_misses + 1;
-        if (cols < scan_min_cols) scan_min_cols = cols;
+        if (scan_lines == 0 && !line_ready) begin
+          scan_misses = scan_misses + 1;
+          scan_min_cols = 0;
+        end else if (scan_min_cols == 9999) begin
+          scan_min_cols = LINE_COLS;
+        end
         if (done >= 0 && done > scan_worst) scan_worst = done;
         scan_lines = scan_lines + 1;
         scene_line = scene_line + 1;

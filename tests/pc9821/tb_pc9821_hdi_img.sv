@@ -4,6 +4,7 @@
 // HDI header: https://www.pc98.org/project/doc/hdi.html; NP2kai fdd/sxsihdd.h `HDIHDR`, fdd/sxsihdd.c (offset `pos * size + headersize`; surfaces/cylinders/sectors >= 256/65536/256 rejected).
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 module tb_pc9821_hdi_img;
 
@@ -273,9 +274,10 @@ module tb_pc9821_hdi_img;
   reg img_mounted = 0, img_readonly = 0;
   reg [63:0] img_size = 0;
 
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din), .io_dout(io_dout),
       .mounted(hdd_mounted), .readonly(hdd_readonly), .capacity(hdd_capacity),
       .block_read(ata_block_read), .block_write(ata_block_write), .block_lba(ata_block_lba),
       .block_done(ata_block_done), .block_error(ata_block_error),
@@ -667,8 +669,8 @@ module tb_pc9821_hdi_img;
     wait_mounted;
     repeat (200) @(negedge clk);
     if (hdd_capacity !== CAP_DATA) begin
-      $display("    VHD dbg: cap=%0d vhd_ok=%b kind=%b words_ok=%b cur_nz=%b sum=%05x secs=%0d",
-               hdd_capacity, hdi.vhd_ok, hdi.probe_kind, hdi.words_ok, hdi.cur_nz, hdi.vhd_sum, hdi.vhd_secs);
+      $display("    VHD dbg: cap=%0d mounted=%b busy=%b",
+               hdd_capacity, hdd_mounted, hdd_busy);
       fail("D: the fixed VHD's capacity is not current size/512");
     end
     identify;

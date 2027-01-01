@@ -140,10 +140,25 @@ module tb_pc9821_kbd_repeat;
   endtask
 
   task expect_quiet(input integer cycles, input [8*60-1:0] who);
+    integer k;
+    reg [7:0] st;
     begin
-      repeat (cycles) @(posedge clk);
-      if (irq || (dut.fifo_cnt != 5'd0)) begin
-        $display("FAIL: %0s emitted a repeat (irq=%b fifo=%0d)", who, irq, dut.fifo_cnt);
+      for (k = 0; k < cycles + 16; k = k + 1) begin
+        @(posedge clk);
+        if (irq) begin
+          $display("FAIL: %0s emitted a repeat (irq=%b)", who, irq);
+          errors = errors + 1;
+          k = cycles + 16;
+        end
+      end
+      @(negedge clk);
+      a0 = 1; cs = 1; rd = 1;
+      #1 st = dout;
+      @(posedge clk);
+      @(negedge clk);
+      cs = 0; rd = 0;
+      if (st[1]) begin
+        $display("FAIL: %0s emitted a repeat (status=%02x)", who, st);
         errors = errors + 1;
       end
     end

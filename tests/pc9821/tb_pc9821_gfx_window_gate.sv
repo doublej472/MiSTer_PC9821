@@ -63,10 +63,9 @@ module tb_pc9821_gfx_window_gate;
   reg font_req = 0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
@@ -160,10 +159,9 @@ module tb_pc9821_gfx_window_gate;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -179,13 +177,14 @@ module tb_pc9821_gfx_window_gate;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   // ==== MONITORS ====
   integer errors = 0;
-  integer grcg_store_pulses = 0, egc_txn_pulses = 0;
-  integer gmem_writes = 0, grcg_cl_cycles = 0, egc_cl_cycles = 0;
-  integer grcg_busy_cycles = 0, egc_busy_cycles = 0;
+  integer grcg_store_pulses = 0, egc_txn_pulses = 0, egc_unit_pulses = 0;
+  integer grcg_owned_cycles = 0, egc_owned_cycles = 0, pw_owned_cycles = 0;
   integer ram_writes = 0, reads_accepted = 0;
   integer resp_count = 0, early_resp = 0;
   reg [31:0] first_resp_data = 32'hDEAD_DEAD;
@@ -193,11 +192,10 @@ module tb_pc9821_gfx_window_gate;
   always @(posedge clk) begin
     if (dbg_grcg_store) grcg_store_pulses = grcg_store_pulses + 1;
     if (dbg_egc_txn)    egc_txn_pulses    = egc_txn_pulses    + 1;
-    if (dut.u_gmem.a_en && dut.u_gmem.a_we) gmem_writes = gmem_writes + 1;
-    if (dut.u_gvram_arb.grcg_cl_valid) grcg_cl_cycles = grcg_cl_cycles + 1;
-    if (dut.egc_cl_valid)  egc_cl_cycles  = egc_cl_cycles  + 1;
-    if (dut.grcg_dbg_busy) grcg_busy_cycles = grcg_busy_cycles + 1;
-    if (dut.egc_dbg_busy)  egc_busy_cycles  = egc_busy_cycles  + 1;
+    if (dbg_egc_unit)   egc_unit_pulses   = egc_unit_pulses   + 1;
+    if (dbg_gr_owned)   grcg_owned_cycles = grcg_owned_cycles + 1;
+    if (dbg_eg_owned)   egc_owned_cycles  = egc_owned_cycles  + 1;
+    if (dbg_pw_owned)   pw_owned_cycles   = pw_owned_cycles   + 1;
     if (mem_valid && mem_ready &&  mem_write) ram_writes      = ram_writes      + 1;
     if (mem_valid && mem_ready && !mem_write) reads_accepted  = reads_accepted  + 1;
     if (mem_resp_valid) map_resp_seen = 1'b1;
@@ -231,7 +229,7 @@ module tb_pc9821_gfx_window_gate;
   task automatic gfx_idle;
     begin
       guard = 0;
-      while (dut.u_gvram_arb.any_inflight && guard < 400) begin
+      while (cpu_mem_busy && guard < 400) begin
         @(negedge clk);
         guard = guard + 1;
       end
@@ -356,30 +354,30 @@ module tb_pc9821_gfx_window_gate;
     $display("section 1: armed GRCG vs a non-window RAM store");
     grcg_reg(8'h7C, 8'h80);
     gfx_idle;
-    n0 = grcg_store_pulses; n1 = gmem_writes; n2 = grcg_cl_cycles;
-    n3 = grcg_busy_cycles;  n4 = ram_writes;  n5 = reads_accepted;
+    n0 = grcg_store_pulses; n1 = pw_owned_cycles; n2 = grcg_owned_cycles;
+    n3 = egc_owned_cycles;  n4 = ram_writes;  n5 = reads_accepted;
     cpu_write_acc(32'h0000_1000, 32'h5A5A_5A5A, 4'hF);
     check_eq("S1 the GRCG must not capture a RAM store (dbg_grcg_store pulses)",
              grcg_store_pulses - n0, 0);
-    check_eq("S1 no GVRAM array write from a RAM store (phantom TDW/RMW walk)",
-             gmem_writes - n1, 0);
-    check_eq("S1 no GRCG client request from a RAM store (grcg_cl_valid cycles)",
-             grcg_cl_cycles - n2, 0);
-    check_eq("S1 the GRCG engine must not engage for a RAM store (busy cycles)",
-             grcg_busy_cycles - n3, 0);
+    check_eq("S1 no plain GVRAM write from a RAM store",
+             pw_owned_cycles - n1, 0);
+    check_eq("S1 the GRCG engine must not engage for a RAM store (dbg_gr_owned cycles)",
+             grcg_owned_cycles - n2, 0);
+    check_eq("S1 no EGC engagement from a RAM store",
+             egc_owned_cycles - n3, 0);
     check_eq("S1 the RAM store still reaches the backend exactly once",
              ram_writes - n4, 1);
 
     $display("section 2: armed GRCG (TCR) vs a non-window RAM read");
-    n0 = grcg_busy_cycles; n1 = gmem_writes; n2 = reads_accepted;
+    n0 = grcg_owned_cycles; n1 = pw_owned_cycles; n2 = reads_accepted;
     cpu_read_acc(32'h0000_1000, 4'hF);
     check_eq("S2 no response before the backend's (the TCR strobe steal)", early_resp, 0);
     check_eq("S2 exactly one response strobe (no spurious extra)", resp_count, 1);
     check_word("S2 the read returns the RAM data, not TCR garbage",
                first_resp_data, ram_pattern(32'h0000_1000));
-    check_eq("S2 the GRCG engine must not engage for a RAM read (busy cycles)",
-             grcg_busy_cycles - n0, 0);
-    check_eq("S2 no GVRAM array access from a RAM read", gmem_writes - n1, 0);
+    check_eq("S2 the GRCG engine must not engage for a RAM read (dbg_gr_owned cycles)",
+             grcg_owned_cycles - n0, 0);
+    check_eq("S2 no plain GVRAM access from a RAM read", pw_owned_cycles - n1, 0);
     check_eq("S2 the RAM read reaches the backend exactly once",
              reads_accepted - n2, 1);
 
@@ -390,13 +388,13 @@ module tb_pc9821_gfx_window_gate;
     grcg_reg(8'h7E, 8'h56);
     grcg_reg(8'h7E, 8'h78);
     gfx_idle;
-    n0 = grcg_store_pulses; n1 = gmem_writes;
+    n0 = grcg_store_pulses; n1 = grcg_owned_cycles;
     cpu_write_acc(32'h000A_8000, 32'hFFFF_FFFF, 4'hF);
     check_eq("S3 a window store IS still captured (one dbg_grcg_store pulse)",
              grcg_store_pulses - n0, 1);
-    if (gmem_writes - n1 < 1) begin
-      $display("FAIL S3 the window store's tile bytes never reached the GVRAM array (%0d writes)",
-               gmem_writes - n1);
+    if (grcg_owned_cycles - n1 < 1) begin
+      $display("FAIL S3 the window store's tile bytes never engaged GRCG (%0d owned cycles)",
+               grcg_owned_cycles - n1);
       errors = errors + 1;
     end
 
@@ -413,21 +411,21 @@ module tb_pc9821_gfx_window_gate;
     $display("section 5: EGC gate on vs a non-window RAM store");
     egc_enable = 1'b1;
     repeat (4) @(negedge clk);
-    n0 = egc_txn_pulses; n1 = egc_busy_cycles; n2 = gmem_writes;
-    n3 = egc_cl_cycles;  n4 = ram_writes;
+    n0 = egc_txn_pulses; n1 = egc_owned_cycles; n2 = pw_owned_cycles;
+    n3 = egc_unit_pulses; n4 = ram_writes;
     cpu_write_acc(32'h0000_1000, 32'h3C3C_3C3C, 4'hF);
     check_eq("S5 the EGC must not capture a RAM store (dbg_egc_txn pulses)",
              egc_txn_pulses - n0, 0);
-    check_eq("S5 the EGC engine must not engage for a RAM store (busy cycles)",
-             egc_busy_cycles - n1, 0);
-    check_eq("S5 no EGC client request from a RAM store (egc_cl_valid cycles)",
-             egc_cl_cycles - n3, 0);
-    check_eq("S5 no GVRAM array write from a RAM store", gmem_writes - n2, 0);
+    check_eq("S5 the EGC engine must not engage for a RAM store (dbg_eg_owned cycles)",
+             egc_owned_cycles - n1, 0);
+    check_eq("S5 no EGC unit pulse from a RAM store (dbg_egc_unit pulses)",
+             egc_unit_pulses - n3, 0);
+    check_eq("S5 no plain GVRAM write from a RAM store", pw_owned_cycles - n2, 0);
     check_eq("S5 the RAM store still reaches the backend exactly once",
              ram_writes - n4, 1);
 
     $display("section 6: EGC gate on vs a non-window RAM read");
-    n0 = egc_txn_pulses; n1 = egc_busy_cycles;
+    n0 = egc_txn_pulses; n1 = egc_owned_cycles;
     cpu_read_acc(32'h0000_1000, 4'hF);
     check_eq("S6 the EGC must not capture a RAM read (dbg_egc_txn pulses)",
              egc_txn_pulses - n0, 0);
@@ -435,15 +433,15 @@ module tb_pc9821_gfx_window_gate;
     check_eq("S6 exactly one response strobe (no spurious extra)", resp_count, 1);
     check_word("S6 the read returns the RAM data, not engine garbage",
                first_resp_data, ram_pattern(32'h0000_1000));
-    check_eq("S6 the EGC engine must not engage for a RAM read (busy cycles)",
-             egc_busy_cycles - n1, 0);
+    check_eq("S6 the EGC engine must not engage for a RAM read (dbg_eg_owned cycles)",
+             egc_owned_cycles - n1, 0);
 
     $display("section 7: EGC gate on vs a plane-window store (positive control)");
-    n0 = egc_txn_pulses; n1 = egc_busy_cycles;
+    n0 = egc_txn_pulses; n1 = egc_owned_cycles;
     cpu_write_acc(32'h000A_8010, 32'h0000_0000, 4'hF);
     check_eq("S7 a window store IS still handed to the EGC (one dbg_egc_txn pulse)",
              egc_txn_pulses - n0, 1);
-    if (egc_busy_cycles - n1 < 1) begin
+    if (egc_owned_cycles - n1 < 1) begin
       $display("FAIL S7 the EGC never engaged for a window store");
       errors = errors + 1;
     end

@@ -17,7 +17,7 @@ module tb_pc9821_spb_ram_wait;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, io_rd_hold, io_wr_wait, irq;
+  wire       io_rd_wait, io_rd_hold, io_wr_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   wire [17:0] ram_addr;
   wire        ram_oe, ram_wr;
@@ -27,7 +27,7 @@ module tb_pc9821_spb_ram_wait;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(1'b1), .spb(1'b1),
@@ -39,6 +39,7 @@ module tb_pc9821_spb_ram_wait;
     .ram_ready_next(1'b1), .ram_ready_start(1'b1),
     .joystick(6'b111111),
     .snd_l(snd_l), .snd_r(snd_r), .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
@@ -145,24 +146,75 @@ module tb_pc9821_spb_ram_wait;
   endtask
 
   // ==== CHECKS ====
-  wire        d_adv  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.adv;
-  wire        d_cen  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.cen;
-  wire        d_chon = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.chon;
-  wire        d_clr  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.clr;
-  wire  [3:0] d_data = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.data_use;
-  reg  [3:0]  took [0:255];
-  integer     n_took = 0;
+  // 100% public RAM bus + public snd_l + public cen_out.
+  // Record every completed playback RAM fetch (on ram_oe falling edge) and every 55.47 kHz
+  // snd_l sample, verifying both that ram_oe waited for ram_rdy on all 64 nibble fetches AND
+  // that the decoder actually decoded those delayed bytes into the exact NP2kai waveform on snd_l.
+  reg  [17:0] oe_addr_q = 18'd0;
+  reg   [7:0] oe_byte_q = 8'd0;
+  reg         oe_rdy_q  = 1'b0;
+  reg  [17:0] fetch_addr [0:255];
+  reg   [7:0] fetch_byte [0:255];
+  reg         fetch_rdy  [0:255];
+  integer     n_fetch = 0;
   reg         recording = 1'b0;
-  always @(posedge clk)
-    if (recording && d_adv && d_cen && d_chon && !d_clr && n_took < 256) begin
-      took[n_took] <= d_data;
-      n_took <= n_took + 1;
+
+  reg   [7:0] cen_div = 8'd0;
+  wire        cen55 = cen_out && (cen_div == 8'd143);
+  reg signed [19:0] snd_seq [0:511];
+  integer     n_snd = 0;
+
+  always @(posedge clk) begin
+    if (reset) cen_div <= 8'd0;
+    else if (cen_out) cen_div <= (cen_div == 8'd143) ? 8'd0 : cen_div + 8'd1;
+
+    if (ram_oe) begin
+      oe_addr_q <= ram_addr;
+      oe_byte_q <= ram_rdata;
+      oe_rdy_q  <= ram_rdy;
     end
+    if (recording && oe_q && !ram_oe && n_fetch < 256) begin
+      fetch_addr[n_fetch] <= oe_addr_q;
+      fetch_byte[n_fetch] <= oe_byte_q;
+      fetch_rdy[n_fetch]  <= oe_rdy_q;
+      n_fetch <= n_fetch + 1;
+    end
+    if (recording && cen55 && n_snd < 512) begin
+      snd_seq[n_snd] <= snd_l;
+      n_snd <= n_snd + 1;
+    end
+  end
+
+  function automatic integer exp_snd_l(input integer pcm16);
+    integer g;
+    begin
+      g = (pcm16 * 255) >>> 8;
+      exp_snd_l = g >>> 1;
+    end
+  endfunction
+
+  integer m_samp, m_delta;
+  task automatic np2_nibble(input [3:0] nib);
+    integer table_v, dlt, s;
+    begin
+      case (nib[2:0])
+        3'd4: table_v = 308; 3'd5: table_v = 408; 3'd6: table_v = 512; 3'd7: table_v = 612;
+        default: table_v = 228;
+      endcase
+      dlt = (table_v * m_delta) >>> 8;
+      if (dlt < 127) dlt = 127; else if (dlt > 24576) dlt = 24576;
+      s = (m_delta * (nib[2:0] * 2 + 1)) >>> 3;
+      if (!nib[3]) begin m_samp = m_samp + s; if (m_samp > 32767) m_samp = 32767; end
+      else begin m_samp = m_samp - s; if (m_samp < -32768) m_samp = -32768; end
+      m_delta = dlt;
+    end
+  endtask
 
   reg [7:0] pat [0:63];
-  reg [7:0] rd;
+  reg [7:0] rd, st;
   reg [3:0] want;
-  integer   i, bad;
+  reg [17:0] want_addr;
+  integer   i, bad, bad_snd, off, exp_s, got_s;
 
   initial begin
     repeat (8) @(negedge clk);
@@ -192,21 +244,47 @@ module tb_pc9821_spb_ram_wait;
     putx(8'h04, 8'h10); putx(8'h05, 8'h00);
     putx(8'h09, 8'hFF); putx(8'h0A, 8'hFF);
     putx(8'h0B, 8'hFF);
+    n_fetch = 0; n_snd = 0;
     recording = 1'b1;
     putx(8'h00, 8'hA0);
     repeat (300_000) @(negedge clk);
     recording = 1'b0;
+    p_in(16'h018C, st);
     bad = 0;
     for (i = 0; i < 64; i = i + 1) begin
-      want = i[0] ? pat[i/2][3:0] : pat[i/2][7:4];
-      if (took[i] !== want) begin
-        if (bad < 4) $display("  nibble %0d taken %x, RAM %x", i, took[i], want);
+      want_addr = 18'h00200 + 18'(i / 2);
+      if (fetch_addr[i] !== want_addr || fetch_byte[i] !== pat[i / 2] || !fetch_rdy[i]) begin
+        if (bad < 4) $display("  fetch %0d addr=%05x byte=%02x rdy=%b, want %05x/%02x/1",
+                              i, fetch_addr[i], fetch_byte[i], fetch_rdy[i], want_addr, pat[i / 2]);
         bad = bad + 1;
       end
     end
-    $display("  slow RAM playback: %0d nibbles taken, %0d of the first 64 wrong", n_took, bad);
-    if (n_took < 64) fail("the block was not played through");
+    // Also verify the decoded waveform on public snd_l matches NP2kai decode of pat[0..31].
+    off = -1;
+    for (i = 0; i < n_snd; i = i + 1)
+      if (snd_seq[i] != 0 && off < 0) off = i;
+    bad_snd = 0;
+    if (off < 0 || off + 63 > n_snd) begin
+      fail("slow RAM playback produced no decoded audio on snd_l");
+    end else begin
+      m_samp = 0; m_delta = 127;
+      for (i = 0; i < 63; i = i + 1) begin
+        want = i[0] ? pat[i / 2][3:0] : pat[i / 2][7:4];
+        np2_nibble(want);
+        exp_s = exp_snd_l(m_samp);
+        got_s = int'(snd_seq[off + i]);
+        if (got_s < exp_s - 2 || got_s > exp_s + 2) begin
+          if (bad_snd < 4) $display("  snd_l[%0d] = %0d, want %0d (nibble %x)", i, got_s, exp_s, want);
+          bad_snd = bad_snd + 1;
+        end
+      end
+    end
+    $display("  slow RAM playback: %0d RAM fetches (%0d bad), 63 snd_l samples (%0d bad), 018C=%02x",
+             n_fetch, bad, bad_snd, st);
+    if (n_fetch < 64) fail("the block was not played through");
     if (bad != 0) fail("a playback fetch did not wait for the RAM's answer");
+    if (bad_snd != 0) fail("decoded audio on snd_l did not match the delayed RAM bytes");
+    if (!st[2]) fail("EOS did not set after slow RAM playback finished");
 
     // ==== VERDICT ====
     if (errors == 0) begin

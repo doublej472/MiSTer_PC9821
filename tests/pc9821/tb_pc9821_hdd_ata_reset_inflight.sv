@@ -178,6 +178,35 @@ module tb_pc9821_hdd_ata_reset_inflight;
     if (bad_words != 0 || nwords != 1) fail("with a read queued across the ATA reset, another sector's words reached the buffer");
     if (guest != 2) fail("the queued read of the reset ATA was handed to the engine");
 
+    // S3: ata_reset asserted on the exact cycle a_buf_we/a_req_done arrives for an in-flight read
+    // must suppress buf_we and req_done on that very cycle (zero 1-word leak).
+    hold = 1'b1;
+    guest = 0;
+    guest_read(32'd3);
+    repeat (6) @(negedge clk);
+    if (guest != 1) fail("S3 setup: read did not reach the engine");
+    ndone = 0; nerr = 0; nwords = 0; bad_words = 0;
+    want_word = 16'd9;
+    // Release hold so the model engine drives a_buf_we=1 and a_req_done=1 on the next posedge;
+    // assert ata_reset on that exact active cycle before the sampling posedge.
+    hold = 1'b0;
+    @(posedge clk);
+    #1;
+    if (!a_buf_we) fail("S3 setup: model engine did not assert a_buf_we as expected");
+    ata_reset = 1'b1;
+    #1;
+    if (buf_we) fail("S3: buf_we leaked a word on the ata_reset assertion cycle");
+    @(posedge clk);
+    @(negedge clk);
+    ata_reset = 1'b0;
+    settle;
+    if (nwords != 0 || bad_words != 0) fail("S3: orphaned word leaked through buf_we during ata_reset");
+    if (ndone != 0) fail("S3: orphaned completion pulsed req_done on ata_reset cycle");
+    guest_read(32'd9);
+    settle;
+    if (ndone != 1 || nerr != 0 || nwords != 1 || bad_words != 0)
+      fail("S3: post-reset read did not complete cleanly with its own word");
+
     // ==== VERDICT ====
     if (fails == 0) begin
       $display("TB_PC9821_HDD_ATA_RESET_INFLIGHT: PASS");

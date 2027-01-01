@@ -32,7 +32,7 @@ module tb_pc9821_mpu_irq_unmasked;
   wire [7:0]  mpu_dout;
   wire        mpu_irq, mpu_tx;
   pc9821_mpu #(.SYS_CLOCK_HZ(50_000_000)) mpu (
-      .clk(clk), .reset(!reset_n), .cs(mpu_cs), .addr(io_addr), .wr(io_wr), .rd(io_rd),
+      .clk(clk), .reset(!reset_n), .cs(mpu_cs), .reg_sel(io_addr[1]), .wr(io_wr), .rd(io_rd),
       .din(io_din), .dout(mpu_dout), .uart_tx(mpu_tx), .irq(mpu_irq));
   // The MPU-PC98II's INT2 is the master's IR6 (ir_in bit 6 = master_aux_irq[3]).
   assign master_aux_irq = {mpu_irq, 3'b000};
@@ -94,7 +94,8 @@ module tb_pc9821_mpu_irq_unmasked;
   reg [7:0] irr, b;
   integer k, seen, drops;
   reg mon = 0;
-  always @(posedge clk) if (mon && mpu.pend_now && !dbg_irr[6]) drops = drops + 1;
+  // During mon==1, at least one unread ACK stays queued in the MPU (no reads from 0xE0D0).
+  always @(posedge clk) if (mon && !dbg_irr[6]) drops = drops + 1;
   initial begin
     repeat (4) @(negedge clk);
     reset_n = 1;
@@ -153,7 +154,8 @@ module tb_pc9821_mpu_irq_unmasked;
     //    request must hold through every re-poke (NP2kai io/pic.c:238 `pi[0].irr |= bit;` on a second
     //    event; a cycle with the bit clear is a window in which an acknowledge reads the spurious 0x0F).
     wr(16'h0002, 8'hBF);
-    while (mpu.pend_now) rd(16'hE0D0, b);
+    rd(16'hE0D2, b);
+    while (!b[7]) begin rd(16'hE0D0, b); rd(16'hE0D2, b); end
     repeat (4) @(negedge clk);
     wr(16'hE0D2, 8'h8E);
     wait_dsr();

@@ -74,9 +74,18 @@ module tb_pc9821_interleave_odd_vtotal;
   wire  [1:0] pal_wr_chan;
   wire  [3:0] pal_wr_data;
   wire        hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   wire cg_rd_hold, cg_win_byte_hold;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
@@ -108,6 +117,7 @@ module tb_pc9821_interleave_odd_vtotal;
   wire        line_sel, line_ready;
   wire [6:0]  line_rd_addr;
   wire        line_rd_sel;
+  wire        gv_walk_cycle, gv_gr_owned, gv_eg_owned;
 
   pc9821_gvram_dut u_gvram (
       .clk(clk), .reset(reset),
@@ -126,7 +136,8 @@ module tb_pc9821_interleave_odd_vtotal;
       .scan_page(gfx_line_addr[15]), .scan_line_base(gfx_line_addr[14:0]),
       .gfx_odd_line(gfx_odd_line),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(gv_walk_cycle), .dbg_gr_owned(gv_gr_owned), .dbg_eg_owned(gv_eg_owned));
 
   wire [7:0] r_out, g_out, b_out;
   reg        mix_pegc_256 = 1'b0;
@@ -142,7 +153,7 @@ module tb_pc9821_interleave_odd_vtotal;
       .pal_mode16(gfx_mode16), .pal_dig(gfx_dig),
       .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx), .pal_wr_chan(pal_wr_chan),
       .pal_wr_data(pal_wr_data),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),
@@ -181,6 +192,42 @@ module tb_pc9821_interleave_odd_vtotal;
       io_wr   = 1'b1;
       @(negedge clk);
       io_wr   = 1'b0;
+    end
+  endtask
+
+  task automatic gvram_grcg_w(input [7:0] a, input [7:0] d);
+    begin
+      @(negedge clk);
+      grcg_addr = a; grcg_din = d; grcg_we = 1'b1;
+      @(negedge clk);
+      grcg_we = 1'b0;
+    end
+  endtask
+
+  task automatic gvram_tdw_fill(input [14:0] start_off, input integer nbytes,
+                                input [7:0] tb, input [7:0] tr, input [7:0] tg, input [7:0] te);
+    integer k;
+    begin
+      gvram_grcg_w(8'h7C, 8'h80);
+      gvram_grcg_w(8'h7E, tb);
+      gvram_grcg_w(8'h7E, tr);
+      gvram_grcg_w(8'h7E, tg);
+      gvram_grcg_w(8'h7E, te);
+      for (k = 0; k < nbytes; k = k + 4) begin
+        @(negedge clk);
+        win_plane  = 2'd0;
+        win_offset = start_off + k[14:0];
+        cpu_din    = 32'hFFFF_FFFF;
+        cpu_be     = 4'hF;
+        cpu_write  = 1'b1;
+        cpu_valid  = 1'b1;
+        @(posedge clk); #1;
+        while (!cpu_ready) begin @(posedge clk); #1; end
+        @(negedge clk);
+        cpu_valid = 1'b0; cpu_write = 1'b0;
+      end
+      while (gv_walk_cycle || gv_gr_owned || gv_eg_owned) @(posedge clk);
+      gvram_grcg_w(8'h7C, 8'h00);
     end
   endtask
 
@@ -246,8 +293,8 @@ module tb_pc9821_interleave_odd_vtotal;
 
   task automatic spin_frame;
     begin
-      while (u_gdc.u_crtc.frame_end) @(negedge clk_sys);
-      while (!u_gdc.u_crtc.frame_end) @(negedge clk_sys);
+      while (o_frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
     end
   endtask
 
@@ -300,65 +347,68 @@ module tb_pc9821_interleave_odd_vtotal;
   always @(posedge clk) begin
     if (check_pixels && pixel_ce && pix_h_active && pix_v_active) begin
       pix_checked = pix_checked + 1;
-      want = want_rgb(u_gdc.u_crtc.vline);
+      want = want_rgb(o_vline);
       if ({r_out, g_out, b_out} !== want) begin
         pix_errors = pix_errors + 1;
         if (pix_errors <= 12)
           $display("FAIL pixel vline=%0d hdot=%0d got %02x%02x%02x want %06x (%0s mode, %0s line, row %0d)",
-                   u_gdc.u_crtc.vline, u_gdc.u_crtc.hdot, r_out, g_out, b_out, want,
-                   exp_200 ? "200" : "400", u_gdc.u_crtc.vline[0] ? "odd" : "even",
-                   u_gdc.u_crtc.vline);
+                   o_vline, o_hdot, r_out, g_out, b_out, want,
+                   exp_200 ? "200" : "400", o_vline[0] ? "odd" : "even",
+                   o_vline);
       end
     end
   end
 
-  integer beats = 0;
   integer fetch_checked = 0;
   integer fetch_errors = 0;
   reg     check_fetches = 1'b0;
   reg [9:0] armed_vline = 10'd0;
   reg       armed_in_window = 1'b0;
-  integer exp_beats;
-  integer feed_L;
+  reg       sel_before_tick = 1'b0;
+  reg       check_sel_next = 1'b0;
+  reg [9:0] sel_vline = 10'd0;
   always @(posedge clk) begin
+    if (check_sel_next) begin
+      check_sel_next <= 1'b0;
+      if (line_sel === sel_before_tick) begin
+        fetch_errors = fetch_errors + 1;
+        if (fetch_errors <= 8)
+          $display("FAIL line_sel did not swap after tick vline=%0d (fetch stalled)",
+                   sel_vline);
+      end
+    end
     if (scan_line_tick) begin
       if (armed_in_window) begin
         fetch_checked = fetch_checked + 1;
-        feed_L = (armed_vline + 2) % B_VTOTAL;
-        exp_beats = (exp_200 && (feed_L & 1)) ? 0 : 80;
-        if (beats !== exp_beats) begin
-          fetch_errors = fetch_errors + 1;
-          if (fetch_errors <= 8)
-            $display("FAIL fetch armed at tick vline=%0d: %0d port-B beats, expected %0d (feeds display line %0d, %0s mode)",
-                     armed_vline, beats, exp_beats, feed_L, exp_200 ? "200" : "400");
-        end
+        sel_before_tick <= line_sel;
+        sel_vline       <= armed_vline;
+        check_sel_next  <= 1'b1;
       end
       if (check_fetches &&
-          (gfx_odd_line !== (exp_200 && parity_feed(u_gdc.u_crtc.vline)))) begin
+          (gfx_odd_line !== (exp_200 && parity_feed(o_vline)))) begin
         fetch_errors = fetch_errors + 1;
         $display("FAIL gfx_odd_line=%b at tick vline=%0d (feeds display line %0d), expected %b (MODE FF1 bit 4 = %b)",
-                 gfx_odd_line, u_gdc.u_crtc.vline,
-                 (u_gdc.u_crtc.vline + 2) % B_VTOTAL,
-                 exp_200 && parity_feed(u_gdc.u_crtc.vline), exp_200);
+                 gfx_odd_line, o_vline,
+                 (o_vline + 2) % B_VTOTAL,
+                 exp_200 && parity_feed(o_vline), exp_200);
       end
-      armed_vline = u_gdc.u_crtc.vline;
+      armed_vline = o_vline;
       armed_in_window = check_fetches;
-      beats = 0;
-    end else if (u_gvram.u_scan.gmb_en) beats = beats + 1;
+    end
   end
 
   task automatic check_frame;
     begin
-      wait (u_gdc.u_crtc.vline == 10'd439 && u_gdc.u_crtc.hdot == 10'd800);
+      wait (o_vline == 10'd439 && o_hdot == 10'd800);
       pix_checked = 0; pix_errors = 0;
       fetch_checked = 0; fetch_errors = 0;
       check_pixels = 1'b1;
       check_fetches = 1'b1;
-      wait (u_gdc.u_crtc.vline == 10'd400);
+      wait (o_vline == 10'd400);
       check_pixels = 1'b0;
-      wait (u_gdc.u_crtc.vline == 10'd439 && u_gdc.u_crtc.hdot == 10'd800);
+      wait (o_vline == 10'd439 && o_hdot == 10'd800);
       check_fetches = 1'b0;
-      wait (u_gdc.u_crtc.vline == 10'd0);
+      wait (o_vline == 10'd0);
       if (pix_checked !== 256000)
         fail("pixel checker did not see exactly 400 x 640 active dots");
       if (fetch_checked !== 441)
@@ -376,16 +426,8 @@ module tb_pc9821_interleave_odd_vtotal;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    for (i = 0; i < 32768; i = i + 1) begin
-      u_gvram.u_gmem.mem0[i] = 8'h00;
-      u_gvram.u_gmem.mem1[i] = 8'hFF;
-      u_gvram.u_gmem.mem2[i] = 8'h00;
-      u_gvram.u_gmem.mem3[i] = 8'h00;
-    end
-    for (i = 0; i < 80; i = i + 1) begin
-      u_gvram.u_gmem.mem0[i] = 8'hFF;
-      u_gvram.u_gmem.mem1[i] = 8'h00;
-    end
+    gvram_tdw_fill(15'd0, 80, 8'hFF, 8'h00, 8'h00, 8'h00);
+    gvram_tdw_fill(15'd80, 32688, 8'h00, 8'hFF, 8'h00, 8'h00);
 
     for (i = 0; i < 8; i = i + 1)
       write_font(18'h100 + i[17:0], 16'h0000);
@@ -401,7 +443,7 @@ module tb_pc9821_interleave_odd_vtotal;
     write_io(8'h68, 8'h09);
     write_io(8'hA2, 8'h4B);
     write_io(8'hA0, 8'h00);
-    wait (u_gdc.u_crtc.vline == 10'd410);
+    wait (o_vline == 10'd410);
     write_scroll(15'd0, 14'd0);
     exp_200 = 1'b1;
 

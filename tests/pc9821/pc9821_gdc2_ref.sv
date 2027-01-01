@@ -12,9 +12,6 @@ module pc9821_gdc2_ref (
     input  wire [7:0] io_din,
     output wire [7:0] io_dout,
 
-    input wire        frame_end,
-    input wire        cfg_snap,
-    input wire        cfg_pending,
     input wire [9:0]  vline,
     input wire [9:0]  vtotal,
     // The master's displayed VBP (SYNC byte 7 >> 2): NP2kai dispsync_renewalvertical.
@@ -512,7 +509,6 @@ module pc9821_gdc2_ref (
   wire        v_wrap     = (v_oline_next >= vtotal);
   reg         v_wrap_d;
   wire        w_start    = v_wrap && !v_wrap_d;
-  wire        snap_now   = (w_start && cfg_pending) || (pixel_ce && cfg_snap);
   wire [9:0]  v_oline    = v_wrap ? {9'd0, (v_oline_next != vtotal)} : v_oline_next;
 
   // Slave SYNC vertical window: NP2kai vram/dispsync.c dispsync_renewalvertical.
@@ -546,18 +542,15 @@ module pc9821_gdc2_ref (
       v_lr2 <= 5'd0;
       v_pstride <= 8'd80;
       v_gpitch  <= 8'd40;
-    end else begin
-      if (w_start || (pixel_ce && frame_end)) v_lr2 <= gdc2_lr;
-      if (w_start || (pixel_ce && frame_end))
-        v_pstride <= (gdc_5m ? gdc2_pitch : {gdc2_pitch[6:0], 1'b0}) & 8'hFE;
-      if (w_start || (pixel_ce && frame_end)) v_gpitch <= gdc2_pitch;
-      if (snap_now) begin
-        v_gstart1 <= g_start_w[0]; v_gstart2 <= g_start_w[1];
-        v_gstart3 <= g_start_w[2]; v_gstart4 <= g_start_w[3];
-        v_glines1 <= g_lines_w[0]; v_glines2 <= g_lines_w[1];
-        v_glines3 <= g_lines_w[2]; v_glines4 <= g_lines_w[3];
-        v_gim <= g_im_w;
-      end
+    end else if (w_start) begin
+      v_lr2     <= gdc2_lr;
+      v_pstride <= (gdc_5m ? gdc2_pitch : {gdc2_pitch[6:0], 1'b0}) & 8'hFE;
+      v_gpitch  <= gdc2_pitch;
+      v_gstart1 <= g_start_w[0]; v_gstart2 <= g_start_w[1];
+      v_gstart3 <= g_start_w[2]; v_gstart4 <= g_start_w[3];
+      v_glines1 <= g_lines_w[0]; v_glines2 <= g_lines_w[1];
+      v_glines3 <= g_lines_w[2]; v_glines4 <= g_lines_w[3];
+      v_gim     <= g_im_w;
     end
   end
 
@@ -582,7 +575,7 @@ module pc9821_gdc2_ref (
                          (w_mulc == 5'd0) ? w_vad + w_pitch : w_vad;
   wire        w_lag    = (vline[0] != w_ph) || ((vline == 10'd0) && w_nz);
   wire        w_adv    = w_lag && (v_oline > {4'd0, v_gvbp});
-  wire [15:0] w_i_vad  = snap_now ? g_start_w[0] : v_gstart1;
+  wire [15:0] w_i_vad  = g_start_w[0];
   always @(posedge clk_sys) begin
     if (!rst_n_sys) begin
       v_wrap_d <= 1'b0;
@@ -594,7 +587,7 @@ module pc9821_gdc2_ref (
       if (w_start) begin
         w_part   <= 2'd0;
         w_vad    <= w_i_vad;
-        w_remain <= snap_now ? g_lines_w[0] : v_glines1;
+        w_remain <= g_lines_w[0];
         w_mulc   <= pegc_256 ? 5'd0 : gdc2_lr;
       end else if (w_adv) begin
         w_vad <= w_s_vad;

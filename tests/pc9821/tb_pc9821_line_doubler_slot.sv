@@ -16,7 +16,7 @@ module tb_pc9821_line_doubler_slot;
   wire [7:0] dr, dg, db;
   wire       dhs, dvs, dde, dce, doubling;
   pc9821_line_doubler dut (
-    .clk(clk), .en(1'b1), .ce(ce), .ce2(1'b1),
+    .clk(clk), .rst(1'b0), .en(1'b1), .ce(ce), .ce2(1'b1),
     .r_in(r), .g_in(g), .b_in(b), .hs_in(hs), .vs_in(vs), .de_in(de),
     .r_out(dr), .g_out(dg), .b_out(db), .hs_out(dhs), .vs_out(dvs), .de_out(dde),
     .ce_out(dce), .doubling(doubling));

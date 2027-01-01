@@ -1,13 +1,84 @@
-// Finds, reads, writes and formats sectors in D88, raw and FDI floppy images for both drives. The formats a user can
-// mount: docs/dev/floppy-formats.md. NP2kai files are under diskimage/fd/ unless a path is given. D88
+// Finds, reads, writes and formats sectors in D88, raw and FDI floppy images for two drives.
+// NP2kai files are under diskimage/fd/ unless a path is given. D88
 // (fdd/d88head.h): a 0x2B0-byte header with protect at 0x1A, fd_type at 0x1B and 164 track pointers at 0x20, then per
 // sector a 16-byte _D88SEC (C, H, R, N, sectors @4, mfm_flg @6, rpm_flg @13, size @14) and its data. Raw: geometry
 // from the file size (fdd_xdf.c:20-74). FDI: fdd_xdf.c:164-273. A D88 track is formatted in place, and only if it
 // exists, the new one fits and the mode is the disk's density: the file never grows.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Single synchronous `clk` domain; active-high synchronous `reset` aborts in-flight requests/block fetches
+//      and re-arms an interrupted header walk (`ST_MNT`/`ST_PARSE`), while **preserving** `present[1:0]`,
+//      `writeprotect[1:0]`, `chg[1:0]`, and parsed drive geometry/track tables (`st <= (|present) ? ST_READY :
+//      ST_NONE`).
+//    - `ASSERT_ADV_RDY` (default `1`): enables sim-only `$fatal` if `adv` pulses in `ST_DATA` while `!rdy`
+//      (hardware still gates `ST_DATA` on `rdy`). Set `0` only in benches testing the hardware ignore path.
+// 2. Handshake:
+//    - Mount inputs (`img_mounted`, `img_size[63:0]`, `img1_mounted`, `img1_size[63:0]`, `img_readonly`):
+//      rising-edge detected (`mnt_ev[1:0]`) even during `reset`; each rising edge latches `img_size`/
+//      `img1_size` and `img_readonly` for that slot, toggles `chg[u]`, clears `present[u]`/`writeprotect[u]`,
+//      and schedules a header walk once idle. `img_readonly` is shared across both slots and ORed with D88's
+//      header protect bit (`0x1A` bit 4).
+//    - Block backend (`blk_req_rd`, `blk_req_wr`, `blk_req_lba[15:0]`, `blk_slot`, `blk_done`, `blk_err`,
+//      `blk_busy`, `blk_fill_we`, `blk_fill_addr[7:0]`, `blk_fill_data[15:0]`, `blk_rd_addr[7:0]`,
+//      `blk_rd_data[15:0]`): held write-qualifier handshake — reads hold `blk_req_rd = 1, blk_req_wr = 0`,
+//      writes hold `blk_req_rd = 1, blk_req_wr = 1`, and both clear once `blk_busy` or `blk_done` is sampled.
+//      `blk_fill_we` populates the 256-word sector buffer `blk[0:255]`. `blk_done && blk_err` for the active
+//      slot/LBA aborts an in-flight request (setting `err = 1` and returning to `ST_READY`) or header walk.
+//    - Controller seam (`req`, `req_hdr`, `req_wr`, `abort`, `unit[1:0]`, `req_c/h/tc/r/n/idx[7:0]`, `req_hd`,
+//      `req_mf`, `req_2hd`, `req_rpm`, `req_ord`, `req_del`, `adv`, `din[7:0]`, `ready`, `rdy`, `hdrv`, `err`,
+//      `dout[7:0]`, `hdr_c/h/r/n/sects[7:0]`, `sec_del`, `sec_crc`, `sec_ierr[1:0]`, `sec_wc[1:0]`): `req` is
+//      accepted only when `ready == 1 && present[unit[0]] && !mnt_ev[unit[0]]` (`req_accept` in `ST_READY`).
+//      Asserting `req` in `ST_READY` for an absent medium (`!present[unit[0]]`) or on a same-cycle mount edge
+//      (`mnt_ev[unit[0]]`) is rejected immediately: `ready` stays `1`, `err` (`aerr`) latches `1`, and `hdrv`
+//      (`ahdrv`) latches `0` on the next `clk` edge. `rdy == 1` in `ST_DATA` qualifies a byte transfer on a
+//      1-cycle `adv` pulse (reads sample `dout`, writes supply `din`; `adv` with `emit_left == 0` or `!rdy`
+//      under `ASSERT_ADV_RDY` is sim-only `$fatal`). `abort` aborts `in_request` states **except** `ST_WB`
+//      (in-flight dirty block write-back runs to completion).
+// 3. Latency & Mode Asymmetry:
+//    - Rejected `req` (absent medium or same-cycle `mnt_ev` in `ST_READY`): 1-`clk` response (`err <= 1`,
+//      `hdrv <= 0`, `ready` remains `1`).
+//    - `blk_rd_addr` -> `blk_rd_data` has 1-cycle registered M10K read latency.
+//    - `dout` is 0-cycle combinational from `blk[foff[8:1]]` (`8'h00` once `file_left == 0` on short D88
+//      sectors padded to `128 << N`). `hdr_c`/`hdr_h`/`hdr_r`/`hdr_n`/`hdr_sects` are valid when `hdrv == 1`
+//      (READ ID) or during a READ DIAGNOSTIC (`req_ord`) transfer.
+//    - Formats: D88 (in-place format bounded by `D88TRACKMAX` and next track pointer, never growing file),
+//      FDI (32-byte header), and 11 raw size geometries.
+//    - D88 FORMAT (`req_wr && req_hdr`) takes 4 ID bytes (`C, H, R, N`) via `adv`/`din`, synthesizes the other
+//      12 `_D88SEC` bytes in `ST_FHDR` (writing FM `mfm_flg=0x40` when `req_mf == 0`;
+//      `docs/probes/XE10FD-XE10-FDW.TXT`), then writes `128 << N` fill bytes (`hdrv = 1`); raw FORMAT takes only
+//      data bytes (`hdrv = 0`).
+//    - Xe10 sector-header & error-flag rules:
+//      - `READ ID` returns the physical sector header's own `C`/`H` (`docs/probes/XAUTO2-XE10-FDW.TXT`).
+//      - A search passing no header of the requested density (unformatted track) reports `MA` (`sec_ierr = 2'd2`;
+//        `docs/probes/XE10FD-XE10-FDW.TXT`).
+//      - Passing a same-density header whose `C != req_c` sets `BC` alone (`sec_wc[1] = 1`, `sec_wc = 2'b10`) when
+//        `hdr_c == 8'hFF` on both reads and writes (`docs/probes/XE10FD-XE10-FDW.TXT`), and sets `WC`
+//        (`sec_wc[0] = 1`) for any other cylinder mismatch (`docs/probes/XAUTO2-XE10-FDW.TXT`).
+//      - A data write updates the matched sector's deleted-data flag (`del_flg = 0x10` for `req_del=1`, `0x00`
+//        otherwise) and clears recorded deleted/CRC/missing-data status; reads report deleted marks on `sec_del`
+//        (`docs/probes/XAUTO2-XE10-FDW.TXT`).
+// 4. Packing & Valid Ranges:
+//    - `unit[1:0]`: valid range `0..1` (`req && unit[1]` is sim-only `$fatal`).
+//    - `img_size[63:0]` / `img1_size[63:0]`: byte length sampled only on `mnt_ev[u]` rising edge and stored
+//      as 22-bit `{(|size[63:21]), size[20:0]}` (sizes `>= 2^21` set bit `[21]` as a large-file sentinel).
+//    - `req_idx[7:0]` overload: sector ordinal `0..39` for READ ID (`req_hdr && !req_wr`) and READ DIAGNOSTIC
+//      (`req_ord`); sector count `SC` for D88 FORMAT (`req_wr && req_hdr`); `EOT` for raw WRITE (`req_wr &&
+//      !req_hdr`).
+//    - `chg[1:0]`: per-drive toggle bit flipped on each rising edge of `img_mounted` / `img1_mounted`.
+//    - `sec_ierr[1:0]`: `0` none, `1` ID CRC (`0xA0`), `2` missing ID mark (`0xE0` or unformatted track),
+//      `3` missing data mark (`0xF0`). `sec_wc[1:0]`: `[0]` wrong cylinder, `[1]` bad cylinder `0xFF`.
+//    - Elaboration guards enforce `D88_MAX_EXTENT` and `RAW_MAX_EXTENT` fit 16-bit `blk_req_lba` and
+//      `RAW_MAX_EXTENT` bounds every raw geometry row.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
-module pc9821_fdd_media (
+module pc9821_fdd_media #(
+    // In simulation, pulsing adv in ST_DATA while !rdy is fatal by default; hardware still
+    // gates ST_DATA on rdy. Set 0 only in benches exercising the hardware ignore path.
+    parameter ASSERT_ADV_RDY = 1
+) (
     input wire clk,
     input wire reset,
 
@@ -28,6 +99,7 @@ module pc9821_fdd_media (
     input  wire        blk_fill_we,
     input  wire [ 7:0] blk_fill_addr,
     input  wire [15:0] blk_fill_data,
+    // Writes assert blk_req_rd and blk_req_wr together; both clear once blk_busy or blk_done arrives.
     output reg         blk_req_wr,
     input  wire [ 7:0] blk_rd_addr,
     output reg  [15:0] blk_rd_data,
@@ -99,10 +171,8 @@ module pc9821_fdd_media (
 
   localparam [31:0] D88_MAX_EXTENT = 32'd2_000_000;
   generate
-    if ((D88_MAX_EXTENT >> 9) > 32'd65535) begin : gen_blk_index_width_check
-      initial
-        $error("pc9821_fdd_media: the D88 extent bound %0d bytes needs a block index wider than the 16 bits blk_lba/blk_req_lba are declared at",
-               D88_MAX_EXTENT);
+    if ((D88_MAX_EXTENT >> 9) > 32'd65535) begin : g_bad_d88_blk_index_width
+      pc9821_fdd_media_requires_d88_extent_fit_16bit_lba u_err ();
     end
   endgenerate
 
@@ -123,7 +193,9 @@ module pc9821_fdd_media (
   reg  [ 1:0] cls_minor;
   reg  [ 7:0] raw_n      [0:1];
   reg  [11:0] raw_hblk   [0:1];
-  reg  [ 1:0] mnt_req;
+  /* verilator lint_off PROCASSINIT */
+  reg  [ 1:0] mnt_req = 2'b00;
+  /* verilator lint_on PROCASSINIT */
   reg  [21:0] mnt_size [0:1];
   reg  [ 1:0] mnt_ro;
   reg         req_u;
@@ -154,11 +226,6 @@ module pc9821_fdd_media (
   localparam [31:0] RAW_SZ_T158 = {24'd0, RAW_T158} * {24'd0, RAW_S8} * (32'd128 << RAW_N3);
   localparam [31:0] RAW_SZ_T160 = {24'd0, RAW_T160} * {24'd0, RAW_S8} * (32'd128 << RAW_N3);
 
-  localparam [31:0] RAW_TMAX =
-      (RAW_T154 >= RAW_T156 && RAW_T154 >= RAW_T158 && RAW_T154 >= RAW_T160) ? {24'd0, RAW_T154} :
-      (RAW_T156 >= RAW_T158 && RAW_T156 >= RAW_T160)                         ? {24'd0, RAW_T156} :
-      (RAW_T158 >= RAW_T160)                                                 ? {24'd0, RAW_T158} :
-                                                                               {24'd0, RAW_T160};
   localparam [63:0] RAW_MAX_EXTENT = {32'd0, RAW_SZ_DMF};
   generate
     if ((RAW_SZ_HD5  > RAW_MAX_EXTENT[31:0]) || (RAW_SZ_XDF  > RAW_MAX_EXTENT[31:0]) ||
@@ -166,21 +233,18 @@ module pc9821_fdd_media (
         (RAW_SZ_H01  > RAW_MAX_EXTENT[31:0]) || (RAW_SZ_HD9  > RAW_MAX_EXTENT[31:0]) ||
         (RAW_SZ_DD6  > RAW_MAX_EXTENT[31:0]) || (RAW_SZ_DD9  > RAW_MAX_EXTENT[31:0]) ||
         (RAW_SZ_T156 > RAW_MAX_EXTENT[31:0]) || (RAW_SZ_T158 > RAW_MAX_EXTENT[31:0]) ||
-        (RAW_SZ_T160 > RAW_MAX_EXTENT[31:0])) begin : gen_raw_extent_bound_check
-      initial
-        $error("pc9821_fdd_media: a raw row exceeds RAW_MAX_EXTENT (%0d bytes) - the bound NAMES the widest row and must be repointed when a row grows past it",
-               RAW_MAX_EXTENT);
+        (RAW_SZ_T160 > RAW_MAX_EXTENT[31:0])) begin : g_bad_raw_extent_bound
+      pc9821_fdd_media_requires_raw_max_extent_ge_all_rows u_err ();
     end
-    if ((RAW_MAX_EXTENT >> 9) > 64'd65535) begin : gen_raw_blk_index_width_check
-      initial
-        $error("pc9821_fdd_media: the widest raw geometry (%0d half-tracks, %0d bytes) needs a block index wider than the 16 bits blk_lba/blk_req_lba are declared at",
-               RAW_TMAX, RAW_MAX_EXTENT);
+    if ((RAW_MAX_EXTENT >> 9) > 64'd65535) begin : g_bad_raw_blk_index_width
+      pc9821_fdd_media_requires_raw_extent_fit_16bit_lba u_err ();
     end
   endgenerate
 
   reg         bready;
   reg         bwant;
   reg         rbusy;
+  reg         rwrite;
   reg  [ 9:0] foff;
   reg  [15:0] blk_lba;
   reg  [20:0] img_left;
@@ -219,23 +283,30 @@ module pc9821_fdd_media (
   wire        in_request = (st == ST_SEEK) || (st == ST_WAIT) || (st == ST_SCAN) ||
                            (st == ST_SKIP) || (st == ST_DATA) || (st == ST_WB) ||
                            (st == ST_FSCAN) || (st == ST_FCHK) || (st == ST_FHDR);
+  wire        exp_slot   = (st == ST_MNT) ? mnt_u : req_u;
   wire        abort_req  = !reset && in_request && mnt_ev[req_u];
   wire        req_accept = !reset && (st == ST_READY) && req && present[unit[0]] && !mnt_ev[unit[0]];
-  wire        blk_fail   = blk_done && blk_err && !bstale &&
-                           (blk_req_wr || (blk_req_lba == blk_lba)) && !req_accept;
+  wire        blk_fail   = blk_done && blk_err && !bstale && (blk_slot == exp_slot) &&
+                           (rwrite || (blk_req_lba == blk_lba)) && !req_accept;
   wire        fail_ctx   = blk_fail && (in_request || (st == ST_MNT));
   wire        abort_fdc  = !reset && abort && in_request && (st != ST_WB);
   wire        abort_now  = abort_req || fail_ctx || abort_fdc;
 
+  // Single next-state update for mnt_req[1:0] (R2/R3): clear wins on walk_en because ST_MNT begins
+  // walking walk_u from block 0 with the newly latched mnt_size/mnt_ro (walk_en is gated by !reset).
+  wire [1:0] mnt_req_set = mnt_ev | ((reset && walking) ? (2'b01 << mnt_u) : 2'b00);
+  wire [1:0] mnt_req_clr = walk_en ? (2'b01 << walk_u) : 2'b00;
+
   always @(posedge clk) begin
-    if (mnt_ev[0])
-    begin mnt_size[0] <= {(|img_size[63:21]),  img_size[20:0]};
-      mnt_ro[0] <= img_readonly;                            mnt_req[0] <= 1'b1; end
-    if (mnt_ev[1])
-    begin mnt_size[1] <= {(|img1_size[63:21]), img1_size[20:0]};
-      mnt_ro[1] <= img_readonly;                            mnt_req[1] <= 1'b1; end
-    if (walk_en)      mnt_req[walk_u] <= 1'b0;
-    if (reset && walking) mnt_req[mnt_u] <= 1'b1;
+    if (mnt_ev[0]) begin
+      mnt_size[0] <= {(|img_size[63:21]), img_size[20:0]};
+      mnt_ro[0]   <= img_readonly;
+    end
+    if (mnt_ev[1]) begin
+      mnt_size[1] <= {(|img1_size[63:21]), img1_size[20:0]};
+      mnt_ro[1]   <= img_readonly;
+    end
+    mnt_req <= (mnt_req | mnt_req_set) & ~mnt_req_clr;
   end
 
   // The walk's byte index: it starts at block 0, byte 0.
@@ -258,6 +329,8 @@ module pc9821_fdd_media (
         5'd4:  fdi_byte_ok = (cur_byte[7:4] == 4'h1) || (cur_byte[7:4] == 4'h7) ||
                              (cur_byte[7:4] == 4'hF) || (cur_byte[7:4] == 4'h3) ||
                              (cur_byte[7:4] == 4'hB) || (cur_byte[7:4] == 4'h9);
+        5'd8:  fdi_byte_ok = (cur_byte == 8'h00);
+        5'd9:  fdi_byte_ok = !cur_byte[0];
         5'd10: fdi_byte_ok = (cur_byte[7:5] == 3'd0);
         5'd16: fdi_byte_ok = (cur_byte == 8'h00);
         5'd17: fdi_byte_ok = (cur_byte == 8'h01) || (cur_byte == 8'h02) || (cur_byte == 8'h04);
@@ -265,7 +338,6 @@ module pc9821_fdd_media (
         5'd24: fdi_byte_ok = (cur_byte == 8'h02);
         5'd28: fdi_byte_ok = (cur_byte != 8'h00) && !cur_byte[7];
         5'd0, 5'd1, 5'd2, 5'd3, 5'd5, 5'd6, 5'd7,
-        5'd8, 5'd9,
         5'd12, 5'd13, 5'd14, 5'd15:
           fdi_byte_ok = 1'b1;
         default: fdi_byte_ok = (cur_byte == 8'h00);
@@ -292,7 +364,7 @@ module pc9821_fdd_media (
                        ? (cls_2dd[req_u] ? (!rq_2hd && !rq_rpm) : (rq_2hd && !(!cls_minor[req_u] && rq_rpm)))
                        : ((cls_2dd[req_u] == !rq_2hd) && (cls_rpm1[req_u] == rq_rpm));
   // A D88 FORMAT keeps the disk's density: 2DD on type 0x00/0x10, 2HD at 360 rpm on a type with minor 0, 2HD at
-  // 300 rpm (1.44 MB) on one with a minor type (docs/dev/floppy-formats.md, "FORMAT TRACK on each image").
+  // 300 rpm (1.44 MB) on one with a minor type (FORMAT TRACK keeps the D88's density).
   wire       fmt_mode_ok = cls_2dd[req_u] ? (!rq_2hd && !rq_rpm) : (rq_2hd && (rq_rpm == cls_minor[req_u]));
 
   reg [4:0]  hi;   // the header byte's index, read or written
@@ -347,14 +419,14 @@ module pc9821_fdd_media (
   end
   wire        f_gen     = (st == ST_FHDR) && bready && !reset && !abort_now;
   wire [7:0]  w_d       = (st == ST_FHDR) ? fhdr_byte : din;
-  wire        w_byte    = rq_wr && ((adv && (st == ST_DATA)) || f_gen) && (file_left != 16'd0) &&
+  wire        w_byte    = rq_wr && ((adv && bready && (st == ST_DATA)) || f_gen) && (file_left != 16'd0) &&
                           !reset && !abort_now;
   wire        w_wrap    = w_byte && (foff == 10'd511);
   wire        w_word_we = w_byte && (foff[0] || (file_left == 16'd1));
   wire [15:0] w_word    = foff[0] ? {w_d, (wlo_v ? wlo : cur_word[7:0])}
                                   : {cur_word[15:8], w_d};
   wire        w_dirty   = w_wrap ? 1'b0 : (bdirty || w_byte);
-  wire        w_last    = rq_wr && adv && (st == ST_DATA) && (emit_left == 16'd1) &&
+  wire        w_last    = rq_wr && adv && rdy && (st == ST_DATA) && (emit_left == 16'd1) &&
                           !reset && !abort_now;
   wire        w_sched   = w_wrap || (w_last && w_dirty);
 
@@ -451,14 +523,14 @@ module pc9821_fdd_media (
   assign hdrv  = ahdrv;
   assign err   = aerr;
 
-  task automatic consume();
+  task automatic consume(input want_next);
     begin
       if (img_left != 21'd0) img_left <= img_left - 21'd1;
       if (foff == 10'd511) begin
         foff    <= 10'd0;
         blk_lba <= blk_lba + 16'd1;
         bready  <= 1'b0;
-        bwant   <= 1'b1;
+        if (want_next) bwant <= 1'b1;
       end else begin
         foff <= foff + 10'd1;
       end
@@ -482,12 +554,30 @@ module pc9821_fdd_media (
       .clk(clk), .d(d88_looks_valid), .q(d88_looks_valid_q),
       .chk_en(!reset && (st == ST_PARSE) && !walk_en && !abort_now));
 
+  // Single next-state decode for present/writeprotect (R2: mnt_ev/walk_en clear > ST_PARSE set).
+  reg parse_raw_ok;
+  always @* begin
+    parse_raw_ok = 1'b0;
+    if (!walk_size[21]) begin
+      case ({11'd0, walk_size[20:0]})
+        RAW_SZ_HD5, RAW_SZ_XDF, RAW_SZ_HD4, RAW_SZ_DMF, RAW_SZ_H01, RAW_SZ_HD9,
+        RAW_SZ_DD6, RAW_SZ_DD9, RAW_SZ_T156, RAW_SZ_T158, RAW_SZ_T160:
+          parse_raw_ok = 1'b1;
+        default: parse_raw_ok = 1'b0;
+      endcase
+    end
+  end
+  wire parse_now     = !reset && !walk_en && !abort_now && (st == ST_PARSE);
+  wire parse_present = d88_looks_valid_q || fdi_valid || parse_raw_ok;
+  wire parse_wp      = d88_looks_valid_q ? (fd_protect[4] | mnt_ro[mnt_u]) : mnt_ro[mnt_u];
+
   always @(posedge clk) begin
     if (reset) begin
       st           <= (|present) ? ST_READY : ST_NONE;
       bready       <= 1'b0;
       bwant        <= 1'b0;
       rbusy        <= 1'b0;
+      rwrite       <= 1'b0;
       bstale       <= 1'b0;
       blk_req_rd   <= 1'b0;
       blk_req_wr   <= 1'b0;
@@ -564,21 +654,27 @@ module pc9821_fdd_media (
         blk_slot    <= req_u;
         blk_req_rd  <= 1'b1;
         rbusy       <= 1'b1;
+        rwrite      <= 1'b1;
         wbwant      <= 1'b0;
-      end else if (!abort_now && !walk_en && bwant && !rbusy && !blk_req_rd) begin
+      end else if (!abort_now && !walk_en && !req_accept && bwant && !rbusy && !blk_req_rd &&
+                   (st != ST_NONE) && (st != ST_READY) && (st != ST_PARSE) && (st != ST_WB)) begin
         blk_req_lba <= blk_lba;
         blk_req_wr  <= 1'b0;
-        blk_slot    <= (st == ST_MNT) ? mnt_u : req_u;
+        blk_slot    <= exp_slot;
         blk_req_rd  <= 1'b1;
         rbusy       <= 1'b1;
+        rwrite      <= 1'b0;
         bwant       <= 1'b0;
       end
-      if (blk_done || (blk_req_rd && blk_busy)) blk_req_rd <= 1'b0;
+      if (blk_done || (blk_req_rd && blk_busy)) begin
+        blk_req_rd <= 1'b0;
+        blk_req_wr <= 1'b0;
+      end
       if (blk_done) begin
         rbusy  <= 1'b0;
         bstale <= 1'b0;
-        if (!bstale && !blk_err && !walk_en && !abort_now && !req_accept && !blk_req_wr &&
-            (blk_req_lba == blk_lba))
+        if (!bstale && !blk_err && !walk_en && !abort_now && !req_accept && !rwrite &&
+            (blk_slot == exp_slot) && (blk_req_lba == blk_lba))
           bready <= 1'b1;
       end else if ((walk_en || abort_now || req_accept) && rbusy) begin
         bstale <= 1'b1;
@@ -587,9 +683,7 @@ module pc9821_fdd_media (
       if (walk_en) begin
         st                <= ST_MNT;
         mnt_u             <= walk_u;
-        present[walk_u]   <= 1'b0;
         is_d88[walk_u]    <= 1'b0;
-        writeprotect[walk_u] <= 1'b0;
         blk_lba           <= 16'd0;
         foff              <= 10'd0;
         bready            <= 1'b0;
@@ -610,7 +704,7 @@ module pc9821_fdd_media (
           ST_NONE: ;
 
           ST_MNT: if (bready) begin
-            consume();
+            consume(1'b1);
             if (mcnt == 11'h01A) fd_protect <= cur_byte;
             if (mcnt == 11'h01B) begin
               ft_major_ok <= (cur_byte[7:6] == 2'd0);
@@ -662,27 +756,22 @@ module pc9821_fdd_media (
 
           ST_PARSE: begin
             if (d88_looks_valid_q) begin
-              is_d88[mnt_u]  <= 1'b1;
+              is_d88[mnt_u]    <= 1'b1;
               cls_2dd[mnt_u]   <= ft_2dd;
               cls_rpm1[mnt_u]  <= 1'b0;
               cls_minor[mnt_u] <= ft_minor;
-              present[mnt_u] <= 1'b1;
-              writeprotect[mnt_u] <= fd_protect[4] | mnt_ro[mnt_u];
-              raw_hblk[mnt_u] <= 12'd0;
-              st             <= ST_READY;
+              raw_hblk[mnt_u]  <= 12'd0;
+              st               <= ST_READY;
             end else if (fdi_valid) begin
-              is_d88[mnt_u]       <= 1'b0;
-              writeprotect[mnt_u] <= mnt_ro[mnt_u];
-              cls_2dd[mnt_u]      <= fdi_ty[1];
-              cls_rpm1[mnt_u]     <= fdi_ty[0];
-              cls_minor[mnt_u]    <= 1'b0;
-              raw_tracks[mnt_u]   <= {walk_fdsz[6:0], 1'b0};
-              present[mnt_u]      <= 1'b1;
-              st                  <= ST_READY;
+              is_d88[mnt_u]     <= 1'b0;
+              cls_2dd[mnt_u]    <= fdi_ty[1];
+              cls_rpm1[mnt_u]   <= fdi_ty[0];
+              cls_minor[mnt_u]  <= 1'b0;
+              raw_tracks[mnt_u] <= {walk_fdsz[6:0], 1'b0};
+              st                <= ST_READY;
             end else begin
-              is_d88[mnt_u]  <= 1'b0;
-              raw_hblk[mnt_u] <= 12'd0;
-              writeprotect[mnt_u] <= mnt_ro[mnt_u];
+              is_d88[mnt_u]    <= 1'b0;
+              raw_hblk[mnt_u]  <= 12'd0;
               cls_2dd[mnt_u]   <= 1'b0;
               cls_rpm1[mnt_u]  <= 1'b0;
               cls_minor[mnt_u] <= 1'b0;
@@ -690,55 +779,55 @@ module pc9821_fdd_media (
                 case ({11'd0, walk_size[20:0]})
                   RAW_SZ_HD5: begin                       // fdd_xdf.c:26-27 {0,160,15,2,2HD,0}
                     raw_tracks[mnt_u] <= RAW_T160; raw_sects[mnt_u] <= RAW_S15;
-                    raw_n[mnt_u] <= RAW_N2; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N2;
                   end
                   RAW_SZ_XDF: begin                       // fdd_xdf.c:30-31 {0,154,8,3,2HD,0}
                     raw_tracks[mnt_u] <= RAW_T154; raw_sects[mnt_u] <= RAW_S8;
-                    raw_n[mnt_u] <= RAW_N3; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N3;
                   end
                   RAW_SZ_HD4: begin                       // fdd_xdf.c:33-34 {0,160,18,2,2HD,1}
                     cls_rpm1[mnt_u] <= 1'b1;
                     raw_tracks[mnt_u] <= RAW_T160; raw_sects[mnt_u] <= RAW_S18;
-                    raw_n[mnt_u] <= RAW_N2; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N2;
                   end
                   RAW_SZ_DMF: begin                       // fdd_xdf.c:35    {0,160,21,2,2HD,1}
                     cls_rpm1[mnt_u] <= 1'b1;
                     raw_tracks[mnt_u] <= RAW_T160; raw_sects[mnt_u] <= RAW_S21;
-                    raw_n[mnt_u] <= RAW_N2; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N2;
                   end
                   RAW_SZ_H01: begin                       // fdd_xdf.c:38-39 {0,154,26,1,2HD,0}
                     raw_tracks[mnt_u] <= RAW_T154; raw_sects[mnt_u] <= RAW_S26;
-                    raw_n[mnt_u] <= RAW_N1; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N1;
                   end
                   RAW_SZ_HD9: begin                       // fdd_xdf.c:40    {0,154,9,3,2HD,0}
                     raw_tracks[mnt_u] <= RAW_T154; raw_sects[mnt_u] <= RAW_S9;
-                    raw_n[mnt_u] <= RAW_N3; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N3;
                   end
                   RAW_SZ_DD6: begin                       // fdd_xdf.c:41    {0,160,8,2,2DD,0}
                     cls_2dd[mnt_u] <= 1'b1;
                     raw_tracks[mnt_u] <= RAW_T160; raw_sects[mnt_u] <= RAW_S8;
-                    raw_n[mnt_u] <= RAW_N2; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N2;
                   end
                   RAW_SZ_DD9: begin                       // fdd_xdf.c:42    {0,160,9,2,2DD,0}
                     cls_2dd[mnt_u] <= 1'b1;
                     raw_tracks[mnt_u] <= RAW_T160; raw_sects[mnt_u] <= RAW_S9;
-                    raw_n[mnt_u] <= RAW_N2; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N2;
                   end
                   RAW_SZ_T156: begin                      // fdd_xdf.c:70    {0,156,8,3,2HD,0}
                     raw_tracks[mnt_u] <= RAW_T156; raw_sects[mnt_u] <= RAW_S8;
-                    raw_n[mnt_u] <= RAW_N3; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N3;
                   end
                   RAW_SZ_T158: begin                      // fdd_xdf.c:71    {0,158,8,3,2HD,0}
                     raw_tracks[mnt_u] <= RAW_T158; raw_sects[mnt_u] <= RAW_S8;
-                    raw_n[mnt_u] <= RAW_N3; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N3;
                   end
                   RAW_SZ_T160: begin                      // fdd_xdf.c:72    {0,160,8,3,2HD,0}
                     raw_tracks[mnt_u] <= RAW_T160; raw_sects[mnt_u] <= RAW_S8;
-                    raw_n[mnt_u] <= RAW_N3; present[mnt_u] <= 1'b1;
+                    raw_n[mnt_u] <= RAW_N3;
                   end
-                  default:     present[mnt_u] <= 1'b0;
+                  default: ;
                 endcase
-              end else present[mnt_u] <= 1'b0;
+              end
               st <= ST_READY;
             end
           end
@@ -885,9 +974,10 @@ module pc9821_fdd_media (
                 fs_i <= fs_i + 8'd1;
                 if ((!hb_many && ({2'd0, seen} + 8'd1 >= hdr_sects)) || (seen >= 6'd39) ||
                     (img_left < 21'd16)) begin
-                  aerr <= 1'b1;
+                  aerr  <= 1'b1;
                   if (!rq_hdr && !s_any && (rq_mf == hb6)) s_ierr <= 2'd2;
-                  st   <= ST_READY;
+                  bwant <= 1'b0;
+                  st    <= ST_READY;
                 end else begin
                   hi        <= 5'd0;
                   st        <= ST_SKIP;
@@ -923,10 +1013,11 @@ module pc9821_fdd_media (
                 wb_lba <= blk_lba;
                 bdirty <= 1'b0;
               end
-              consume();
+              consume(1'b1);
             end else if (bready) begin
-              aerr <= 1'b1;
-              st   <= ST_READY;
+              aerr  <= 1'b1;
+              bwant <= 1'b0;
+              st    <= ST_READY;
             end
           end
 
@@ -939,17 +1030,18 @@ module pc9821_fdd_media (
               wb_lba <= blk_lba;
               bdirty <= 1'b0;
             end
-            consume();
+            consume(img_left > 21'd1);
           end else if (bready) begin
-            aerr <= 1'b1;
-            st   <= ST_READY;
+            aerr  <= 1'b1;
+            bwant <= 1'b0;
+            st    <= ST_READY;
           end
 
-          ST_DATA: if (adv) begin
+          ST_DATA: if (adv && rdy) begin
             emit_left <= emit_left - 16'd1;
             if (file_left != 16'd0) begin
               file_left <= file_left - 16'd1;
-              consume();
+              consume((emit_left != 16'd1) && (file_left != 16'd1) && (img_left > 21'd1));
             end
             if (w_byte) begin
               wlo   <= w_d;
@@ -961,11 +1053,13 @@ module pc9821_fdd_media (
             end
             if (w_byte || w_last) bdirty <= w_last ? 1'b0 : w_dirty;
             if (hi != 5'd16) hi <= hi + 5'd1;
-            if (emit_left == 16'd1) st <= rq_wr ? ST_WB : ST_READY;
-            else if (rq_fmt && is_d88[req_u] && (hi == 5'd3)) st <= ST_FHDR;
+            if (emit_left == 16'd1) begin
+              bwant <= 1'b0;
+              st    <= rq_wr ? ST_WB : ST_READY;
+            end else if (rq_fmt && is_d88[req_u] && (hi == 5'd3)) st <= ST_FHDR;
           end
 
-          ST_WB: if (!wbwant && !(rbusy && blk_req_wr)) st <= ST_READY;
+          ST_WB: if (!wbwant && !(rbusy && rwrite)) st <= ST_READY;
 
           // The track's space ends at the next higher track pointer or the image's end (nexttrackptr,
           // fdd_d88.c:15-27). A pointer two tracks share is refused, because formatting one would change the other.
@@ -1003,7 +1097,7 @@ module pc9821_fdd_media (
           ST_FHDR: if (f_gen) begin
             emit_left <= emit_left - 16'd1;
             file_left <= file_left - 16'd1;
-            consume();
+            consume(1'b1);
             wlo   <= w_d;
             wlo_v <= !foff[0];
             if (w_sched) begin
@@ -1019,11 +1113,15 @@ module pc9821_fdd_media (
         endcase
       end
     end
-    for (i = 0; i < 2; i = i + 1)
-      if (mnt_ev[i]) begin
+    for (i = 0; i < 2; i = i + 1) begin
+      if (mnt_ev[i] || (walk_en && (walk_u == i[0]))) begin
         present[i]      <= 1'b0;
         writeprotect[i] <= 1'b0;
+      end else if (parse_now && (mnt_u == i[0])) begin
+        present[i]      <= parse_present;
+        writeprotect[i] <= parse_wp;
       end
+    end
   end
 
   // synthesis translate_off
@@ -1034,11 +1132,14 @@ module pc9821_fdd_media (
     if (!reset && adv && (st == ST_DATA) && !abort_now && (emit_left == 16'd0))
       $fatal(1, "pc9821_fdd_media: adv with no byte left in the sector");
   always @(posedge clk)
+    if (ASSERT_ADV_RDY && !reset && adv && (st == ST_DATA) && !abort_now && !rdy && (emit_left != 16'd0))
+      $fatal(1, "pc9821_fdd_media: adv asserted in ST_DATA while !rdy");
+  always @(posedge clk)
     if (!reset && w_sched && wbwant)
-      $error("pc9821_fdd_media: a write-back scheduled while one is still owed (a block would be lost)");
+      $fatal(1, "pc9821_fdd_media %m: a write-back scheduled while one is still owed (a block would be lost)");
   always @(posedge clk)
     if (!reset && rdy && !present[req_u])
-      $error("pc9821_fdd_media: rdy for drive %0d with no medium (a media change leaked a byte)",
+      $fatal(1, "pc9821_fdd_media %m: rdy for drive %0d with no medium (a media change leaked a byte)",
              req_u);
   // synthesis translate_on
 

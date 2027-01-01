@@ -1,4 +1,31 @@
-// The 48 kHz output stage: CIC4 /4, a 19-tap FIR /2 and a 247-tap 5/32 polyphase FIR, from 2.4576 MHz.
+// The 48 kHz output stage: 5th-order CIC /4, a 19-tap FIR /2, and a 247-tap 5/32 polyphase FIR, from 2.4576 MHz.
+//
+// Port-group contract:
+//   1. Clock / reset / parameters: single `clk` domain (nominally `24.576 MHz`). Resetless —
+//      internal pointers, counters, and FIR history RAMs power up to `0`; `out_l`/`out_r` carry
+//      no power-up initializer and load valid saturated samples on the first `pr == 511` wrap.
+//      No parameters.
+//   2. Handshake: `valid` is a 1-`clk` input strobe with no backpressure. Callers targeting the
+//      48 kHz output rate drive a 1-in-10 `clk` cadence (2.4576 MHz at 24.576 MHz `clk`, matching
+//      the 512-cycle presentation period `4 * 2 * (32/5) * 10 = 512`). Minimum spacing `>= 10`
+//      `clk` cycles between `valid` pulses is enforced by sim-only `$fatal` so none of the three
+//      decimation stages overrun; sparser spacing is tolerated without overrun while `out_l`/
+//      `out_r` continue to latch free-running once every 512 `clk` cycles and hold steady between
+//      updates.
+//   3. Latency / mode asymmetry: net decimation ratio is `5 / 256` (`2.4576 MHz -> 48 kHz`),
+//      with unity DC gain through all three linear-phase stages. Stages A (`21` `clk` from 4th
+//      `valid` to `cic_valid`) and B (`24` `clk` from 2nd `cic_valid` to `b_done`) stay wide and
+//      unclamped (signed 20-bit); stage C (`252` `clk` from qualifying `b_done` to updated held
+//      `c_l`/`c_r`) performs the audio chain's single final saturation to signed 16-bit
+//      (`[-32768, +32767]`). At 1-in-10 `valid`, stage C starts alternate every 480 / 560 `clk`
+//      (6 or 7 `b_done` strobes, 5/32 polyphase) against the free-running 512-cycle presentation
+//      counter `pr`, adding 0..511 `clk` of variable stage-C-to-presentation phase latency with
+//      one stage-C update presented per 512 `clk` on `pr == 511`.
+//   4. Packing / valid ranges: `in_l`, `in_r` are signed 20-bit two's-complement samples bounded
+//      by `|in_l|, |in_r| <= IN_PEAK (393216)` on every `valid` cycle (checked by sim-only
+//      `$fatal`). `out_l`, `out_r` are signed 16-bit two's-complement stereo outputs.
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_audio_out (
@@ -10,7 +37,7 @@ module pc9821_audio_out (
     output reg  signed [15:0] out_r
 );
 
-  // The accepted range, |in_l/r| <= IN_PEAK (tools/formal/check_fir_acc_bound.py).
+  // The accepted range, |in_l/r| <= IN_PEAK (summed wide before final 16-bit saturation).
   localparam integer IN_PEAK = 393216;
 
   wire               cic_valid;
@@ -211,9 +238,22 @@ module pc9821_audio_out (
   end
 
   // synthesis translate_off
-  always @(posedge clk)
-    if (valid && (int'(in_l) > IN_PEAK || int'(in_l) < -IN_PEAK || int'(in_r) > IN_PEAK || int'(in_r) < -IN_PEAK))
-      $fatal(1, "pc9821_audio_out: input %0d/%0d outside IN_PEAK", in_l, in_r);
+  /* verilator lint_off PROCASSINIT */
+  reg       chk_v_seen = 1'b0;
+  reg [3:0] chk_v_gap  = 4'd0;
+  /* verilator lint_on PROCASSINIT */
+  always @(posedge clk) begin
+    if (valid) begin
+      if (int'(in_l) > IN_PEAK || int'(in_l) < -IN_PEAK || int'(in_r) > IN_PEAK || int'(in_r) < -IN_PEAK)
+        $fatal(1, "pc9821_audio_out: input %0d/%0d outside IN_PEAK", in_l, in_r);
+      if (chk_v_seen && (chk_v_gap < 4'd10))
+        $fatal(1, "pc9821_audio_out: valid arrived after %0d clk (< 10-cycle cadence)", chk_v_gap);
+      chk_v_seen <= 1'b1;
+      chk_v_gap  <= 4'd1;
+    end else if (chk_v_seen && (chk_v_gap < 4'd15)) begin
+      chk_v_gap <= chk_v_gap + 4'd1;
+    end
+  end
   // synthesis translate_on
 
 endmodule

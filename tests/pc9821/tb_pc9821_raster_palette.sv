@@ -73,10 +73,19 @@ module tb_pc9821_raster_palette;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire        hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
@@ -143,7 +152,7 @@ module tb_pc9821_raster_palette;
       .pal_mode16(gfx_mode16), .pal_dig(gfx_dig),
       .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx), .pal_wr_chan(pal_wr_chan),
       .pal_wr_data(pal_wr_data),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),
@@ -234,7 +243,7 @@ module tb_pc9821_raster_palette;
 
   task automatic wait_at(input [9:0] line, input [9:0] dot);
     begin
-      while (!((u_gdc.u_crtc.vline == line) && (u_gdc.u_crtc.hdot == dot))) @(negedge clk);
+      while (!((o_vline == line) && (o_hdot == dot))) @(negedge clk);
     end
   endtask
 
@@ -243,14 +252,14 @@ module tb_pc9821_raster_palette;
   reg [7:0]  cap_f [0:399];
   reg [7:0]  frame_no = 8'd0;
   always @(posedge clk) begin
-    if (pixel_ce && pix_h_active && pix_v_active && (u_gdc.u_crtc.vline < 10'd400)) begin
-      if (u_gdc.u_crtc.hdot == 10'd4)  cap0[u_gdc.u_crtc.vline[8:0]] <= {r_out, g_out, b_out};
-      if (u_gdc.u_crtc.hdot == 10'd28) begin
-        cap9[u_gdc.u_crtc.vline[8:0]]  <= {r_out, g_out, b_out};
-        cap_f[u_gdc.u_crtc.vline[8:0]] <= frame_no;
+    if (pixel_ce && pix_h_active && pix_v_active && (o_vline < 10'd400)) begin
+      if (o_hdot == 10'd4)  cap0[o_vline[8:0]] <= {r_out, g_out, b_out};
+      if (o_hdot == 10'd28) begin
+        cap9[o_vline[8:0]]  <= {r_out, g_out, b_out};
+        cap_f[o_vline[8:0]] <= frame_no;
       end
     end
-    if (pixel_ce && u_gdc.u_crtc.frame_end) frame_no <= frame_no + 8'd1;
+    if (pixel_ce && o_frame_end) frame_no <= frame_no + 8'd1;
   end
 
   localparam [9:0] DLINE = 10'd200;
@@ -259,10 +268,10 @@ module tb_pc9821_raster_palette;
   reg [23:0] dcap [0:2];
   reg [7:0]  dcap_f [0:2];
   always @(posedge clk) begin
-    if (pixel_ce && pix_h_active && pix_v_active && (u_gdc.u_crtc.vline == DLINE)) begin
-      if (u_gdc.u_crtc.hdot == 10'd60)  begin dcap[0] <= {r_out, g_out, b_out}; dcap_f[0] <= frame_no; end
-      if (u_gdc.u_crtc.hdot == 10'd300) begin dcap[1] <= {r_out, g_out, b_out}; dcap_f[1] <= frame_no; end
-      if (u_gdc.u_crtc.hdot == 10'd600) begin dcap[2] <= {r_out, g_out, b_out}; dcap_f[2] <= frame_no; end
+    if (pixel_ce && pix_h_active && pix_v_active && (o_vline == DLINE)) begin
+      if (o_hdot == 10'd60)  begin dcap[0] <= {r_out, g_out, b_out}; dcap_f[0] <= frame_no; end
+      if (o_hdot == 10'd300) begin dcap[1] <= {r_out, g_out, b_out}; dcap_f[1] <= frame_no; end
+      if (o_hdot == 10'd600) begin dcap[2] <= {r_out, g_out, b_out}; dcap_f[2] <= frame_no; end
     end
   end
 
@@ -270,10 +279,10 @@ module tb_pc9821_raster_palette;
   reg [23:0] acap [0:2];
   reg [7:0]  acap_f [0:2];
   always @(posedge clk) begin
-    if (pixel_ce && pix_h_active && pix_v_active && (u_gdc.u_crtc.vline == ALINE)) begin
-      if (u_gdc.u_crtc.hdot == 10'd60)  begin acap[0] <= {r_out, g_out, b_out}; acap_f[0] <= frame_no; end
-      if (u_gdc.u_crtc.hdot == 10'd300) begin acap[1] <= {r_out, g_out, b_out}; acap_f[1] <= frame_no; end
-      if (u_gdc.u_crtc.hdot == 10'd600) begin acap[2] <= {r_out, g_out, b_out}; acap_f[2] <= frame_no; end
+    if (pixel_ce && pix_h_active && pix_v_active && (o_vline == ALINE)) begin
+      if (o_hdot == 10'd60)  begin acap[0] <= {r_out, g_out, b_out}; acap_f[0] <= frame_no; end
+      if (o_hdot == 10'd300) begin acap[1] <= {r_out, g_out, b_out}; acap_f[1] <= frame_no; end
+      if (o_hdot == 10'd600) begin acap[2] <= {r_out, g_out, b_out}; acap_f[2] <= frame_no; end
     end
   end
 

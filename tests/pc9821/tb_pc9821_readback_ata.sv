@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // The IDE interface's own registers read back as the Xe10 reads them (docs/probes/KIT1-XE10-IDE1.TXT, XE10CFG /IDE): 0x0432 written 00, 01, 02, 03, 2A and 80 reads back 00, 01, 00, 01, 22 and 00 - bit 0 and bit 5 read back, bit 3 never, bit 1 only beside bit 5, and a bit-7 write is a no-op that leaves the bank as it was (KIT1-XE10-IDEPROBE.TXT `0432<-80 rb=01`) - while the bank select itself still follows bit 0 of the written byte; 0x0433 reads 00 after every one of those bank writes, and is the interrupt-pending port: a CHECK POWER MODE completion on bank 0 reads 01 (twice), and an alternate-status read leaves it set by the ATA-3 Alternate Status rule (reading it does not acknowledge an interrupt; the capture's IDEI row reads 0x0433 only before the alternate status and after the status read), until the 0x064E status read acknowledges it, then 00, where NP2kai's ideio_i433 connect flag answered 02 in every row; bit 1 is bank 1's interrupt (qemu-pc98 irq_levels), set by a completion on a second disk on bank 1 whichever bank is selected, and a completion under nIEN sets neither bit; and 0x074E reads 0F with the slave selected (`IDES dh=A3 da=0F`) and 00 with the master (`IDEB w=00 ... da=00`). Kit 2's sweep (docs/probes/KIT2-XE10-IDE2.TXT, XE10CFG /IDE2): 0x0432 written 04, 06, 07, 10, 20, 22, 23 and 40 reads back 00, 00, 01, 10, 20, 22, 23 and FF; with bit 2 set (04, 06, 07) every task-file register 0x0642-0x064E, 0x074C and 0x074E reads that read-back byte and 0x0433 reads 00, and with 10, 20, 22 and 40 the task file is bank 0's (status and alternate status 50, 0x074E 00).
@@ -24,16 +25,19 @@ module tb_pc9821_readback_ata;
   reg [7:0] block_rd_addr = 0;
   wire [15:0] block_rd_data;
   wire irq, xfer;
+  wire ide_bank1_sel, ide_b2_sel;
   wire [7:0] dbg_state;
   wire [31:0] dbg_cmd;
   wire [31:0] dbg_lba;
   wire [15:0] dbg_sec;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
+      .ide_bank1_sel(ide_bank1_sel), .ide_b2_sel(ide_b2_sel),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .mounted1(mounted1), .readonly1(readonly1), .capacity1(capacity1),
       .block_read(block_read), .block_write(block_write), .block_lba(block_lba),
@@ -98,6 +102,11 @@ module tb_pc9821_readback_ata;
     reg [15:0] a;
     begin
       write_byte(16'h0432, w);
+      if (ide_bank1_sel !== w[0] || ide_b2_sel !== 1'b1) begin
+        $display("MISMATCH IDE2B bit-2 row: ide_bank1_sel=%b ide_b2_sel=%b want %b/1",
+                 ide_bank1_sel, ide_b2_sel, w[0]);
+        errors = errors + 1;
+      end
       expect_port(16'h0432, want, "IDE2B bit-2 row: 0x0432");
       for (a = 16'h0642; a <= 16'h064E; a = a + 16'd2)
         expect_port(a, want, "IDE2B bit-2 row: the task file reads the 0x0432 byte");
@@ -145,6 +154,11 @@ module tb_pc9821_readback_ata;
     bank_row(8'h80, 8'h00);
     write_byte(16'h0432, 8'h01);
     write_byte(16'h0432, 8'h80);
+    if (ide_bank1_sel !== 1'b1 || ide_b2_sel !== 1'b0) begin
+      $display("MISMATCH 0x0432 <- 80 after 01: ide_bank1_sel=%b ide_b2_sel=%b want 1/0",
+               ide_bank1_sel, ide_b2_sel);
+      errors = errors + 1;
+    end
     expect_port(16'h0432, 8'h01, "0x0432 <- 80 after 01 reads 01: the write is a no-op");
     write_byte(16'h0432, 8'h2A);
     expect_port(16'h064E, 8'h50, "bank 0x2A is bank 0: the disk's status");

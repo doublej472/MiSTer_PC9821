@@ -1,6 +1,34 @@
 // The PC-9801-118's 9-pin game port at 0x1480-0x1487 (NP2kai cbus/board118.c:389-512, :860-866). The byte layout is
 // the IBM game port's (ao486 rtl/soc/joystick.v); NP2kai has one stick (:397).
+//
+// Port-group contract:
+// 1. Clock/reset: single synchronous `clk` domain (`SYS_CLOCK_HZ >= 1_000_000`, default `0` rejected at
+//    elaboration); active-high synchronous `reset` clears analog-mode latches, one-shot timers, and
+//    cached discharge counts.
+// 2. Host I/O handshake (`io_wr`, `io_rd`, `io_dout[7:0]`):
+//    - `io_wr` and `io_rd` must be 1-cycle active-high strobes.
+//    - Priority: `io_wr` wins over `io_rd` on the same cycle (reloads one-shot timers from cached discharge
+//      values and resets the 1.1 us tick accumulator).
+//    - `io_dout[7:0]` is 0-cycle combinational: `8'hFF` when `mode == 2'd3`; otherwise
+//      `{button_bits[3:0], axis_bits[3:0]} | dis_mask` (buttons active-low, running axis timers active-high).
+// 3. Latency / mode asymmetry:
+//    - `disch_phase` computes one axis per clock (4-cycle round-robin settle latency after input/mode/`timed`
+//      changes before `io_wr` sees all four updated discharge values).
+//    - `timed[1:0]`: `2'd0` = real-time 1.1 us discharge tick; `2'd1`/`2'd2`/`2'd3` = poll-decremented modes
+//      where each `io_rd` strobe decrements active counters (`2'd1` ~half-range+8, `2'd2` `pos`, `2'd3` `pos+6`).
+//    - `mode[1:0]`: `2'd0`/`2'd2` = 2-stick 2-button (`dig_1[5:4]`, `dig_2[5:4]`); `2'd1` = 1-stick 4-button
+//      (`dig_1[7:4]`, buttons 3/4 disable follows `dis[0]`); `2'd3` = disabled (`io_dout = 8'hFF`).
+//    - `dis[1:0]`: active-high per-stick disable (`dis[0]` = stick 1, `dis[1]` = stick 2; disabled lines read
+//      `1`, and `dis[0] = 1` forces `switch_lines = 6'b111111`).
+// 4. Packing / valid ranges:
+//    - `dig_1[13:0]`, `dig_2[13:0]`: active-high (`[0]` right, `[1]` left, `[2]` down, `[3]` up, `[4]` btn1,
+//      `[5]` btn2, `[6]` btn3 and `[7]` btn4 on `dig_1` in `mode == 2'd1`; `dig_1[13:8]` and `dig_2[13:6]` unused).
+//    - `ana_1[15:0]`, `ana_2[15:0]`: packed `{y[7:0], x[7:0]}` two's-complement signed 8-bit axes (`-128..+127`);
+//      deflection beyond +/-60 enters analog mode, any d-pad bit `[3:0]` returns to digital.
+//    - `switch_lines[5:0]`: active-low combinational output `~{dig_1[5], dig_1[4], dig_1[0], dig_1[1],
+//      dig_1[2], dig_1[3]}` (`[5]=btn2, [4]=btn1, [3]=right, [2]=left, [1]=down, [0]=up`; `6'b111111` if `dis[0]`).
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_gameport #(
@@ -82,17 +110,43 @@ module pc9821_gameport #(
     end
   endfunction
 
-  // 1.1 us, as ao486.
-  localparam [15:0] TICK_DIV = 16'((SYS_CLOCK_HZ + 454_545) / 909_091);
-  localparam integer TICKC_W  = $clog2(TICK_DIV);
-  localparam [TICKC_W-1:0] TICK_LAST = TICKC_W'(TICK_DIV - 1);
-  reg [TICKC_W-1:0] tick_cnt;
-  wire tick = (tick_cnt == TICK_LAST);
+  generate if (SYS_CLOCK_HZ < 32'd1_000_000) begin : g_bad_sysclk
+    pc9821_gameport_requires_sys_clock_hz_ge_1mhz bad_sysclk ();
+  end endgenerate
+
+  // 1.1 us tick (10_000_000 / 11 Hz, as ao486): GCD-reduced rational accumulator gives 0% drift at
+  // non-integer multiples like 95 MHz (STEP=2, LIM=209 -> 104.5 clk) and a plain counter at 50/90/100/120 MHz.
+  function automatic [63:0] gcd64(input [63:0] a, input [63:0] b);
+    reg [63:0] x, y, t;
+    integer k;
+    begin
+      x = a; y = b;
+      for (k = 0; k < 64; k = k + 1) begin
+        if (y != 64'd0) begin
+          t = x % y;
+          x = y;
+          y = t;
+        end
+      end
+      gcd64 = (x == 64'd0) ? 64'd1 : x;
+    end
+  endfunction
+
+  localparam [63:0] TICK_GCD  = gcd64(64'd10_000_000, 64'(SYS_CLOCK_HZ) * 64'd11);
+  localparam [63:0] TICK_STEP_64 = 64'd10_000_000 / TICK_GCD;
+  localparam [63:0] TICK_LIM_64  = (64'(SYS_CLOCK_HZ) * 64'd11) / TICK_GCD;
+  localparam integer TICKC_W  = (TICK_LIM_64 <= 64'd1) ? 1 : $clog2(TICK_LIM_64);
+  localparam [TICKC_W:0] TICK_STEP = TICK_STEP_64[TICKC_W:0];
+  localparam [TICKC_W:0] TICK_LIM  = TICK_LIM_64[TICKC_W:0];
+  reg  [TICKC_W-1:0] tick_cnt;
+  wire [TICKC_W:0]   tick_sum = {1'b0, tick_cnt} + TICK_STEP;
+  wire               tick     = (tick_sum >= TICK_LIM);
+  wire [TICKC_W-1:0] tick_rem = tick_sum[TICKC_W-1:0] - TICK_LIM[TICKC_W-1:0];
 
   always @(posedge clk) begin
     if (reset || io_wr) tick_cnt <= {TICKC_W{1'b0}};
-    else if (tick)      tick_cnt <= {TICKC_W{1'b0}};
-    else                tick_cnt <= tick_cnt + 1'b1;
+    else if (tick)      tick_cnt <= tick_rem;
+    else                tick_cnt <= tick_sum[TICKC_W-1:0];
   end
 
   reg [1:0]  disch_phase;

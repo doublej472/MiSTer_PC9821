@@ -26,7 +26,7 @@ module tb_pc9821_mpu_seq;
   /* verilator lint_on UNUSEDSIGNAL */
 
   pc9821_mpu #(.SYS_CLOCK_HZ(SYS_HZ)) /* time-scaled instance */ dut (
-      .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
+      .clk(clk), .reset(reset), .cs(cs), .reg_sel(addr[1]), .wr(wr), .rd(rd),
       .din(din), .dout(dout), .uart_tx(uart_tx), .irq(irq));
 
   integer cyc = 0;
@@ -484,6 +484,145 @@ module tb_pc9821_mpu_seq;
     if (n_got != j0) begin
       errors = errors + 1;
       $display("FAIL 0x05 left play on: %0d byte(s) read after it", n_got - j0);
+    end
+
+    // ---- H2: 0x0A (ex_start) while run==1 must not underflow remainstep to 0xFF at ev_end ----
+    // Answering 0xF0 with (0x01, 0xF8) sets run=1 for ~8 cycles while scanning tracks 1..7 to ev_end;
+    // landing 0x0A across offsets 0..4 cycles after dat(0xF8) hits run==1 before ev_end. An
+    // underflow of remainstep to 0xFF would trigger 255 immediate back-to-back phantom 0xF0 requests.
+    begin : h2_ex_start_mid_scan
+      integer off, t_end, ok, f0_cnt, got_f0;
+      reg [7:0] b;
+      for (off = 0; off < 5; off = off + 1) begin
+        fresh;
+        cmd_dat(8'hEC, 8'h01); cmd(8'hB8);
+        play;
+        got_f0 = 0;
+        t_end = cyc + 2 * TICK;
+        while (cyc < t_end && !got_f0) begin
+          rbyte(ok, b);
+          if (ok != 0 && b == 8'hF0) got_f0 = 1;
+        end
+        if (!got_f0) begin
+          errors = errors + 1;
+          $display("FAIL H2 setup (off=%0d): never received initial 0xF0", off);
+        end else begin
+          dat(8'h01);
+          dat(8'hF8);
+          repeat (off) @(posedge clk);
+          bus_wr(16'hE0D2, 8'h0A);
+          f0_cnt = 0;
+          t_end = cyc + 3 * TICK;
+          while (cyc < t_end) begin
+            rbyte(ok, b);
+            if (ok != 0 && b == 8'hF0) begin
+              f0_cnt = f0_cnt + 1;
+              dat(8'h01); dat(8'hF8);
+            end
+          end
+          if (f0_cnt > 4) begin
+            errors = errors + 1;
+            $display("FAIL H2 (off=%0d): %0d phantom 0xF0 requests in 3 ticks after mid-scan 0x0A", off, f0_cnt);
+          end
+        end
+      end
+    end
+
+    // ---- M11: 0x94 cancels a same-cycle hclk_tick_now (NP2kai mpucmd_9x clears CLKTOHOST before tick) ----
+    fresh;
+    cmd(8'h95);
+    begin : m11_hclk_cancel
+      integer k, ok, saw_fd, t1, t2, period;
+      reg [7:0] b;
+      // Drain 0x95's initial kick 0xFD, then calibrate exact periodic 0xFD timing via public `irq`.
+      repeat (6) begin @(posedge clk); rbyte(ok, b); end
+      k = 0;
+      @(negedge clk);
+      while (!irq && k < 200 * TICK) begin @(negedge clk); k = k + 1; end
+      t1 = cyc;
+      bus_rd(16'hE0D0, b);
+      k = 0;
+      @(negedge clk);
+      while (!irq && k < 200 * TICK) begin @(negedge clk); k = k + 1; end
+      t2 = cyc;
+      bus_rd(16'hE0D0, b);
+      period = t2 - t1;
+      if (period <= 0) begin
+        errors = errors + 1;
+        $display("FAIL M11 setup: failed to calibrate periodic H.CLK tick");
+      end
+      // Land 0x94 on the exact hclk_tick_now cycle (`t2 + period - 1`).
+      @(negedge clk);
+      while (cyc < t2 + period - 1) @(negedge clk);
+      cs = 1'b1; wr = 1'b1; addr = 16'hE0D2; din = 8'h94;
+      @(posedge clk);
+      @(negedge clk); cs = 1'b0; wr = 1'b0;
+      saw_fd = 0;
+      for (k = 0; k < 20; k = k + 1) begin
+        @(posedge clk);
+        rbyte(ok, b);
+        if (ok != 0 && b == 8'hFD) saw_fd = 1;
+      end
+      if (saw_fd) begin
+        errors = errors + 1;
+        $display("FAIL M11: 0x94 did not suppress same-cycle hclk_tick_now 0xFD");
+      end
+    end
+
+    // ---- M12: rqd_pend must not drop request response byte when response queue is full ----
+    fresh;
+    // Fill response queue completely (RQ_DEPTH=128), then issue 0xAC (version=0x01) while rq_full==1.
+    repeat (128) begin
+      @(negedge clk); cs = 1'b1; wr = 1'b1; addr = 16'hE0D2; din = 8'h08;
+      @(posedge clk);
+    end
+    @(negedge clk); din = 8'hAC;
+    @(posedge clk);
+    @(negedge clk); cs = 1'b0; wr = 1'b0;
+    repeat (4) @(posedge clk);
+    begin : m12_rqd_full
+      integer k, ok, saw_ver;
+      reg [7:0] b;
+      saw_ver = 0;
+      for (k = 0; k < 140; k = k + 1) begin
+        @(posedge clk);
+        rbyte(ok, b);
+        if (ok != 0 && b == 8'h01) saw_ver = 1;
+      end
+      if (!saw_ver) begin
+        errors = errors + 1;
+        $display("FAIL M12: 0xAC version byte 0x01 dropped while response queue was full");
+      end
+    end
+
+    // ---- M13: 0x3F UART mode entry clears active play, hclk_on, and pending 0xAx response ----
+    fresh;
+    cmd_dat(8'hEC, 8'h01); cmd(8'h95); play;
+    // Issue 0xAC (queues rqd_pend=0x01 behind 0xFE ACK), immediately followed next cycle by 0x3F.
+    @(negedge clk); cs = 1'b1; wr = 1'b1; addr = 16'hE0D2; din = 8'hAC;
+    @(posedge clk);
+    @(negedge clk); din = 8'h3F;
+    @(posedge clk);
+    @(negedge clk); cs = 1'b0; wr = 1'b0;
+    begin : m13_uart_clean
+      integer k, ok, saw_leak;
+      reg [7:0] b;
+      // Drain the 0xFE ACKs of 0xAC and 0x3F; 0x01 must have been cancelled by 0x3F.
+      saw_leak = 0;
+      for (k = 0; k < 16; k = k + 1) begin
+        @(posedge clk);
+        rbyte(ok, b);
+        if (ok != 0 && b == 8'h01) saw_leak = 1;
+      end
+      for (k = 0; k < 3 * TICK; k = k + 1) begin
+        @(posedge clk);
+        rbyte(ok, b);
+        if (ok != 0 && (b == 8'hFD || b == 8'hF0 || b == 8'hF9 || b == 8'h01)) saw_leak = 1;
+      end
+      if (saw_leak) begin
+        errors = errors + 1;
+        $display("FAIL M13: 0x3F UART entry left play/hclk/rqd_pend active (leaked 0xFD/0xF0/0x01)");
+      end
     end
 
     // ==== VERDICT ====

@@ -83,7 +83,7 @@ module tb_pc9821_adpcmb_delta;
 
     // Walk the step to its clamp with code 7, railing the sample at +32767.
     for (i = 0; i < 16; i = i + 1) nibble(4'h7, "walk up");
-    $display("after the walk: sample %0d step %0d (references %0d / %0d)", pcm, dut.step1, m_acc, m_step);
+    $display("after the walk: sample %0d dx %0d (references %0d / step %0d)", pcm, dx, m_acc, m_step);
     nibble(4'hF, "code F from the rail");
     $display("code F from +32767 at step 24576: sample %0d (the references' -13313)", pcm);
     if (pcm !== -16'sd13313) begin

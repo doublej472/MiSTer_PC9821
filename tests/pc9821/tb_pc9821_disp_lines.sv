@@ -40,6 +40,15 @@ module tb_pc9821_disp_lines;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
   reg cg_record_restore = 0;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
@@ -58,7 +67,7 @@ module tb_pc9821_disp_lines;
   wire         gfx_disp;
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (.*);
@@ -139,34 +148,56 @@ module tb_pc9821_disp_lines;
     end
   endtask
 
+  task automatic write_tram(input [13:0] addr, input [7:0] data);
+    begin
+      @(negedge clk_sys);
+      tram_cpu_addr = addr; tram_cpu_din = data; tram_cpu_we = 1'b1;
+      @(negedge clk_sys);
+      tram_cpu_we = 1'b0;
+    end
+  endtask
+
+  task automatic write_font(input [10:0] addr, input [15:0] data);
+    begin
+      @(negedge clk_sys);
+      font_ld_addr = addr; font_ld_data = data; font_ld_we = 1'b1;
+      @(negedge clk_sys);
+      font_ld_we = 1'b0;
+    end
+  endtask
+
   task automatic next_frame();
     begin
-      while (dut.u_crtc.frame_end) @(negedge clk_sys);
-      while (!dut.u_crtc.frame_end) @(negedge clk_sys);
-      wait (dut.u_crtc.vline == 0);
+      while (o_frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
+      wait (o_vline == 0);
     end
   endtask
 
   // ==== DUT-side measurement: one entry per raster line of the recorded frame ====
   reg         rec = 1'b0;
   reg  [9:0]  r_vline;
-  reg         r_de   [0:1023];
-  reg  [15:0] r_addr [0:1023];
-  reg  [5:0]  r_k    [0:1023];
-  reg  [6:0]  r_now  [0:1023];
+  reg         r_de    [0:1023];
+  reg  [15:0] r_addr  [0:1023];
+  reg  [7:0]  r_cell0 [0:1023];
+  reg  [7:0]  r_cell1 [0:1023];
   reg  [9:0]  r_rise;
   reg         in_vs_d;
   integer     r_lines;
   always @(negedge clk_sys) if (rec) begin
-    r_vline = dut.u_crtc.vline;
+    r_vline = o_vline;
     if (de_out) r_de[r_vline] = 1'b1;
-    if (dut.u_crtc.hdot == 10'd0) begin
-      r_addr[r_vline] = gfx_line_addr;
-      r_k[r_vline]    = dut.u_crtc.c_k;
-      r_now[r_vline]  = dut.u_crtc.c_now;
+    if (o_hdot == 10'd0) begin
+      r_addr[r_vline]  = gfx_line_addr;
+      r_cell0[r_vline] = 8'h00;
+      r_cell1[r_vline] = 8'h00;
     end
-    if (dut.u_crtc.in_vsync && !in_vs_d) r_rise = r_vline;
-    in_vs_d = dut.u_crtc.in_vsync;
+    if (o_hdot < 10'd8)
+      r_cell0[r_vline][7 - o_hdot[2:0]] = text_opaque;
+    else if (o_hdot < 10'd16)
+      r_cell1[r_vline][7 - o_hdot[2:0]] = text_opaque;
+    if (vsync_active && !in_vs_d) r_rise = r_vline;
+    in_vs_d = vsync_active;
     r_lines = r_vline + 1;
   end
 
@@ -248,18 +279,40 @@ module tb_pc9821_disp_lines;
     write_io(8'h62, 8'h4B); write_io(8'h60, 8'h0F); write_io(8'h60, 8'h00); write_io(8'h60, 8'h7B);
     write_io(8'h62, 8'h70);
     for (k = 0; k < 4; k = k + 1) write_io(8'h60, 8'h00);
+    // Load unique ANK glyphs for rows 0..29: cell 0 encodes {row[3:0], font_line[3:0]}, cell 1 encodes row[4:0].
+    begin : load_30row_text
+      integer r, p;
+      reg [7:0] c0, c1, e0, e1;
+      for (r = 0; r < 30; r = r + 1) begin
+        c0 = 8'h20 + r[7:0];
+        c1 = 8'h40 + r[7:0];
+        for (p = 0; p < 8; p = p + 1) begin
+          e0 = {r[3:0], p[2:0], 1'b0};
+          e1 = {r[3:0], p[2:0], 1'b1};
+          write_font({c0, p[2:0]}, {e1, e0});
+          write_font({c1, p[2:0]}, {3'b000, r[4:0], 3'b000, r[4:0]});
+        end
+        // Master SYNC C/R = 0x4E sets pitch = 78 words per row.
+        write_tram(14'(r * 78 * 2),               c0);
+        write_tram(14'(r * 78 * 2 + 1),           8'h00);
+        write_tram(14'(16'h2000 + r * 78 * 2),    8'hE1);
+        write_tram(14'(r * 78 * 2 + 2),           c1);
+        write_tram(14'(r * 78 * 2 + 3),           8'h00);
+        write_tram(14'(16'h2000 + r * 78 * 2 + 2), 8'hE1);
+      end
+    end
     program_blocks(1'b0);
     record_frame;
     count_and_check_lines("640x480/30 text");
     bad = 0;
     for (y = 0; y < 480; y = y + 1)
-      if (r_k[y] !== (y >> 4) || r_now[y] !== (y & 15)) begin
-        if (bad < 5) $display("FAIL: 30-row text: line %0d is row %0d font line %0d, want row %0d font line %0d",
-                              y, r_k[y], r_now[y], y >> 4, y & 15);
+      if (r_cell1[y] !== 8'(y >> 4) || r_cell0[y] !== {4'(y >> 4), 4'(y & 15)}) begin
+        if (bad < 5) $display("FAIL: 30-row text: line %0d drew row %0d cell0 %02x, want row %0d font line %0d",
+                              y, r_cell1[y], r_cell0[y], y >> 4, y & 15);
         bad = bad + 1;
       end
     if (bad != 0) fail($sformatf("30-row text: %0d of 480 lines name the wrong row or font line", bad));
-    expect_eq(r_k[479], 29, "30-row text: the last displayed line's row");
+    expect_eq(r_cell1[479], 29, "30-row text: the last displayed line's row");
 
     set_master(8'h10, 8'h4E, 8'h47, 8'h0C, 8'h07, 8'h0D, 8'h90, 8'h89);
     set_slave (8'h02, 8'h4E, 8'h47, 8'h0C, 8'h87, 8'h0D, 8'h90, 8'h89);

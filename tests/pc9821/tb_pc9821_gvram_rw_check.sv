@@ -15,7 +15,7 @@ module tb_pc9821_gvram_rw_check;
   reg  [15:0] a_addr = 16'd0;
   reg  [31:0] a_din  = 32'd0;
   reg  [3:0]  a_be   = 4'hF;
-  reg         a_we   = 1'b0, a_en = 1'b0;
+  reg         a_we   = 1'b0;
   wire [31:0] a_dout;
   reg  [15:0] b_addr = 16'd0;
   reg         b_en   = 1'b0;
@@ -24,8 +24,8 @@ module tb_pc9821_gvram_rw_check;
   pc9821_gvram_mem dut (
       .clk(clk),
       .a_addr(a_addr), .a_din(a_din), .a_be(a_be),
-      .a_we(a_we), .a_en(a_en), .a_dout(a_dout),
-      .b_addr(b_addr), .b_en(b_en), .b_dout(b_dout)
+      .a_we(a_we), .a_dout(a_dout),
+      .b_addr(b_addr), .b_dout(b_dout)
   );
 
   // ==== STIMULUS ====
@@ -71,35 +71,39 @@ module tb_pc9821_gvram_rw_check;
 
   task automatic poke(input [15:0] x);
     begin
-      dut.mem0[x] = old_word(x)[ 7: 0];
-      dut.mem1[x] = old_word(x)[15: 8];
-      dut.mem2[x] = old_word(x)[23:16];
-      dut.mem3[x] = old_word(x)[31:24];
+      @(negedge clk);
+      a_addr = x; a_din = old_word(x); a_be = 4'hF; a_we = 1'b1;
+      @(posedge clk);
+      @(negedge clk);
+      a_we = 1'b0;
     end
   endtask
 
-  task automatic collide(input [15:0] x, input [31:0] din, input [3:0] be);
+  task automatic collide(input [15:0] x, input [31:0] din, input [3:0] be,
+                         output [31:0] rdw_dout, output [31:0] post_dout);
     begin
       @(negedge clk);
-      a_addr = x; a_din = din; a_be = be; a_we = 1'b1; a_en = 1'b1;
+      a_addr = x; a_din = din; a_be = be; a_we = 1'b1;
       b_addr = x; b_en = 1'b1;
       @(posedge clk);
       #1;
+      rdw_dout = b_dout;
       @(negedge clk);
-      a_en = 1'b0; a_we = 1'b0; b_en = 1'b0;
+      a_we = 1'b0; b_en = 1'b0;
       @(posedge clk);
+      #1;
+      post_dout = b_dout;
     end
   endtask
 
   task automatic read_a(input [15:0] x, output [31:0] d);
     begin
       @(negedge clk);
-      a_addr = x; a_be = 4'hF; a_we = 1'b0; a_en = 1'b1;
+      a_addr = x; a_be = 4'hF; a_we = 1'b0;
       @(posedge clk);
       #1;
       d = a_dout;
       @(negedge clk);
-      a_en = 1'b0;
       @(posedge clk);
     end
   endtask
@@ -108,7 +112,7 @@ module tb_pc9821_gvram_rw_check;
   integer k;
   integer i;
   reg [15:0] x;
-  reg [31:0] din, exp, got;
+  reg [31:0] din, exp, got, rdw_got, post_got;
   reg [3:0]  be;
   integer    n_checks_rdw, n_checks_plain;
 
@@ -134,14 +138,17 @@ module tb_pc9821_gvram_rw_check;
       poke(x);
       din = 32'hF0A1_B2C3 ^ {be, be, be, be};
       exp = committed(x, din, be);
-      collide(x, din, be);
-      if (b_dout !== exp) begin
-        $display("FAIL (2) x=%04x be=%b fetched %08x want committed %08x (preload %08x)",
-                 x, be, b_dout, exp, old_word(x));
+      collide(x, din, be, rdw_got, post_got);
+      if (rdw_got !== exp) begin
+        $display("FAIL (2) RDW edge x=%04x be=%b fetched %08x want committed %08x (preload %08x)",
+                 x, be, rdw_got, exp, old_word(x));
         errors = errors + 1;
       end else n_checks_rdw = n_checks_rdw + 1;
-      if ((b_dout !== old_word(x)) && (b_dout !== committed(x, din, be)))
-        fail("(2) the fetched word is neither the pre-write nor the committed word (byte tear)");
+      if (post_got !== exp) begin
+        $display("FAIL (2) post-collision port B x=%04x be=%b fetched %08x want committed %08x",
+                 x, be, post_got, exp);
+        errors = errors + 1;
+      end
       read_a(x, got);
       if (got !== committed(x, din, be)) begin
         $display("FAIL (2) read-back %08x want committed %08x", got, committed(x, din, be));
@@ -152,23 +159,44 @@ module tb_pc9821_gvram_rw_check;
 
     x = 16'h1F37; poke(x);
     din = 32'hDEAD_BEEF;
-    collide(x, 32'hDEAD_BEEF, 4'hF);
-    check(b_dout === 32'hDEAD_BEEF, "(3) a full-word store racing the fetch is not the whole new word");
+    collide(x, 32'hDEAD_BEEF, 4'hF, rdw_got, post_got);
+    check(rdw_got === 32'hDEAD_BEEF, "(3) full-word store RDW edge is not the whole new word");
+    check(post_got === 32'hDEAD_BEEF, "(3) full-word store post-collision port B is not the whole new word");
     read_a(x, got);
     check(got === 32'hDEAD_BEEF, "(3) the full-word store did not commit");
 
     x = 16'h0088; poke(x);
-    collide(x, 32'hFFFF_FFFF, 4'h0);
-    check(b_dout === old_word(x), "(4) a no-op write changed the fetched word");
+    collide(x, 32'hFFFF_FFFF, 4'h0, rdw_got, post_got);
+    check(rdw_got === old_word(x), "(4) a no-op write changed the RDW edge word");
+    check(post_got === old_word(x), "(4) a no-op write changed the post-collision word");
     read_a(x, got);
     check(got === old_word(x), "(4) a no-op write changed the array");
 
+    // (4b) Consecutive-cycle RDW collisions to the same address, followed by a plain read.
+    x = 16'h0099; poke(x);
+    @(negedge clk);
+    a_addr = x; a_din = 32'hAA55_0011; a_be = 4'b0011; a_we = 1'b1;
+    b_addr = x; b_en = 1'b1;
+    @(posedge clk); #1; rdw_got = b_dout;
+    exp = committed(x, 32'hAA55_0011, 4'b0011);
+    check(rdw_got === exp, "(4b) first consecutive RDW collision did not forward low half");
+    @(negedge clk);
+    a_addr = x; a_din = 32'hCC77_2233; a_be = 4'b1100; a_we = 1'b1;
+    b_addr = x; b_en = 1'b1;
+    @(posedge clk); #1; rdw_got = b_dout;
+    exp = {16'hCC77, 16'h0011};
+    check(rdw_got === exp, "(4b) second consecutive RDW collision did not merge over first write");
+    @(negedge clk);
+    a_we = 1'b0; b_en = 1'b0;
+    @(posedge clk); #1; post_got = b_dout;
+    check(post_got === exp, "(4b) plain port-B read after consecutive collisions mismatched");
+
     x = 16'h0200; poke(x); poke(x + 16'd1);
     @(negedge clk);
-    a_addr = x;         a_din = 32'h1122_3344; a_be = 4'hF; a_we = 1'b1; a_en = 1'b1;
+    a_addr = x;         a_din = 32'h1122_3344; a_be = 4'hF; a_we = 1'b1;
     b_addr = x + 16'd1; b_en = 1'b1;
     @(posedge clk); #1; got = b_dout;
-    @(negedge clk); a_en = 1'b0; a_we = 1'b0; b_en = 1'b0; @(posedge clk);
+    @(negedge clk); a_we = 1'b0; b_en = 1'b0; @(posedge clk);
     check(got === old_word(x + 16'd1), "(5) a read of another word took the store's data");
     read_a(x, got);
     check(got === 32'h1122_3344, "(5) the store to another word did not commit");

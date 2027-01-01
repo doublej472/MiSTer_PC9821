@@ -1,5 +1,75 @@
-// The graphics GDC: its command FIFO, the display address walk, and the WRITE and figure draw engine. Evidence:
-// docs/dev/gdc.md. A bare GDCxxx name or row is in docs/probes/gdc-conformance/xe10-2.5MHz.
+// The graphics GDC: its command FIFO, the display address walk, and the WRITE and figure draw engine.
+// Bare GDCxxx names refer to Xe10 2.5 MHz hardware conformance captures.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters: single clock clk_sys, active-low synchronous rst_n_sys (resets all
+//    registers, FIFO, draw FSM, and mem_valid=0). SYS_CLOCK_HZ must be > 0 (guarded at elaboration);
+//    WRITE_PACE_NS and FIG_PACE_NS select draw pacing in ns (0 = unpaced; non-zero requires > 1 clk_sys).
+//    pixel_ce scopes ONLY unpaced figure stepping (FIG_PACE_NS == 0, every 14 pixel_ce pulses);
+//    display-walk advancement follows vline changes directly, independent of pixel_ce.
+// 2. Handshake:
+//    - IO port (io_wr/io_rd/io_addr/io_din/io_dout): 1-cycle strobes on 0xA0 (status read / param write)
+//      and 0xA2 (read-back pop / command write); io_rd and io_wr are mutually exclusive (enforced by
+//      sim-only $fatal). io_dout is combinational from io_addr (0xA0 = live status, 0xA2 = registered
+//      pop latch gdc2_snd_q, else 0xFF); every clk_sys cycle with io_rd && (io_addr == 8'hA2) pops one
+//      byte into gdc2_snd_q for the next cycle (bus callers must pulse io_rd for 1 clk_sys per CPU read
+//      rather than holding it across wait states; back-to-back single-cycle reads pop 1 byte/clk).
+//    - Memory port (mem_*): split-read / posted-write initiator. Holds mem_valid and all request fields
+//      stable until mem_ready=1. Posted writes (mem_write=1) complete on mem_ready with no mem_resp;
+//      reads (mem_write=0) deassert mem_valid after mem_ready and wait for a single 1-cycle mem_resp
+//      carrying mem_rdata (at most 1 read in flight).
+// 3. Latency & mode asymmetry:
+//    - Display walk (gfx_line_addr, gfx_walk_page) runs SCANOUT_LINE_LATENCY (2) lines ahead of vline
+//      and atomically snapshots SCROLL/PITCH/SYNC/LR/gdc_5m at w_start (vline == vtotal - 2).
+//      gfx_win_off and gfx_grph_on compare LIVE vline against the snapshotted vertical window (2-line
+//      skew relative to prefetched gfx_line_addr).
+//    - Planar (pegc_256=0) walks 4 partitions with CSRFORM line repeat; packed (pegc_256=1) walks
+//      partitions 1..2 with no line repeat and PITCH stride doubled when !gdc_5m.
+//    - EGC route (egc_mem_gate) is latched per draw/figure start; GRCG route (grcg_cg_gate) is sampled
+//      per memory unit (`docs/probes/XAUTO2-XE10-GDCRUN.TXT`). When both mem_route_egc and
+//      mem_route_grcg are asserted, EGC takes priority over GRCG downstream.
+//    - Xe10 draw pacing, status & readback quirks: nominal 2.5 MHz draw pace is 1.40 us/word and
+//      1.40 us/dot (`docs/probes/gdc-conformance/xe10-2.5MHz/GDCTIME.CSV`). `GCHRD` delays its first
+//      dot and `DRAWING` bit by 2.24 us (`docs/probes/XAUTO2-XE10-GDCRUN.TXT`), whereas `FIGD` raises
+//      `DRAWING` immediately (`docs/probes/gdc-conformance/xe10-2.5MHz/GDCFIFO.CSV`). `0xA0` reads
+//      `0x04` idle / `0x0C` drawing (bit 0 = data ready, bit 2 = FIFO empty, bit 3 = DRAWING;
+//      `docs/probes/RDBACK.TXT`, `docs/probes/gdc-conformance/xe10-2.5MHz/GDCFIFO.CSV`); `0xA2` reads
+//      `0xFF` when empty (`docs/probes/PROBE.TXT`). `LPEN` (`0xC0`) returns 3 bytes `00 00 F0`
+//      (`docs/probes/XUNI-XE10-GDCM.TXT`); `CSRR` (`0xE0`) returns `{EAD[7:0], EAD[15:8],
+//      4'hF|EAD[19:16], MASK[7:0], MASK[15:8]}`.
+//    - Xe10 command & geometry rules:
+//      - `RDAT` (`0xA0`/`0xB0`/`0xB8`) reads `DC` words (DC=0 reads nothing), updates active drawing
+//        mode (`MOD` in `gdc2_wcmd[1:0]`), and aborts unread data on any new command/write leaving the
+//        cursor past the last word read (`docs/probes/KIT14-XE10-RDAT.TXT`,
+//        `docs/probes/LNX-XE10-CONF_GDCRDX.TXT`, `docs/probes/gdc-conformance/xe10-2.5MHz/GDCRDAT.CSV`).
+//      - `WDAT`/`FIGD` `CLEAR` (ROP 2) through GRCG RMW writes no bits (`docs/probes/KIT14-XE10-GGRCG.TXT`,
+//        `docs/probes/KIT15-XE10-GGRCG2.TXT`); byte-width `WDAT` places its byte in the named half under
+//        the full `MASK` (and without `WG`, bit 0 paints all masked bits; `docs/probes/LNX-XE10-CONF_GDCWDAT.TXT`,
+//        `docs/probes/LNX-XE10-CONF_GDCWG.TXT`).
+//      - `CSRW` byte 2 bit 2 loads `EAD[18]` (`docs/probes/XAUTO2-XE10-GDCRUN.TXT`) and bit 3 sets `WG`
+//        (forcing `MASK=0x0001` regardless of `dAD`; `docs/probes/KIT14-XE10-CSRWG.TXT`,
+//        `docs/probes/KIT15-XE10-CSRWG2.TXT`); during figures with `WG=1`, x-step advances `EAD` by 1
+//        word while preserving `MASK`.
+//      - `RESET` (`0x00`/`0x01`/`0x09`) executes ahead of the FIFO, ends any active draw leaving the
+//        cursor 1 dot past the last written, preserves `EAD`/`MASK`, clears the FIFO, and (`0x00`/`0x01`)
+//        blanks display (`docs/probes/KIT14-XE10-GRST.TXT`); parameter byte 1 (`C/R`) of `RESET`/`SYNC`
+//        loads draw pitch `gdc2_dpitch` (`docs/probes/LNX-XE10-GDCGC.TXT`).
+//      - `PITCH` y-step is halved by `DGD` identically at 2.5 MHz and 5 MHz
+//        (`docs/probes/LNX-XE10-GDCPITCH.TXT`). Raw `FIGS`: `FIGD` with `GC` alone runs 1 GC line
+//        (`docs/probes/LNX-XE10-GDCGC.TXT`); `RAW_RECT` runs `DC+1` sides (`D`, then `DM` on odd / `D2`
+//        on even remaining sides); `RAW_ARC` uses `D1` as sent and `D2=2*D`
+//        (`docs/probes/LNX-XE10-GDCRAW.TXT`, `docs/probes/KIT1-XE10-GDCFIG.BIN`).
+// 4. Packing & valid ranges:
+//    - vline must stay in 0..VLINE_MAX (1021) and advance monotonically by 1 per raster line (wrapping
+//      at vtotal -> 0 so vline[0] parity flips each line and odd-vtotal wrap to 0 is caught by w_nz).
+//      vtotal must be >= SCANOUT_LINE_LATENCY (2) during active scanout (or both vtotal==0 and vline==0
+//      when display walk is unused); both bounds are checked by sim-only $fatal.
+//    - mem_plane = EAD[15:14] - 2'd1 (wraps 2'b00->2'd3 [E], 2'b01->2'd0 [B], 2'b10->2'd1 [R], 2'b11->2'd2 [G]);
+//      mem_offset = {EAD[13:0], 1'b0} (bit 0 always 0; bit 1 is unmasked EAD[0] matching 16-bit lane
+//      select mem_be = EAD[0] ? 4'b1100 : 4'b0011).
+//    - Raw GVRAM word ordering on mem_din/mem_rdata is bit-reversed per byte relative to GDC bit 0 =
+//      leftmost pixel (rev16); RDAT returns GDC-ordered bytes on 0xA2.
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_gdc2 #(
@@ -20,9 +90,7 @@ module pc9821_gdc2 #(
     input  wire [7:0] io_din,
     output wire [7:0] io_dout,
 
-    input wire        frame_end,
-    input wire        cfg_snap,
-    input wire        cfg_pending,
+    // Valid range: 0..VLINE_MAX (1021), monotonic +1 per line with wrap at vtotal >= SCANOUT_LINE_LATENCY (2).
     input wire [9:0]  vline,
     input wire [9:0]  vtotal,
     // NP2kai dispsync_renewalvertical.
@@ -61,6 +129,14 @@ module pc9821_gdc2 #(
     input  wire        mem_resp,
     input  wire [31:0] mem_rdata
 );
+
+  generate if (SYS_CLOCK_HZ <= 0) begin : g_bad_sys_clock_hz
+    pc9821_gdc2_requires_positive_sys_clock_hz u_err ();
+  end endgenerate
+
+  // Declared vline / vtotal bounds: vline + SCANOUT_LINE_LATENCY stays inside 10-bit v_oline_next.
+  localparam [9:0] SCANOUT_LINE_LATENCY = 10'd2;
+  localparam [9:0] VLINE_MAX            = 10'd1023 - SCANOUT_LINE_LATENCY;
 
   // SCROLL: four partitions of 4 bytes, walked in turn in planar mode (NP2kai io/gdc_cmd.tbl row 0x70, makegrph).
   reg [7:0] gdc2_scr[0:15];
@@ -141,9 +217,10 @@ module pc9821_gdc2 #(
   // A GCHRD's first dot and its DRAWING bit come 2.24 us after the command
   // (docs/probes/XAUTO2-XE10-GDCRUN.TXT:261-293 GCH_D0, GCH_IDLE, counted in port accesses of
   // docs/probes/XE10T-XE10.TXT:312, :396). A FIGD's bit rises at once (GDCFIFO.CSV DRAW_BURST).
-  localparam integer GCH_START_NS = 2240;
-  localparam longint GCH_START_RAW = (longint'(GCH_START_NS) * longint'(SYS_CLOCK_HZ) + 64'd999_999_999) / 64'd1_000_000_000;
-  localparam integer GCH_START_W = $clog2(GCH_START_RAW + 1);
+  localparam longint SYS_CLK_SAFE  = (SYS_CLOCK_HZ > 0) ? longint'(SYS_CLOCK_HZ) : 64'd1;
+  localparam integer GCH_START_NS  = 2240;
+  localparam longint GCH_START_RAW = (longint'(GCH_START_NS) * SYS_CLK_SAFE + 64'd999_999_999) / 64'd1_000_000_000;
+  localparam integer GCH_START_W   = (GCH_START_RAW > 0) ? $clog2(GCH_START_RAW + 1) : 1;
   localparam [GCH_START_W-1:0] GCH_START_CYC = GCH_START_W'(GCH_START_RAW);
   reg  [GCH_START_W-1:0] f_wait;
   wire       f_wait_done = (f_wait == '0);
@@ -214,8 +291,6 @@ module pc9821_gdc2 #(
   wire       p_cmd = byp_w ? (io_addr == 8'hA2) : (cf_take_w && cf_q[8]);
   wire       p_par = byp_w ? (io_addr == 8'hA0) : (cf_take_w && !cf_q[8]);
   wire [7:0] p_din = byp_w ? io_din : cf_q[7:0];
-  wire       scr_fifo_wr_w = p_par && !byp_w && !gdc2_sync_pend &&
-                             (gdc2_recv_left == 4'd0) && (gdc2_left != 5'd0);
 
   wire draw_fire_w = p_par && !gdc2_sync_pend &&
                      (gdc2_recv_tgt == RCV_CODE) && (gdc2_recv_left == 4'd1) &&
@@ -353,7 +428,7 @@ module pc9821_gdc2 #(
   wire [13:0] v_dm_w = {gdc2_vect[10][5:0], gdc2_vect[9]};
 
   // MAME draw_line, draw_arc, draw_rectangle, draw_char. Arc: round(r - sqrt(r^2 - i^2)), r = D + 1; the Xe10's arcs
-  // match dot for dot (docs/probes/KIT1-XE10-GDCFIG.BIN; derivation in docs/dev/gdc.md).
+  // match dot for dot (KIT1-XE10-GDCFIG.BIN hardware capture).
   wire [13:0] f_dd1_w   = f_d + f_d1;
   // An arc steps along the axis while D + D1 >= 0 and adds D1, and D2 on a diagonal step, from the D1 sent
   // (docs/probes/LNX-XE10-GDCRAW.TXT RAW_ARC_02, RAW_ARC_03 and their _DS rows).
@@ -413,6 +488,8 @@ module pc9821_gdc2 #(
              : ((!d_fig && ((d_state == D_WR) || (d_state == D_WPACE)) && d_unit_end_w && (d_left == 14'd0)) ||
                 ((d_state == D_FADV) && f_adv_go_w && f_last_w) ||
                 ((d_state == D_RDW) && mem_resp && d_rdat && (d_left == 14'd1)));
+  wire        d_kill_next = rst_cmd_w ? ((d_state != D_IDLE) && !d_done_this_cyc)
+                                      : ((d_kill || rd_abort_w) && !d_done_this_cyc);
 
   integer i;
   always @(posedge clk_sys) begin
@@ -493,153 +570,169 @@ module pc9821_gdc2 #(
       cf_pop_v <= 1'b0;
       d_kill <= 1'b0;
     end else begin
-      if (io_rd && (io_addr == 8'hA2)) begin
-        if (gdc2_snd_cnt != 3'd0) begin
-          gdc2_snd_q   <= gdc2_snd_w;
-          gdc2_snd_ptr <= gdc2_snd_ptr + 3'd1;
-          gdc2_snd_cnt <= gdc2_snd_cnt - 3'd1;
-        end else if (rd_cnt != 3'd0) gdc2_snd_q <= rd_buf[7:0];
-        else gdc2_snd_q <= 8'hFF;
-      end
-      if (p_cmd) begin
-        // A command drops RDAT data the CPU has not read (GDCRDAT.CSV RDAT_ABORT).
-        rd_pend <= rdat_cmd_w && (v_dc_w != 14'd0);
-        rd_type <= p_din[4:3];
-        gdc2_snd_ptr <= 3'd0;
-        case (p_din)
-          8'hE0: begin
-            gdc2_snd_c0  <= 1'b0;
-            gdc2_snd_cnt <= 3'd5;
-          end
-          8'hC0: begin
-            gdc2_snd_c0  <= 1'b1;
-            gdc2_snd_cnt <= 3'd3;
-          end
-          default: gdc2_snd_cnt <= 3'd0;
-        endcase
-        // Every command ends an unfinished SYNC block (NP2kai gdc_work).
-        gdc2_sync_pend <= (p_din == 8'h0F) || (p_din == 8'h0E);
+      if (rst_cmd_w) begin
+        pend_valid     <= 1'b0;
+        fig_pend       <= 1'b0;
+        rd_pend        <= 1'b0;
+        cf_wp          <= 4'd0;
+        cf_rp          <= 4'd0;
+        cf_cnt         <= 5'd0;
+        cf_pop_v       <= 1'b0;
+        gdc2_snd_cnt   <= 3'd0;
+        gdc2_snd_ptr   <= 3'd0;
+        gdc2_recv_left <= 4'd0;
+        gdc2_left      <= 5'd0;
+        gdc2_sync_pend <= 1'b1;   // up to eight SYNC bytes may follow (MAME upd7220.cpp:1238-1262)
         gdc2_sync_cnt  <= 3'd0;
-        if (p_din[7:4] == 4'h7) begin
-          gdc2_ptr  <= p_din[3:0];
-          gdc2_left <= 5'd16 - {1'b0, p_din[3:0]};
-          gdc2_recv_left <= 4'd0;
-        end else begin
-          // 0x0D start, 0x0C stop (NP2kai io/gdc_cmd.tbl:22 `0c CMD_STOP`, :23 `0d CMD_START`); 0x0F/0x0E SYNC on/off
-          // with 8 bytes (:24-25 `{GDC_SYNC, 8, 0, 1}`).
-          if (p_din == 8'h0D || p_din == 8'h6B) begin
-            gdc2_grph_start <= 1'b1;
-          end else if (p_din == 8'h0C || p_din == 8'h05) begin
-            gdc2_grph_start <= 1'b0;
-          end else if (p_din == 8'h0F || p_din == 8'h0E) begin
-            gdc2_grph_start <= p_din[0];
-          end
-          // CSRFORM: one byte here, three in NP2kai.
-          if (p_din == 8'h49) begin
-            gdc2_recv_tgt  <= RCV_CSRW;
-            gdc2_recv_left <= 4'd3;
-            gdc2_recv_ptr  <= 4'd0;
-          end else if (p_din == 8'h4B) begin
-            gdc2_recv_tgt  <= RCV_CSRFORM;
-            gdc2_recv_left <= 4'd3;
-            gdc2_recv_ptr  <= 4'd0;
-          end else if (p_din == 8'h4C) begin
-            // VECTW: bytes 1-2 are the WRITE unit count less 1 (NP2kai gdcsub_write).
-            gdc2_recv_tgt  <= RCV_VECTW;
-            gdc2_recv_left <= 4'd11;
-            gdc2_recv_ptr  <= 4'd0;
-          end else if (p_din == 8'h47) begin
-            gdc2_recv_tgt  <= RCV_PITCH;
-            gdc2_recv_left <= 4'd1;
-            gdc2_recv_ptr  <= 4'd0;
-          end else if (p_din == 8'h4A) begin
-            gdc2_recv_tgt  <= RCV_MASK;
-            gdc2_recv_left <= 4'd2;
-            gdc2_recv_ptr  <= 4'd0;
-          end else if (p_din == 8'h46) begin
-            gdc2_recv_tgt  <= RCV_ZOOM;
-            gdc2_recv_left <= 4'd1;
-            gdc2_recv_ptr  <= 4'd0;
-          end else if ((p_din & 8'h60) == 8'h20) begin
-            // WRITE: width 0x08 takes no data and never runs.
-            gdc2_wcmd      <= p_din;
-            gdc2_recv_tgt  <= RCV_CODE;
-            gdc2_recv_ptr  <= 4'd0;
-            case (p_din & 8'h18)
-              8'h00:   gdc2_recv_left <= 4'd2;
-              8'h08:   gdc2_recv_left <= 4'd0;
-              default: gdc2_recv_left <= 4'd1;
-            endcase
-          end else gdc2_recv_left <= 4'd0;
-          gdc2_left <= 5'd0;
-        end
-      end else if (p_par) begin
-        if (gdc2_sync_pend) begin
-          // The C/R byte (AW - 2) of RESET's parameters loads the draw's pitch: a draw after RESET 00 with C/R 26
-          // steps 38 words (docs/probes/LNX-XE10-GDCGC.TXT P_38 `inb 0xA2` 30 91, eight dots 0x4C bytes apart).
-          // SYNC 0E/0F's parameters do the same here; no capture sends them. The display's stride is not measured
-          // and stays the PITCH command's.
-          if (gdc2_sync_cnt == 3'd1) gdc2_dpitch <= p_din;
-          if (gdc2_sync_cnt == 3'd6) gdc2_sal[7:0] <= p_din;
-          if (gdc2_sync_cnt == 3'd7) begin
-            gdc2_sal[9:8] <= p_din[1:0];
-            gdc2_svbp     <= p_din[7:2];
-            gdc2_sync_pend <= 1'b0;
-            gdc2_sync_cnt  <= 3'd0;
-          end else gdc2_sync_cnt <= gdc2_sync_cnt + 3'd1;
-        end else if (gdc2_recv_left != 4'd0) begin
-          case (gdc2_recv_tgt)
-            RCV_CSRW: begin
-              gdc2_csrw[gdc2_recv_ptr[1:0]] <= p_din;   // byte 2 bit 2 loads EAD[18] (docs/probes/XAUTO2-XE10-GDCRUN.TXT:251 `FA FF F7`)
-              // dAD loads the one-hot mask (uPD7220; GDCCURS CURS_MASK/MASK_ORDER); with WG set the mask is 0001
-              // whatever dAD says (docs/probes/KIT15-XE10-CSRWG2.TXT:97 `G1_8_D2 st=04 to=0 ip=1 rto=0 csrr=01 00 F8
-              // 01 00`).
-              if (gdc2_recv_ptr[1:0] == 2'd2) begin
-                gdc2_wg      <= p_din[3];
-                gdc2_mask[0] <= p_din[3] ? 8'h01 : (p_din[7] == 1'b0) ? (8'h01 << p_din[6:4]) : 8'h00;
-                gdc2_mask[1] <= (p_din[7] == 1'b1) && !p_din[3] ? (8'h01 << p_din[6:4]) : 8'h00;
-              end
+        if (io_din != 8'h09) gdc2_grph_start <= 1'b0;
+      end else begin
+        if (p_cmd) begin
+          // A command drops RDAT data the CPU has not read (GDCRDAT.CSV RDAT_ABORT).
+          rd_type <= p_din[4:3];
+          gdc2_snd_ptr <= 3'd0;
+          case (p_din)
+            8'hE0: begin
+              gdc2_snd_c0  <= 1'b0;
+              gdc2_snd_cnt <= 3'd5;
             end
-            RCV_CSRFORM: if (gdc2_recv_ptr == 4'd0)
-              gdc2_lr <= p_din[4:0];   // NP2kai vram/makegrph.c:362
-            RCV_VECTW:   gdc2_vect[gdc2_recv_ptr[3:0]] <= p_din;
-            RCV_CODE:    gdc2_code[gdc2_recv_ptr[0]] <= p_din;
-            RCV_MASK:    gdc2_mask[gdc2_recv_ptr[0]] <= p_din;
-            RCV_ZOOM:    gdc2_zoom <= p_din[3:0];
-            RCV_PITCH:   begin gdc2_pitch <= p_din; gdc2_dpitch <= p_din; end
-            default: ;
+            8'hC0: begin
+              gdc2_snd_c0  <= 1'b1;
+              gdc2_snd_cnt <= 3'd3;
+            end
+            default: gdc2_snd_cnt <= 3'd0;
           endcase
-          // WDAT keeps taking data after its last byte (GDCWDAT.CSV `WDAT_STREAM_3`); for byte widths this is
-          // inferred.
-          if (draw_fire_w) begin
-            gdc2_recv_ptr  <= 4'd0;
-            gdc2_recv_left <= ((gdc2_wcmd & 8'h18) == 8'h00) ? 4'd2 : 4'd1;
+          // Every command ends an unfinished SYNC block (NP2kai gdc_work).
+          gdc2_sync_pend <= (p_din == 8'h0F) || (p_din == 8'h0E);
+          gdc2_sync_cnt  <= 3'd0;
+          if (p_din[7:4] == 4'h7) begin
+            gdc2_ptr  <= p_din[3:0];
+            gdc2_left <= 5'd16 - {1'b0, p_din[3:0]};
+            gdc2_recv_left <= 4'd0;
           end else begin
-            gdc2_recv_ptr  <= gdc2_recv_ptr + 4'd1;
-            gdc2_recv_left <= gdc2_recv_left - 4'd1;
+            // 0x0D start, 0x0C stop (NP2kai io/gdc_cmd.tbl:22 `0c CMD_STOP`, :23 `0d CMD_START`); 0x0F/0x0E SYNC on/off
+            // with 8 bytes (:24-25 `{GDC_SYNC, 8, 0, 1}`).
+            if (p_din == 8'h0D || p_din == 8'h6B) begin
+              gdc2_grph_start <= 1'b1;
+            end else if (p_din == 8'h0C || p_din == 8'h05) begin
+              gdc2_grph_start <= 1'b0;
+            end else if (p_din == 8'h0F || p_din == 8'h0E) begin
+              gdc2_grph_start <= p_din[0];
+            end
+            // CSRFORM: one byte here, three in NP2kai.
+            if (p_din == 8'h49) begin
+              gdc2_recv_tgt  <= RCV_CSRW;
+              gdc2_recv_left <= 4'd3;
+              gdc2_recv_ptr  <= 4'd0;
+            end else if (p_din == 8'h4B) begin
+              gdc2_recv_tgt  <= RCV_CSRFORM;
+              gdc2_recv_left <= 4'd3;
+              gdc2_recv_ptr  <= 4'd0;
+            end else if (p_din == 8'h4C) begin
+              // VECTW: bytes 1-2 are the WRITE unit count less 1 (NP2kai gdcsub_write).
+              gdc2_recv_tgt  <= RCV_VECTW;
+              gdc2_recv_left <= 4'd11;
+              gdc2_recv_ptr  <= 4'd0;
+            end else if (p_din == 8'h47) begin
+              gdc2_recv_tgt  <= RCV_PITCH;
+              gdc2_recv_left <= 4'd1;
+              gdc2_recv_ptr  <= 4'd0;
+            end else if (p_din == 8'h4A) begin
+              gdc2_recv_tgt  <= RCV_MASK;
+              gdc2_recv_left <= 4'd2;
+              gdc2_recv_ptr  <= 4'd0;
+            end else if (p_din == 8'h46) begin
+              gdc2_recv_tgt  <= RCV_ZOOM;
+              gdc2_recv_left <= 4'd1;
+              gdc2_recv_ptr  <= 4'd0;
+            end else if ((p_din & 8'h60) == 8'h20) begin
+              // WRITE: width 0x08 takes no data and never runs.
+              gdc2_wcmd      <= p_din;
+              gdc2_recv_tgt  <= RCV_CODE;
+              gdc2_recv_ptr  <= 4'd0;
+              case (p_din & 8'h18)
+                8'h00:   gdc2_recv_left <= 4'd2;
+                8'h08:   gdc2_recv_left <= 4'd0;
+                default: gdc2_recv_left <= 4'd1;
+              endcase
+            end else gdc2_recv_left <= 4'd0;
+            gdc2_left <= 5'd0;
           end
-        end else if (gdc2_left != 5'd0) begin
-          gdc2_scr[gdc2_ptr] <= p_din;
-          gdc2_ptr  <= gdc2_ptr + 4'd1;
-          gdc2_left <= gdc2_left - 5'd1;
+        end else if (p_par) begin
+          if (gdc2_sync_pend) begin
+            // The C/R byte (AW - 2) of RESET's parameters loads the draw's pitch: a draw after RESET 00 with C/R 26
+            // steps 38 words (docs/probes/LNX-XE10-GDCGC.TXT P_38 `inb 0xA2` 30 91, eight dots 0x4C bytes apart).
+            // SYNC 0E/0F's parameters do the same here; no capture sends them. The display's stride is not measured
+            // and stays the PITCH command's.
+            if (gdc2_sync_cnt == 3'd1) gdc2_dpitch <= p_din;
+            if (gdc2_sync_cnt == 3'd6) gdc2_sal[7:0] <= p_din;
+            if (gdc2_sync_cnt == 3'd7) begin
+              gdc2_sal[9:8] <= p_din[1:0];
+              gdc2_svbp     <= p_din[7:2];
+              gdc2_sync_pend <= 1'b0;
+              gdc2_sync_cnt  <= 3'd0;
+            end else gdc2_sync_cnt <= gdc2_sync_cnt + 3'd1;
+          end else if (gdc2_recv_left != 4'd0) begin
+            case (gdc2_recv_tgt)
+              RCV_CSRW: begin
+                gdc2_csrw[gdc2_recv_ptr[1:0]] <= p_din;   // byte 2 bit 2 loads EAD[18] (docs/probes/XAUTO2-XE10-GDCRUN.TXT:251 `FA FF F7`)
+                // dAD loads the one-hot mask (uPD7220; GDCCURS CURS_MASK/MASK_ORDER); with WG set the mask is 0001
+                // whatever dAD says (docs/probes/KIT15-XE10-CSRWG2.TXT:97 `G1_8_D2 st=04 to=0 ip=1 rto=0 csrr=01 00 F8
+                // 01 00`).
+                if (gdc2_recv_ptr[1:0] == 2'd2) begin
+                  gdc2_wg      <= p_din[3];
+                  gdc2_mask[0] <= p_din[3] ? 8'h01 : (p_din[7] == 1'b0) ? (8'h01 << p_din[6:4]) : 8'h00;
+                  gdc2_mask[1] <= (p_din[7] == 1'b1) && !p_din[3] ? (8'h01 << p_din[6:4]) : 8'h00;
+                end
+              end
+              RCV_CSRFORM: if (gdc2_recv_ptr == 4'd0)
+                gdc2_lr <= p_din[4:0];   // NP2kai vram/makegrph.c:362
+              RCV_VECTW:   gdc2_vect[gdc2_recv_ptr[3:0]] <= p_din;
+              RCV_CODE:    gdc2_code[gdc2_recv_ptr[0]] <= p_din;
+              RCV_MASK:    gdc2_mask[gdc2_recv_ptr[0]] <= p_din;
+              RCV_ZOOM:    gdc2_zoom <= p_din[3:0];
+              RCV_PITCH:   begin gdc2_pitch <= p_din; gdc2_dpitch <= p_din; end
+              default: ;
+            endcase
+            // WDAT keeps taking data after its last byte (GDCWDAT.CSV `WDAT_STREAM_3`); for byte widths this is
+            // inferred.
+            if (draw_fire_w) begin
+              gdc2_recv_ptr  <= 4'd0;
+              gdc2_recv_left <= ((gdc2_wcmd & 8'h18) == 8'h00) ? 4'd2 : 4'd1;
+            end else begin
+              gdc2_recv_ptr  <= gdc2_recv_ptr + 4'd1;
+              gdc2_recv_left <= gdc2_recv_left - 4'd1;
+            end
+          end else if (gdc2_left != 5'd0) begin
+            gdc2_scr[gdc2_ptr] <= p_din;
+            gdc2_ptr  <= gdc2_ptr + 4'd1;
+            gdc2_left <= gdc2_left - 5'd1;
+          end
+        end else if (io_rd && (io_addr == 8'hA2)) begin
+          if (gdc2_snd_cnt != 3'd0) begin
+            gdc2_snd_q   <= gdc2_snd_w;
+            gdc2_snd_ptr <= gdc2_snd_ptr + 3'd1;
+            gdc2_snd_cnt <= gdc2_snd_cnt - 3'd1;
+          end else if (rd_cnt != 3'd0) gdc2_snd_q <= rd_buf[7:0];
+          else gdc2_snd_q <= 8'hFF;
         end
-      end
 
-      if (draw_fire_w) begin
-        // NP2kai gdcpset_prepare, io/gdc_pset.c:117-137.
-        pend_egc   <= egc_mem_gate;
-        pend_page  <= access_page;
-        pend_valid <= 1'b1;
-      end else if (d_load_w) begin
-        pend_valid <= 1'b0;
-      end
+        if (draw_fire_w) begin
+          // NP2kai gdcpset_prepare, io/gdc_pset.c:117-137.
+          pend_egc   <= egc_mem_gate;
+          pend_page  <= access_page;
+          pend_valid <= 1'b1;
+        end else if (d_load_w) begin
+          pend_valid <= 1'b0;
+        end
 
-      if (cf_push_w) cf_wp <= cf_wp + 4'd1;
-      if (cf_pop_w)  cf_rp <= cf_rp + 4'd1;
-      cf_cnt   <= cf_cnt + {4'd0, cf_push_w} - {4'd0, cf_pop_w};
-      cf_pop_v <= cf_pop_w || (cf_pop_v && !cf_take_w);
-      fig_pend <= p_fig_w || (fig_pend && !f_start_w);
-      if (p_fig_w) fig_gc <= (p_din == 8'h68);
+        rd_pend  <= p_cmd ? (rdat_cmd_w && (v_dc_w != 14'd0)) : (rd_pend && !rd_start_w);
+        if (cf_push_w) cf_wp <= cf_wp + 4'd1;
+        if (cf_pop_w)  cf_rp <= cf_rp + 4'd1;
+        cf_cnt   <= cf_cnt + {4'd0, cf_push_w} - {4'd0, cf_pop_w};
+        cf_pop_v <= cf_pop_w || (cf_pop_v && !cf_take_w);
+        fig_pend <= p_fig_w || (fig_pend && !f_start_w);
+        if (p_fig_w) fig_gc <= (p_din == 8'h68);
+      end
       f_wait <= (p_fig_w && (p_din == 8'h68)) ? GCH_START_CYC :
                 f_wait_done ? f_wait : f_wait - 1'b1;
       f_pace <= (f_start_w || f_adv_go_w) ? FIG_PACE :
@@ -656,7 +749,6 @@ module pc9821_gdc2 #(
           mem_valid <= 1'b0;
           d_fig     <= 1'b0;
           d_rdat    <= 1'b0;
-          d_kill    <= 1'b0;
           d_state   <= D_IDLE;
           gdc2_csrw[0] <= adv_waddr_w[7:0];
           gdc2_csrw[1] <= adv_waddr_w[15:8];
@@ -729,7 +821,6 @@ module pc9821_gdc2 #(
           gdc2_vect[10] <= 8'hFF;
           d_state      <= D_FSTEP;
         end else if (rd_start_w) begin
-          rd_pend        <= 1'b0;
           d_rdat         <= 1'b1;
           d_ope          <= gdc2_vect[0][2:0];
           d_gd           <= gdc2_vect[2][6];
@@ -883,9 +974,9 @@ module pc9821_gdc2 #(
         end
         default: d_state <= D_IDLE;
       endcase
-      if (rd_abort_w && !d_done_this_cyc) d_kill <= 1'b1;
-      // The read queue; a command drops what the CPU has not read (GDCRDAT.CSV RDAT_ABORT).
-      if (p_cmd) begin
+      d_kill <= d_kill_next;
+      // The read queue; RESET or a command drops what the CPU has not read (GDCRDAT.CSV RDAT_ABORT).
+      if (rst_cmd_w || p_cmd) begin
         rd_buf <= 32'd0;
         rd_cnt <= 3'd0;
       end else if (rd_push_w) begin
@@ -894,26 +985,6 @@ module pc9821_gdc2 #(
       end else begin
         rd_buf <= rd_buf_p_w;
         rd_cnt <= rd_cnt_p_w;
-      end
-
-      if (rst_cmd_w) begin
-        d_kill     <= (d_state != D_IDLE) && !d_done_this_cyc;
-        pend_valid <= 1'b0;
-        fig_pend   <= 1'b0;
-        rd_pend    <= 1'b0;
-        rd_cnt     <= 3'd0;
-        rd_buf     <= 32'd0;
-        cf_wp      <= 4'd0;
-        cf_rp      <= 4'd0;
-        cf_cnt     <= 5'd0;
-        cf_pop_v   <= 1'b0;
-        gdc2_snd_cnt   <= 3'd0;
-        gdc2_snd_ptr   <= 3'd0;
-        gdc2_recv_left <= 4'd0;
-        gdc2_left      <= 5'd0;
-        gdc2_sync_pend <= 1'b1;   // up to eight SYNC bytes may follow (MAME upd7220.cpp:1238-1262)
-        gdc2_sync_cnt  <= 3'd0;
-        if (io_din != 8'h09) gdc2_grph_start <= 1'b0;
       end
     end
   end
@@ -924,11 +995,12 @@ module pc9821_gdc2 #(
   end
 
   // synthesis translate_off
+  // Note: cf_take_w gates out (io_rd && io_addr == 8'hA2) by construction so a FIFO pop never collides with read-back.
   always @(posedge clk_sys) if (rst_n_sys) begin
+    if (io_rd && io_wr)
+      $fatal(1, "pc9821_gdc2: simultaneous io_rd and io_wr");
     if (byp_w && cf_pop_v)
       $fatal(1, "pc9821_gdc2: a bus byte and a FIFO byte reached the parser together");
-    if (cf_take_w && io_rd && (io_addr == 8'hA2))
-      $fatal(1, "pc9821_gdc2: a FIFO command met a read-back pop");
     if (p_fig_w && f_start_w)
       $fatal(1, "pc9821_gdc2: a figure was armed in its own start cycle");
     if ((p_cmd || p_par) && cf_hold_w)
@@ -941,17 +1013,13 @@ module pc9821_gdc2 #(
   // synthesis translate_on
 
   // Display walk: planar walks partitions 1, 2, 3, 4, 1 ... (NP2kai vram/makegrph.c; compatibility
-  // exception for 3-partition games such as Quarth, docs/dev/known-differences.md); packed walks 1 and 2 only.
-  localparam [9:0] SCANOUT_LINE_LATENCY = 10'd2;
+  // exception for 3-partition games such as Quarth); packed walks 1 and 2 only.
   wire [9:0] v_oline_next = vline + SCANOUT_LINE_LATENCY;
   wire        v_wrap     = (v_oline_next >= vtotal);
   reg         v_wrap_d;
   wire        w_start    = v_wrap && !v_wrap_d;
-  // A SCROLL that the FIFO ran after the frame's configuration was taken waits for the next frame (the uPD7220 runs
-  // FIFO entries after the draw).
-  reg         scr_late;
-  wire        snap_now   = (w_start && (cfg_pending || scr_late)) ||
-                           (pixel_ce && (cfg_snap || (frame_end && scr_late)));
+  // Single atomic frame snapshot at w_start (vline == vtotal - 2): updates arriving between
+  // w_start and frame_end take effect at the next frame's w_start so lines 0-1 and 2+ never tear.
   wire [9:0]  v_oline    = v_wrap ? {9'd0, (v_oline_next != vtotal)} : v_oline_next;
 
   // NP2kai vram/dispsync.c dispsync_renewalvertical.
@@ -959,9 +1027,6 @@ module pc9821_gdc2 #(
   reg  [10:0] v_gymax;
   wire [5:0]  n_gvbp  = (gdc2_svbp > m_vbp) ? gdc2_svbp - m_vbp : 6'd0;
   always @(posedge clk_sys) begin
-    if (!rst_n_sys) scr_late <= 1'b0;
-    else if (scr_fifo_wr_w) scr_late <= 1'b1;
-    else if (snap_now) scr_late <= 1'b0;
     if (!rst_n_sys) begin
       v_gvbp  <= 6'd0;
       v_gymax <= 11'd400;
@@ -989,18 +1054,15 @@ module pc9821_gdc2 #(
       v_lr2 <= 5'd0;
       v_5m      <= 1'b0;
       v_gpitch  <= 8'd40;
-    end else begin
-      if (w_start || (pixel_ce && frame_end)) v_lr2 <= gdc2_lr;
-      if (w_start || (pixel_ce && frame_end))
-        v_5m <= gdc_5m;
-      if (w_start || (pixel_ce && frame_end)) v_gpitch <= gdc2_pitch;
-      if (snap_now) begin
-        v_gstart1 <= g_start_w[0]; v_gstart2 <= g_start_w[1];
-        v_gstart3 <= g_start_w[2]; v_gstart4 <= g_start_w[3];
-        v_glines1 <= g_lines_w[0]; v_glines2 <= g_lines_w[1];
-        v_glines3 <= g_lines_w[2]; v_glines4 <= g_lines_w[3];
-        v_gim <= g_im_w;
-      end
+    end else if (w_start) begin
+      v_lr2     <= gdc2_lr;
+      v_5m      <= gdc_5m;
+      v_gpitch  <= gdc2_pitch;
+      v_gstart1 <= g_start_w[0]; v_gstart2 <= g_start_w[1];
+      v_gstart3 <= g_start_w[2]; v_gstart4 <= g_start_w[3];
+      v_glines1 <= g_lines_w[0]; v_glines2 <= g_lines_w[1];
+      v_glines3 <= g_lines_w[2]; v_glines4 <= g_lines_w[3];
+      v_gim     <= g_im_w;
     end
   end
 
@@ -1027,7 +1089,7 @@ module pc9821_gdc2 #(
   // The BIOS 31 kHz frames are 449 and 525 lines, so the parity phase flips each frame.
   wire        w_lag    = (vline[0] != w_ph) || ((vline == 10'd0) && w_nz);
   wire        w_adv    = w_lag && (v_oline > {4'd0, v_gvbp});
-  wire [15:0] w_i_vad  = snap_now ? g_start_w[0] : v_gstart1;
+  wire [15:0] w_i_vad  = g_start_w[0];
   always @(posedge clk_sys) begin
     if (!rst_n_sys) begin
       v_wrap_d <= 1'b0;
@@ -1039,7 +1101,7 @@ module pc9821_gdc2 #(
       if (w_start) begin
         w_part   <= 2'd0;
         w_vad    <= w_i_vad;
-        w_remain <= snap_now ? g_lines_w[0] : v_glines1;
+        w_remain <= g_lines_w[0];
         w_mulc   <= pegc_256 ? 5'd0 : gdc2_lr;
       end else if (w_adv) begin
         w_vad <= w_s_vad;
@@ -1059,11 +1121,16 @@ module pc9821_gdc2 #(
   assign gfx_line_addr = {display_page, v_gline[14:0]};
   assign gfx_walk_page = v_gline[15];
 
-  // Declared range: vline + SCANOUT_LINE_LATENCY stays inside the 10-bit v_oline_next.
-  localparam [9:0] VLINE_MAX = 10'd1023 - SCANOUT_LINE_LATENCY;
   // synthesis translate_off
-  always @(posedge clk_sys) if (rst_n_sys && (vline > VLINE_MAX))
-    $fatal(1, "pc9821_gdc2: vline %0d past its declared range %0d", vline, VLINE_MAX);
+  always @(posedge clk_sys) begin
+    if (rst_n_sys) begin
+      if (vline > VLINE_MAX)
+        $fatal(1, "pc9821_gdc2: vline %0d past its declared range %0d", vline, VLINE_MAX);
+      if ((vtotal < SCANOUT_LINE_LATENCY) && ((vtotal != 10'd0) || (vline != 10'd0)))
+        $fatal(1, "pc9821_gdc2: vtotal %0d < SCANOUT_LINE_LATENCY (%0d) while display walk active (vline=%0d)",
+               vtotal, SCANOUT_LINE_LATENCY, vline);
+    end
+  end
   // synthesis translate_on
   assign gfx_disp = gdc2_grph_start;
   assign gfx_grph_on = gdc2_grph_start && !gfx_win_off;
@@ -1082,6 +1149,15 @@ module pc9821_gdc2 #(
 endmodule
 
 // One clk_sys cycle in every PERIOD_NS, for the draw pacing.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters: single clock clk_sys, no reset port (acc powers up 0 via PROCASSINIT;
+//    synchronous restart clears acc=0 and forces ce=0). SYS_CLOCK_HZ > 0, PERIOD_NS > 0, and
+//    PERIOD_NS * SYS_CLOCK_HZ > 1e9 (strictly > 1 clk_sys per pulse) are guarded at elaboration.
+// 2. Handshake: synchronous restart strobe; ce pulses high for 1 clk_sys cycle per PERIOD_NS.
+// 3. Latency & mode asymmetry: combinational restart -> ce=0 on the same cycle; first ce after restart
+//    occurs after floor(PERIOD_NS * SYS_CLOCK_HZ / 1e9) cycles.
+// 4. Packing & valid ranges: restart and ce are 1-bit active-high signals.
 /* verilator lint_off DECLFILENAME */
 module pc9821_gdc2_pace #(
     parameter integer SYS_CLOCK_HZ = 0,
@@ -1091,6 +1167,13 @@ module pc9821_gdc2_pace #(
     input  wire restart,
     output wire ce
 );
+  generate if (SYS_CLOCK_HZ <= 0) begin : g_bad_sys_clock_hz
+    pc9821_gdc2_pace_requires_positive_sys_clock_hz u_err ();
+  end endgenerate
+  generate if (PERIOD_NS <= 0) begin : g_bad_period_ns
+    pc9821_gdc2_pace_requires_positive_period_ns u_err ();
+  end endgenerate
+
   function automatic longint gcd(input longint a, input longint b);
     longint x, y, t;
     x = a;
@@ -1103,14 +1186,15 @@ module pc9821_gdc2_pace #(
     return x;
   endfunction
 
-  localparam longint NUM_RAW = 64'd1_000_000_000;
-  localparam longint DEN_RAW = longint'(PERIOD_NS) * longint'(SYS_CLOCK_HZ);
-  localparam longint G       = gcd(NUM_RAW, DEN_RAW);
-  localparam longint NUM     = NUM_RAW / G;
-  localparam longint DEN     = DEN_RAW / G;
-  localparam integer W       = $clog2(DEN + NUM + 1);
+  localparam bit     PARAMS_OK = (SYS_CLOCK_HZ > 0) && (PERIOD_NS > 0);
+  localparam longint NUM_RAW   = 64'd1_000_000_000;
+  localparam longint DEN_RAW   = PARAMS_OK ? (longint'(PERIOD_NS) * longint'(SYS_CLOCK_HZ)) : 64'd2_000_000_000;
+  localparam longint G         = gcd(NUM_RAW, DEN_RAW);
+  localparam longint NUM       = NUM_RAW / G;
+  localparam longint DEN       = DEN_RAW / G;
+  localparam integer W         = (DEN + NUM > 0) ? $clog2(DEN + NUM + 1) : 1;
 
-  generate if (NUM >= DEN) begin : g_too_fast
+  generate if (PARAMS_OK && (NUM >= DEN)) begin : g_too_fast
     pc9821_gdc2_pace_period_needs_more_than_one_clk_sys too_fast ();
   end endgenerate
 

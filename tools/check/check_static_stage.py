@@ -35,10 +35,6 @@ ALLOWED = {
         "the OSD bit's previous level, for its rising edge (an edge detector)",
     ("src/pc9821/core/pc9821_mount_eject.sv", "pend"):
         "the pending-eject set, a merge of events (R7), not a stage",
-    ("src/pc9821/core/pc9821_mount_eject.sv", "hps_d"):
-        "hps_io's mount event delayed one cycle: an event, not a static value",
-    ("src/pc9821/core/pc9821_mount_eject.sv", "mounted_q"):
-        "the registered output event: an event, not a static value",
     ("src/pc9821/storage/pc9821_ata.sv", "identify_rom_q"):
         "the IDENTIFY ROM's read port, addressed by the moving word pointer: a block-RAM read, not a stage",
     ("src/pc9821/storage/pc9821_fdc.sv", "adv_q"):
@@ -59,29 +55,29 @@ ALLOWED = {
         "hps_io's sector stream one stage in, the word's index: an event pipeline (the whole stream moves together), not a static value",
     ("src/pc9821/storage/pc9821_block_io.sv", "hs_dout"):
         "hps_io's sector stream one stage in, the word: an event pipeline (the whole stream moves together), not a static value",
-    ("src/pc9821/storage/pc9821_atapi.sv", "hs_ack"):
+    ("src/pc9821/storage/pc9821_atapi_hps.sv", "hs_ack"):
         "hps_io's sector stream one stage in, the slot's acknowledge: an event pipeline (the whole stream moves together), not a static value",
-    ("src/pc9821/storage/pc9821_atapi.sv", "hs_wr"):
+    ("src/pc9821/storage/pc9821_atapi_hps.sv", "hs_wr"):
         "hps_io's sector stream one stage in, the word strobe: an event pipeline (the whole stream moves together), not a static value",
-    ("src/pc9821/storage/pc9821_atapi.sv", "hs_addr"):
+    ("src/pc9821/storage/pc9821_atapi_hps.sv", "hs_addr"):
         "hps_io's sector stream one stage in, the word's index: an event pipeline (the whole stream moves together), not a static value",
-    ("src/pc9821/storage/pc9821_atapi.sv", "hs_dout"):
+    ("src/pc9821/storage/pc9821_atapi_hps.sv", "hs_dout"):
         "hps_io's sector stream one stage in, the word: an event pipeline (the whole stream moves together), not a static value",
     ("src/pc9821/storage/pc9821_atapi.sv", "buf_q"):
         "the buffer's registered block-RAM read port: its address moves every cycle",
     ("src/pc9821/storage/pc9821_atapi.sv", "vh_q"):
         "the ISO's synthesised header word, registered to match the RAM read beside it",
-    ("src/pc9821/storage/pc9821_atapi.sv", "rom_q"):
+    ("src/pc9821/storage/pc9821_atapi_rom.sv", "rom_q"):
         "the identify/inquiry/mode-sense ROM's registered read port",
-    ("src/pc9821/storage/pc9821_atapi.sv", "lg_st_d"):
+    ("src/pc9821/storage/pc9821_atapi_log.sv", "lg_st_d"):
         "LOG_EN: the FSM state as last seen, for the log's phase-change event",
-    ("src/pc9821/storage/pc9821_atapi.sv", "lg_loaded_d"):
+    ("src/pc9821/storage/pc9821_atapi_log.sv", "lg_loaded_d"):
         "LOG_EN: the medium-loaded level as last seen, for the log's ready event",
-    ("src/pc9821/storage/pc9821_atapi.sv", "lg_rst_d"):
+    ("src/pc9821/storage/pc9821_atapi_log.sv", "lg_rst_d"):
         "LOG_EN: the reset level as last seen, for the log's reset event",
-    ("src/pc9821/storage/pc9821_atapi.sv", "lg_cmd_d"):
+    ("src/pc9821/storage/pc9821_atapi_log.sv", "lg_cmd_d"):
         "LOG_EN: the command write one cycle late, for the log's same-cycle completion",
-    ("src/pc9821/storage/pc9821_atapi.sv", "lg_daflag_d"):
+    ("src/pc9821/storage/pc9821_atapi_log.sv", "lg_daflag_d"):
         "LOG_EN: the player flag as last seen, for the log's player event",
     ("src/pc9821/storage/pc9821_fdd_media.sv", "mnt_lvl_q"):
         "hps_io's mount level as last seen, for its rising edge (an edge detector)",
@@ -94,8 +90,7 @@ ALLOWED = {
 }
 
 EXPECTED = {
-    "src/pc9821/storage/pc9821_ata.sv": 2,
-    "src/pc9821/storage/pc9821_atapi.sv": 3,
+    "src/pc9821/storage/pc9821_ata.sv": 3,
     "src/pc9821/storage/pc9821_hdd_image.sv": 2,
     "src/pc9821/storage/pc9821_fdd_media.sv": 3,
     "src/pc9821/core/pc9821_mount_eject.sv": 1,
@@ -315,8 +310,8 @@ def selftest():
     plant(fdd, "  wire d88_looks_valid_q;\n",
           "  reg d88_looks_valid_q;\n  always @(posedge clk) d88_looks_valid_q <= d88_looks_valid;\n",
           "hand-built free-running stage", "hand stage")
-    plant(me, "    mounted_q  <= hps_d | issue;\n",
-          "    mounted_q  <= hps_d | issue;\n    stale_q    <= hps_size;\n",
+    plant(me, "    pend    <= pend_n;\n",
+          "    pend    <= pend_n;\n    stale_q <= hps_size;\n",
           "`stale_q` is a hand-built", "hand stage in an allowed block")
     plant(fdd, "      .chk_en(!reset && (st == ST_PARSE) && !walk_en && !abort_now));",
           "      .chk_en(1'b0));", "is a constant", "tied-off strobe")
@@ -333,8 +328,8 @@ def selftest():
     plant(me, "  // synthesis translate_off\n", "`ifndef SYNTHESIS\n", "SYNTHESIS", "`ifndef SYNTHESIS")
     plant(me, "  // synthesis translate_off\n", "  // translate_off\n", "bare", "bare translate_off")
     plant(me, "  // synthesis translate_on\n", "", "endmodule inside", "unclosed translate_off")
-    plant(me, "    hps_d      <= hps_mounted;\n    mounted_q  <= hps_d | issue;\n  end\n",
-          "    if (1'b1) hps_d <= hps_mounted;\n    mounted_q  <= hps_d | issue;\n  end\n",
+    plant(me, "    eject_q <= eject_req;\n    pend    <= pend_n;\n  end\n",
+          "    if (1'b1) eject_q <= eject_req;\n    pend    <= pend_n;\n  end\n",
           "matches no free-running block", "stale ALLOWED entry")
     for f in fails:
         print("SELFTEST FAIL: " + f)

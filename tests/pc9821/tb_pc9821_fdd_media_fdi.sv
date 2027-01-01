@@ -168,6 +168,21 @@ module tb_pc9821_fdd_media_fdi;
   integer i, n;
   reg [7:0] got [0:4095];
   integer   nget;
+  integer   blk_rd_launches = 0;
+  integer   blk_rd_max_lba  = 0;
+  reg       blk_rd_prev     = 1'b0;
+
+  always @(posedge clk) begin
+    if (reset) begin
+      blk_rd_prev <= 1'b0;
+    end else begin
+      blk_rd_prev <= blk_rd;
+      if (blk_rd && !blk_rd_prev) begin
+        blk_rd_launches <= blk_rd_launches + 1;
+        if ({16'd0, blk_lba} > blk_rd_max_lba) blk_rd_max_lba <= {16'd0, blk_lba};
+      end
+    end
+  end
 
   initial begin
     #900_000_000;
@@ -394,7 +409,18 @@ module tb_pc9821_fdd_media_fdi;
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd9, 32'd2, 32'd81);
     mount(fdi_bytes);
     expect8(present[0], 1'b1, "F7 the 81-cylinder FDI mounts again");
+    blk_rd_launches = 0;
+    blk_rd_max_lba  = 0;
     read_check(4096, 9, 8'd80, 8'd1, 8'd9, 8'd3, "F7 C80 H1 R9");
+    repeat (600) @(posedge clk);
+    if (blk_rd_launches > 2) begin
+      $display("  FAIL: F7 last 1024B sector launched %0d blk_req_rd (want <= 2, no post-sector read)", blk_rd_launches);
+      fails = fails + 1;
+    end
+    if (blk_rd_max_lba >= (fdi_bytes / 512)) begin
+      $display("  FAIL: F7 last sector issued past-EOF LBA %0d (eof=%0d)", blk_rd_max_lba, fdi_bytes / 512);
+      fails = fails + 1;
+    end
 
   // ==== VERDICT ====
     if (fails == 0) begin

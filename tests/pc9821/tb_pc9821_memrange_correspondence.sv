@@ -22,9 +22,10 @@ module tb_pc9821_memrange_correspondence;
 
   // ==== DUT ====
   reg  [31:0] addr = 32'h0;
+  reg         dreq_valid = 1'b0;
   wire        vga = (addr[31:17] == 15'h5);
-  wire        is_uncached;
-  wire [31:0] m_addr;
+  wire        dreq_accepted, dreq_read_complete;
+  wire [31:2] m_addr;
   wire  [3:0] m_be;
   wire  [7:0] m_burst;
   wire [31:0] m_din, m_dout;
@@ -41,16 +42,17 @@ module tb_pc9821_memrange_correspondence;
       .RAM_BOUND_ENABLE(1'b1)
   ) dut_mem (
       .clk(clk), .reset_n(~reset), .a20_enable(1'b1),
+      .cache_enable(1'b1), .x87_off(1'b0),
       .device_mmio_enable(1'b0), .device_mmio_base(32'h0),
       .ram_cache_top(GUEST_RAM), .win0_unmapped(1'b0),
-      .dcache_req_valid(1'b1), .dcache_req_phys_addr_raw(addr),
+      .dcache_req_valid(dreq_valid), .dcache_req_phys_addr_raw(addr),
       .dcache_req_preread_offset(addr[11:0]),
-      .dcache_req_preread_priority(1'b0),
-      .dcache_req_write(1'b0), .dcache_req_be(4'h0), .dcache_req_wdata(32'h0),
+      .dcache_req_preread_priority(dreq_valid),
+      .dcache_req_write(1'b0), .dcache_req_be(4'hF), .dcache_req_wdata(32'h0),
       .dcache_direct_wdata(32'h0),
       .dcache_req_is_io(1'b0), .dcache_req_is_inta(1'b0), .dcache_req_is_x87(1'b0),
       .dcache_req_is_vga_mem(vga),
-      .dcache_req_accepted(), .dcache_req_complete(), .dcache_read_complete(),
+      .dcache_req_accepted(dreq_accepted), .dcache_req_complete(), .dcache_read_complete(dreq_read_complete),
       .dcache_rdata(),
       .fast_store_valid(1'b0), .fast_store_phys_addr_raw(32'h0),
       .fast_store_be(4'h0), .fast_store_wdata(32'h0), .fast_store_accepted(),
@@ -70,7 +72,20 @@ module tb_pc9821_memrange_correspondence;
       .valid(m_valid), .ready(m_ready), .write(m_write), .io(m_io),
       .resp_valid(m_resp_valid), .line_resp_valid(m_line_resp_valid), .inta(m_inta)
   );
-  assign is_uncached = dut_mem.dcache_req_is_uncached;
+
+  // Zero-wait responder on dut_mem's public memory port: an uncached read issues a 1-dword bypass
+  // (m_burst == 1), whereas a cacheable read either hits in L1 (no bus op) or issues a 4-dword fill.
+  assign m_ready           = 1'b1;
+  assign m_line_resp_valid = 1'b0;
+  assign m_din             = 32'h0;
+  assign m_line_din        = 128'h0;
+  reg [3:0] resp_rem = 4'd0;
+  always @(posedge clk) begin
+    if (reset) resp_rem <= 4'd0;
+    else if (m_valid && m_ready && !m_write) resp_rem <= (m_burst == 8'd0) ? 4'd1 : m_burst[3:0];
+    else if (resp_rem != 4'd0) resp_rem <= resp_rem - 4'd1;
+  end
+  assign m_resp_valid = (resp_rem != 4'd0);
 
   reg  [3:0]  top_bank = 4'd8;
   reg         ide_rom_enable = 1'b0;
@@ -145,21 +160,37 @@ module tb_pc9821_memrange_correspondence;
 
   task automatic check(input [31:0] a, input [8*120-1:0] tag);
     logic unc;
+    integer g;
     begin
-      addr = a; cpu_addr = a;
-      #1;
+      @(negedge clk);
+      addr = a; cpu_addr = a; dreq_valid = 1'b1;
+      unc = 1'b0;
+      g = 0;
+      while (!dreq_accepted && g < 200) begin
+        @(posedge clk);
+        if (m_valid && m_ready && (m_burst == 8'd1)) unc = 1'b1;
+        g = g + 1;
+      end
+      if (!dreq_accepted) $fatal(1, "TB_PC9821_MEMRANGE_CORRESPONDENCE: no accept for 0x%08x", a);
+      g = 0;
+      while (!dreq_read_complete && g < 200) begin
+        @(posedge clk);
+        if (m_valid && m_ready && (m_burst == 8'd1)) unc = 1'b1;
+        g = g + 1;
+      end
+      if (!dreq_read_complete) $fatal(1, "TB_PC9821_MEMRANGE_CORRESPONDENCE: no response for 0x%08x", a);
+      @(negedge clk);
+      dreq_valid = 1'b0;
       checks = checks + 1;
-      unc = is_uncached;
-      if (is_uncached && plain_ram(a)) begin
+      if (unc && plain_ram(a)) begin
         if (perf_n == 0) perf_first = a;
         perf_last = a;
         perf_n = perf_n + 1;
-      end else if (!is_uncached && !plain_ram(a)) begin
+      end else if (!unc && !plain_ram(a)) begin
         $display("FAIL %0s: 0x%08x is CACHED but the map does not serve it as plain RAM (mem_valid=%b mem_addr=%08x absent=%b open_bus=%b)",
                  tag, a, mem_valid, mem_addr, absent_area, ems_open_bus);
         errors = errors + 1;
       end
-      #1;
     end
   endtask
 
@@ -172,7 +203,9 @@ module tb_pc9821_memrange_correspondence;
   integer b;
   initial begin
     reset = 1'b1;
-    #20; reset = 1'b0; #20;
+    repeat (4) @(posedge clk);
+    @(negedge clk); reset = 1'b0;
+    repeat (200) @(posedge clk);
 
     for (b = 0; b < 256; b = b + 1) begin
       check(32'(b * 32'h1000), "1MiB page start");

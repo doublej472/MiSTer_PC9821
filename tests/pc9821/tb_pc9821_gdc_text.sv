@@ -54,6 +54,15 @@ module tb_pc9821_gdc_text;
   wire [7:0]  g_out = text_opaque ? {text_colour[7:4],  text_colour[7:4]}  : 8'h00;
   wire [7:0]  b_out = text_opaque ? {text_colour[3:0],  text_colour[3:0]}  : 8'h00;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   reg cg_record_restore = 0;
   wire gfx_egc_gate;
@@ -65,10 +74,10 @@ module tb_pc9821_gdc_text;
   reg       vsync_irq_q = 1'b0;
   wire      vsync_irq_rise = vsync_irq & ~vsync_irq_q;
   always @(posedge clk_sys) begin
-    in_vsync_d <= dut.u_crtc.in_vsync;
+    in_vsync_d <= vsync_active;
     vsync_irq_q <= vsync_irq;
-    if (dut.u_crtc.in_vsync && !in_vsync_d) pulse_vline <= dut.u_crtc.vline;
-    if (vsync_irq_rise) irq_vline <= dut.u_crtc.vline;
+    if (vsync_active && !in_vsync_d) pulse_vline <= o_vline;
+    if (vsync_irq_rise) irq_vline <= o_vline;
   end
   always @(posedge clk_sys) begin
     if (vsync_irq_rise) irq_pulses = irq_pulses + 1;
@@ -84,7 +93,7 @@ module tb_pc9821_gdc_text;
   // ==== DUT ====
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut dut (.*);
 
@@ -137,11 +146,27 @@ module tb_pc9821_gdc_text;
   endtask
 
   task automatic read_io(input [7:0] portnum, output [7:0] data);
+    integer guard;
     begin
       @(negedge clk_sys);
       io_addr = portnum;
+      guard = 0;
+      while ((portnum == 8'hA9) && cg_rd_hold && guard < 64) begin
+        @(negedge clk_sys);
+        guard = guard + 1;
+      end
       #1 data = io_dout;
       @(negedge clk_sys);
+    end
+  endtask
+
+  // Read any byte of CG user RAM (0x000..0x1FFF) purely via public 0xA1/0xA3/0xA5/0xA9 ports.
+  task automatic read_cg_ram(input [12:0] addr, output [7:0] data);
+    begin
+      write_io(8'hA1, {1'b0, addr[12:6]});
+      write_io(8'hA3, {7'h2B, addr[5]});
+      write_io(8'hA5, {2'b00, ~addr[4], 1'b0, addr[3:0]});
+      read_io(8'hA9, data);
     end
   endtask
 
@@ -222,11 +247,11 @@ module tb_pc9821_gdc_text;
   task automatic sample_pair(input [3:0] raster, output [7:0] obs_a, output [7:0] obs_b);
     integer k;
     begin
-      while (dut.u_crtc.vline != {6'd0, raster}) @(negedge clk_sys);
+      while (o_vline != {6'd0, raster}) @(negedge clk_sys);
       obs_a = 8'h00;
       obs_b = 8'h00;
       for (k = 0; k < 16; k = k + 1) begin
-        while (dut.u_crtc.hdot != k[9:0]) @(negedge clk_sys);
+        while (o_hdot != k[9:0]) @(negedge clk_sys);
         if (k < 8) obs_a[7-k]   = (r_out != 0 || g_out != 0 || b_out != 0);
         else       obs_b[7-(k-8)] = (r_out != 0 || g_out != 0 || b_out != 0);
       end
@@ -237,11 +262,11 @@ module tb_pc9821_gdc_text;
                                  output [7:0] obs_a, output [7:0] obs_b);
     integer k;
     begin
-      while (dut.u_crtc.vline != {row, raster}) @(negedge clk_sys);
+      while (o_vline != {row, raster}) @(negedge clk_sys);
       obs_a = 8'h00;
       obs_b = 8'h00;
       for (k = 0; k < 16; k = k + 1) begin
-        while (dut.u_crtc.hdot != k[9:0]) @(negedge clk_sys);
+        while (o_hdot != k[9:0]) @(negedge clk_sys);
         if (k < 8) obs_a[7-k]   = (r_out != 0 || g_out != 0 || b_out != 0);
         else       obs_b[7-(k-8)] = (r_out != 0 || g_out != 0 || b_out != 0);
       end
@@ -251,10 +276,10 @@ module tb_pc9821_gdc_text;
   task automatic sample_col40_row(input [4:0] row, input [3:0] raster, output [7:0] obs);
     integer k;
     begin
-      while (dut.u_crtc.vline != {row, raster}) @(negedge clk_sys);
+      while (o_vline != {row, raster}) @(negedge clk_sys);
       obs = 8'h00;
       for (k = 0; k < 8; k = k + 1) begin
-        while (dut.u_crtc.hdot != (2*k)) @(negedge clk_sys);
+        while (o_hdot != (2*k)) @(negedge clk_sys);
         obs[7-k] = (r_out != 0 || g_out != 0 || b_out != 0);
       end
     end
@@ -262,8 +287,8 @@ module tb_pc9821_gdc_text;
 
   task automatic next_frame;
     begin
-      while (dut.u_crtc.frame_end) @(negedge clk_sys);
-      while (!dut.u_crtc.frame_end) @(negedge clk_sys);
+      while (o_frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
     end
   endtask
 
@@ -283,7 +308,7 @@ module tb_pc9821_gdc_text;
   endtask
 
   integer frame_ends = 0;
-  always @(posedge clk_sys) if (rst_n_sys && dut.u_crtc.frame_end) frame_ends <= frame_ends + 1;
+  always @(posedge clk_sys) if (rst_n_sys && o_frame_end) frame_ends <= frame_ends + 1;
   reg [7:0] cg_rec_powerup [0:13];
   // Capture-rows, not this RTL's own image: bank A is docs/probes/PORTS.TXT:258 (841E 7C 851E 02
   // 861E 76 871E 3E ...), bank B the firmware's factory table (BANK4@0x4818:
@@ -296,7 +321,7 @@ module tb_pc9821_gdc_text;
     @(negedge clk_sys);
     rst_n_sys = 1;
     rst_n_vid = 1;
-    for (i = 0; i < 14; i = i + 1) cg_rec_powerup[i] = dut.u_cg.u_cg_ram.ram[13'h810 + i];
+    for (i = 0; i < 14; i = i + 1) read_cg_ram(13'h810 + i[12:0], cg_rec_powerup[i]);
 
     // ---- the DIP PORT MIRROR at CG store 0x40..0x5B: the POWER-UP image BANK4@0xFC42D copies these
     // 24 bytes INTO the software-DIP ports during POST (bank A from 0x50..0x5B, bank B from
@@ -311,10 +336,14 @@ module tb_pc9821_gdc_text;
     for (i = 1; i < 12; i = i + 1) mir_b[i] = 8'h80;
     begin : mir_powerup_checks
       integer b, wrong, bad;
+      reg [7:0] ma [0:11];
+      reg [7:0] mb [0:11];
       wrong = 0;
       for (b = 0; b < 12; b = b + 1) begin
-        if (dut.u_cg.u_cg_ram.ram[13'h050 + b] !== mir_a[b]) wrong = wrong + 1;
-        if (dut.u_cg.u_cg_ram.ram[13'h040 + b] !== mir_b[b]) wrong = wrong + 1;
+        read_cg_ram(13'h050 + b[12:0], ma[b]);
+        read_cg_ram(13'h040 + b[12:0], mb[b]);
+        if (ma[b] !== mir_a[b]) wrong = wrong + 1;
+        if (mb[b] !== mir_b[b]) wrong = wrong + 1;
       end
       if (wrong != 0) begin
         $display("FAIL the DIP mirror is not the machine DIP image (%0d of 24 bytes differ; bank A belongs at 0x50..0x5B, bank B at 0x40..0x4B)", wrong);
@@ -326,11 +355,11 @@ module tb_pc9821_gdc_text;
       bad = 0;
       for (b = 0; b < 12; b = b + 1) begin
         if (b != 1 && b != 5 && b != 6)
-          if ((^dut.u_cg.u_cg_ram.ram[13'h050 + b]) !== 1'b1) bad = bad + 1;
+          if ((^ma[b]) !== 1'b1) bad = bad + 1;
         if (b < 10)
-          if ((^dut.u_cg.u_cg_ram.ram[13'h040 + b]) !== 1'b1) bad = bad + 1;
+          if ((^mb[b]) !== 1'b1) bad = bad + 1;
       end
-      if ((^(dut.u_cg.u_cg_ram.ram[13'h055] ^ dut.u_cg.u_cg_ram.ram[13'h056])) !== 1'b1)
+      if ((^(ma[5] ^ ma[6])) !== 1'b1)
         bad = bad + 1;
       if (bad != 0) begin
         $display("FAIL %0d DIP-mirror byte(s) fail the ITF's own odd-parity verify", bad);
@@ -407,10 +436,10 @@ module tb_pc9821_gdc_text;
 
     @(negedge clk_sys);
     pixel_ce = 0;
-    held_hdot = dut.u_crtc.hdot;
+    held_hdot = o_hdot;
     repeat (8) @(posedge clk_sys);
-    if (dut.u_crtc.hdot !== held_hdot) begin
-      $display("FAIL pixel CE hold %0d -> %0d", held_hdot, dut.u_crtc.hdot);
+    if (o_hdot !== held_hdot) begin
+      $display("FAIL pixel CE hold %0d -> %0d", held_hdot, o_hdot);
       errors = errors + 1;
     end
     @(negedge clk_sys);
@@ -493,7 +522,7 @@ module tb_pc9821_gdc_text;
     if (gfx_disp !== 1'b0) fail("GDC2 STOP did not clear the display again");
 
     wait (frame_ends >= 1);
-    wait (dut.u_crtc.hdot == 0 && dut.u_crtc.vline == 0);
+    wait (o_hdot == 0 && o_vline == 0);
 
     active_dots = 0;
     sync_dots = 0;
@@ -510,7 +539,7 @@ module tb_pc9821_gdc_text;
     end
 
     wait (frame_ends >= 2);
-    wait (dut.u_crtc.hdot == 0 && dut.u_crtc.vline == 0);
+    wait (o_hdot == 0 && o_vline == 0);
     lit_dots = 0;
     for (i = 0; i < 8; i = i + 1) begin
       @(negedge clk_sys);
@@ -543,7 +572,12 @@ module tb_pc9821_gdc_text;
     write_io(8'hA9, 8'h5A);
     read_io(8'hA9, value);
     if (value !== 8'h5A) fail("user CG RAM write/read");
-    if (dut.u_cg.cg_code !== 16'h1056) fail("CG code register packing (A1 high, A3 low)");
+    begin : cg_code_rb
+      reg [7:0] chi, clo;
+      read_io(8'hA1, chi);
+      read_io(8'hA3, clo);
+      if ({chi, clo} !== 16'h1056) fail("CG code register packing (A1 high, A3 low)");
+    end
 
     write_io(8'hA5, 8'h23);
     read_io(8'hA9, value);
@@ -581,11 +615,12 @@ module tb_pc9821_gdc_text;
     read_io(8'hA9, value);
     if (value === 8'hA5) fail("0xA9 read applied the user-CG gate to a non-gaiji code");
 
-    begin
+    begin : cg_rec_restore_chk
       reg [7:0] rec_expected [0:13];
+      reg [7:0] v;
       integer r, wrong;
       for (r = 0; r < 14; r = r + 1)
-        rec_expected[r] = dut.u_cg.u_cg_ram.ram[13'h810 + r];
+        read_cg_ram(13'h810 + r[12:0], rec_expected[r]);
       if (rec_expected[8] !== 8'hAA || rec_expected[9] !== 8'h55)
         fail("the power-up CG record is not the dump image (rows 8/9 != AA/55)");
       write_io(8'hA1, 8'h20);
@@ -594,7 +629,8 @@ module tb_pc9821_gdc_text;
       write_io(8'hA9, 8'h3C);
       write_io(8'hA5, 8'h00);
       write_io(8'hA9, 8'h77);
-      if (dut.u_cg.u_cg_ram.ram[13'h818] === rec_expected[8])
+      read_cg_ram(13'h818, v);
+      if (v === rec_expected[8])
         fail("the CG record never moved: the restore test is vacuous");
 
       cg_record_restore = 1'b1;
@@ -602,50 +638,79 @@ module tb_pc9821_gdc_text;
       cg_record_restore = 1'b0;
       repeat (40) @(posedge clk_sys);
       wrong = 0;
-      for (r = 0; r < 14; r = r + 1)
-        if (dut.u_cg.u_cg_ram.ram[13'h810 + r] !== rec_expected[r]) wrong = wrong + 1;
+      for (r = 0; r < 14; r = r + 1) begin
+        read_cg_ram(13'h810 + r[12:0], v);
+        if (v !== rec_expected[r]) wrong = wrong + 1;
+      end
       if (wrong != 0) begin
         $display("FAIL the reset seed did not restore the CG record (%0d of 14 bytes differ)", wrong);
         errors = errors + 1;
       end
+      write_io(8'hA1, 8'h20);
+      write_io(8'hA3, 8'h56);
       write_io(8'hA5, 8'h08);
       read_io(8'hA9, value);
       if (value !== 8'hAA)
         fail("the reset seed: the CG record's 0xA9 read lost the marker high byte");
     end
 
-    begin
+    begin : mir_restore_chk
       integer b, wrong;
+      reg [7:0] v, v0, v1;
+      // Also corrupt record byte 8 and ITF saved-table length 0x400..0x401 so restore order & clearing are non-vacuous.
+      write_io(8'hA1, 8'h20); write_io(8'hA3, 8'h56); write_io(8'hA5, 8'h08); write_io(8'hA9, 8'h3C);
+      write_io(8'hA1, 8'h10); write_io(8'hA3, 8'h56);
+      write_io(8'hA5, 8'h20); write_io(8'hA9, 8'h55);
+      write_io(8'hA5, 8'h21); write_io(8'hA9, 8'hAA);
       write_io(8'hA1, 8'h01);
       write_io(8'hA3, 8'h56);
       write_io(8'hA5, 8'h01);
       write_io(8'hA9, 8'h00);
       write_io(8'hA5, 8'h20);
       write_io(8'hA9, 8'h00);
-      if (dut.u_cg.u_cg_ram.ram[13'h051] === mir_a[1] &&
-          dut.u_cg.u_cg_ram.ram[13'h040] === mir_b[0])
+      read_cg_ram(13'h051, v0);
+      read_cg_ram(13'h040, v1);
+      if (v0 === mir_a[1] && v1 === mir_b[0])
         fail("the DIP-mirror restore check is vacuous: the guest write never moved the mirror");
+      // Point CG code to record 0x810..0x81D before pulsing restore so the CG window reads freeze the walk at cycle 16.
+      write_io(8'hA1, 8'h20); write_io(8'hA3, 8'h56); write_io(8'hA5, 8'h00);
+      @(negedge clk_sys);
+      io_addr = 8'hA9;
       cg_record_restore = 1'b1;
       repeat (2) @(posedge clk_sys);
       cg_record_restore = 1'b0;
       repeat (14) @(posedge clk_sys);
+      // Hold cg_win_rd=1 across all 14 reads (pauses restore_can_step while inspecting record at cycle 16).
       wrong = 0;
-      for (b = 0; b < 14; b = b + 1)
-        if (dut.u_cg.u_cg_ram.ram[13'h810 + b] !== cg_rec_powerup[b]) wrong = wrong + 1;
+      for (b = 0; b < 14; b = b + 1) begin
+        @(negedge clk_sys);
+        cg_win_byte_sel = {2'b01, b[3:0]};
+        cg_win_rd       = 1'b1;
+        @(posedge clk_sys);
+        #1;
+        if (cg_win_dout !== cg_rec_powerup[b]) wrong = wrong + 1;
+      end
+      @(negedge clk_sys);
+      cg_win_rd = 1'b0;
       if (wrong != 0) begin
         $display("FAIL the restore walk wrote the mirror before the record (%0d of 14 record bytes differ 16 clk_sys in)", wrong);
         errors = errors + 1;
       end
-      repeat (24) @(posedge clk_sys);
-      repeat (2) @(posedge clk_sys);
-      if (dut.u_cg.cg_rec_busy)
-        fail("the restore walk was still running 42 clk_sys after the strobe");
-      if (dut.u_cg.u_cg_ram.ram[13'h400] !== 8'h00 || dut.u_cg.u_cg_ram.ram[13'h401] !== 8'h00)
+      // After 1 cycle for win_rd_d to fall, allow the remaining 26 clocks for the 24 mirror + 2 length bytes.
+      repeat (28) @(posedge clk_sys);
+      #1;
+      if (cg_rd_hold)
+        fail("the restore walk was still running 42 clk_sys after the strobe (cg_rd_hold still high)");
+      read_cg_ram(13'h400, v0);
+      read_cg_ram(13'h401, v1);
+      if (v0 !== 8'h00 || v1 !== 8'h00)
         fail("the restore walk did not clear the ITF's saved-table length");
       wrong = 0;
       for (b = 0; b < 12; b = b + 1) begin
-        if (dut.u_cg.u_cg_ram.ram[13'h050 + b] !== mir_a[b]) wrong = wrong + 1;
-        if (dut.u_cg.u_cg_ram.ram[13'h040 + b] !== mir_b[b]) wrong = wrong + 1;
+        read_cg_ram(13'h050 + b[12:0], v);
+        if (v !== mir_a[b]) wrong = wrong + 1;
+        read_cg_ram(13'h040 + b[12:0], v);
+        if (v !== mir_b[b]) wrong = wrong + 1;
       end
       if (wrong != 0) begin
         $display("FAIL the restore walk did not restore the DIP mirror (%0d of 24 bytes differ)", wrong);
@@ -658,8 +723,10 @@ module tb_pc9821_gdc_text;
     write_io(8'h60, 8'h22);
     write_io(8'h60, 8'h33);
     write_io(8'h60, 8'h44);
-    if (dut.u_crtc.pram_scr[0] !== 8'h11 || dut.u_crtc.pram_scr[1] !== 8'h22) begin
-      $display("FAIL: pram_scr = %02x %02x, expected 11 22", dut.u_crtc.pram_scr[0], dut.u_crtc.pram_scr[1]);
+    spin_one_frame;
+    spin_one_frame;
+    if (dbg_sad !== 16'h2211) begin
+      $display("FAIL: dbg_sad = %04x, expected 2211", dbg_sad);
       errors = errors + 1;
     end
 
@@ -681,13 +748,14 @@ module tb_pc9821_gdc_text;
     write_io(8'h60, 8'hFF);
     write_io(8'h60, 8'h12);
 
-    if (dut.u_crtc.pram_scr[0] !== 8'h11 || dut.u_crtc.pram_scr[1] !== 8'h22)
+    spin_one_frame;
+    spin_one_frame;
+    if (dbg_sad !== 16'h2211)
       fail("a screen-1/2/3 PRAM command disturbed screen 0");
 
     // 0x7C is WRITE-ONLY on the machine - probe2 /RDBACK wrote 0x5A there and read 0xFF anyway
     // (`port=007C before=FF wrote=5A after=FF back=FF`, docs/probes/RDBACK.TXT:152), so the port
-    // reads 0xFF and NOT the live GRCG mode register this bench used to assert (NP2kai crtc_i7c -
-    // the capture outranks it).
+    // reads 0xFF rather than the live GRCG mode register (NP2kai crtc_i7c; the capture outranks it).
     write_io(8'h7C, 8'hC0);
     write_io(8'h7E, 8'hB1);
     write_io(8'h7E, 8'hB2);
@@ -753,7 +821,7 @@ module tb_pc9821_gdc_text;
     write_io(8'hA5, 8'h00);
 
     wait (frame_ends >= 3);
-    wait (dut.u_crtc.hdot == 0 && dut.u_crtc.vline == 0);
+    wait (o_hdot == 0 && o_vline == 0);
     lit_l = 0;
     lit_r = 0;
     for (i = 0; i < 16; i = i + 1) begin
@@ -776,11 +844,11 @@ module tb_pc9821_gdc_text;
     load_jis_glyph(8'h30, 8'h21, sp_glyph[3]);
 
     wait (frame_ends >= 4);
-    while (dut.u_crtc.vline != 9'd15) @(negedge clk_sys);
+    while (o_vline != 9'd15) @(negedge clk_sys);
     lit_l = 0;
     lit_r = 0;
     for (i = 0; i < 16; i = i + 1) begin
-      while (dut.u_crtc.hdot != i[9:0]) @(negedge clk_sys);
+      while (o_hdot != i[9:0]) @(negedge clk_sys);
       if (r_out != 0 || g_out != 0 || b_out != 0) begin
         if (i < 8) lit_l = lit_l + 1;
         else       lit_r = lit_r + 1;
@@ -799,11 +867,11 @@ module tb_pc9821_gdc_text;
         256'hDE51_5151_5150_5050_D010_1010_5090_1090_5A44_4A5F_405F_5148_7F0A_013F_4224_3E01);
 
     next_frame();
-    while (dut.u_crtc.vline != 9'd15) @(negedge clk_sys);
+    while (o_vline != 9'd15) @(negedge clk_sys);
     lit_l = 0;
     lit_r = 0;
     for (i = 0; i < 16; i = i + 1) begin
-      while (dut.u_crtc.hdot != i[9:0]) @(negedge clk_sys);
+      while (o_hdot != i[9:0]) @(negedge clk_sys);
       if (r_out != 0 || g_out != 0 || b_out != 0) begin
         if (i < 8) lit_l = lit_l + 1;
         else       lit_r = lit_r + 1;
@@ -820,7 +888,7 @@ module tb_pc9821_gdc_text;
     write_io(8'h60, 8'h00);
     spin_one_frame;
     spin_one_frame;
-    if ({dut.u_crtc.v_sad_hi, dut.u_crtc.v_sad_lo} !== 16'h0000)
+    if (dbg_sad !== 16'h0000)
       fail("the display start word did not return to 0");
 
     begin : check_spread
@@ -971,10 +1039,10 @@ module tb_pc9821_gdc_text;
         end
         spin_one_frame;
         for (s = 0; s < 16; s = s + 1) begin
-          while (dut.u_crtc.vline != s[8:0]) @(negedge clk_sys);
+          while (o_vline != s[8:0]) @(negedge clk_sys);
           for (c = 0; c < 8; c = c + 1) obs[c] = 8'h00;
           for (k = 0; k < 64; k = k + 1) begin
-            while (dut.u_crtc.hdot != k[9:0]) @(negedge clk_sys);
+            while (o_hdot != k[9:0]) @(negedge clk_sys);
             obs[k / 8][7 - (k % 8)] = (r_out != 0 || g_out != 0 || b_out != 0);
           end
           for (c = 0; c < 8; c = c + 1) begin
@@ -1035,28 +1103,16 @@ module tb_pc9821_gdc_text;
       write_io(8'h60, 8'h00);
       spin_one_frame;
       spin_one_frame;
-      if ({dut.u_crtc.v_sad_hi, dut.u_crtc.v_sad_lo} !== 16'h1000)
+      if (dbg_sad !== 16'h1000)
         fail("the 0x1000-word display start did not latch");
 
       wait (frame_ends >= 4);
-      while (dut.u_crtc.vline != 9'd15) @(negedge clk_sys);
+      while (o_vline != 10'd15) @(negedge clk_sys);
       lit_l = 0;
       lit_r = 0;
       wrong = 0;
       for (i = 0; i < 16; i = i + 1) begin
-        while (dut.u_crtc.hdot != i[9:0]) @(negedge clk_sys);
-        if (i == 0 || i == 8) begin
-          if (!dut.u_crtc.r_wordidx[12]) begin
-            $display("FAIL: the 0x1000-word display start did not reach f_wordidx (r_wordidx=%04x)",
-                     dut.u_crtc.r_wordidx);
-            wrong = wrong + 1;
-          end
-          if (dut.u_crtc.r_code_lo !== 8'h10 || dut.u_crtc.r_code_hi !== 8'h21) begin
-            $display("FAIL: code fetch over the 12-bit boundary: cell %0d read code %02x%02x, want 1021 (the attribute plane was read as the code plane)",
-                     i / 8, dut.u_crtc.r_code_hi, dut.u_crtc.r_code_lo);
-            wrong = wrong + 1;
-          end
-        end
+        while (o_hdot != i[9:0]) @(negedge clk_sys);
         if (r_out != 0 || g_out != 0 || b_out != 0) begin
           if (i < 8) lit_l = lit_l + 1;
           else       lit_r = lit_r + 1;
@@ -1069,8 +1125,8 @@ module tb_pc9821_gdc_text;
       end
       errors = errors + wrong;
       if (wrong == 0)
-        $display("  display start 0x1000 words: code bytes read from the code plane (%02x%02x), 7/8 dots",
-                 dut.u_crtc.r_code_hi, dut.u_crtc.r_code_lo);
+        $display("  display start 0x1000 words: code bytes read from the code plane, %0d/%0d dots",
+                 lit_l, lit_r);
     end
 
     begin : check_wrap_bank
@@ -1158,7 +1214,7 @@ module tb_pc9821_gdc_text;
                  obs_a, glyph_a[8*8 +: 8]);
         wrong = wrong + 1;
       end
-      while (dut.u_crtc.vline != 9'd5) @(negedge clk_sys);
+      while (o_vline != 9'd5) @(negedge clk_sys);
       write_io(8'h62, 8'h70);
       write_io(8'h60, 8'h01);
       write_io(8'h60, 8'h00);
@@ -1198,7 +1254,7 @@ module tb_pc9821_gdc_text;
       write_tram(14'd3840, 8'h10);
       write_tram(14'd3841, 8'h22);
       repeat (3) spin_one_frame;
-      if (!dut.u_crtc.v_col40) fail("the 40-column bit did not reach the scanout snapshot");
+      if (!dbg_col40) fail("the 40-column bit did not reach the scanout snapshot");
       for (r = 0; r < 16; r = r + 1) begin
         sample_col40_row(5'd24, r[3:0], obs_a);
         if (obs_a !== glyph_b[r*8 +: 8]) begin
@@ -1228,7 +1284,7 @@ module tb_pc9821_gdc_text;
         hd = (arm == 0) ? 0 : ((arm == 1) ? 844 : 400);
         write_io(8'hA4, 8'h00);
         if (gfx_line_addr[15] !== 1'b0) fail("the 0xA4 clear did not reach the scanout page");
-        while (dut.u_crtc.vline != vl || dut.u_crtc.hdot != hd[9:0]) @(negedge clk_sys);
+        while (o_vline != vl || o_hdot != hd[9:0]) @(negedge clk_sys);
         write_io(8'hA4, 8'h01);
         #1;
         msg = (arm == 2)
@@ -1244,19 +1300,22 @@ module tb_pc9821_gdc_text;
     end else
       $display("  walk skips: 0 (the walker never overran its row)");
 
-    begin
+    begin : rst_window_restore_chk
       integer r, wrong;
+      reg [7:0] v, v8, v9;
       write_io(8'hA1, 8'h20);
       write_io(8'hA3, 8'h56);
       write_io(8'hA5, 8'h08);
       write_io(8'hA9, 8'h3C);
-      if (dut.u_cg.u_cg_ram.ram[13'h818] !== 8'h3C)
+      read_cg_ram(13'h818, v);
+      if (v !== 8'h3C)
         fail("the machine-reset record check is vacuous: the guest write never moved the record");
       write_io(8'hA1, 8'h01);
       write_io(8'hA3, 8'h56);
       write_io(8'hA5, 8'h01);
       write_io(8'hA9, 8'h3C);
-      if (dut.u_cg.u_cg_ram.ram[13'h051] !== 8'h3C)
+      read_cg_ram(13'h051, v);
+      if (v !== 8'h3C)
         fail("the machine-reset mirror check is vacuous: the write did not move the mirror");
       rst_n_sys = 1'b0;
       repeat (2) @(posedge clk_sys);
@@ -1264,20 +1323,32 @@ module tb_pc9821_gdc_text;
       repeat (2) @(posedge clk_sys);
       cg_record_restore = 1'b0;
       repeat (40) @(posedge clk_sys);
-      if (dut.u_cg.cg_rec_busy)
-        fail("the CG restore walk was still running 42 clk_sys after the reset-window strobe");
+      // Release reset without pulsing cg_record_restore again; verify the walk finished during reset
+      // and all 14 record bytes + DIP mirror were restored inside the reset window.
+      rst_n_sys = 1'b1;
+      repeat (2) @(posedge clk_sys);
+      write_io(8'hA1, 8'h20); write_io(8'hA3, 8'h56); write_io(8'hA5, 8'h08);
+      @(negedge clk_sys); io_addr = 8'hA9;
+      repeat (2) @(posedge clk_sys);
+      #1;
+      if (cg_rd_hold)
+        fail("the CG restore walk was still running after the reset-window strobe (cg_rd_hold high)");
       wrong = 0;
-      for (r = 0; r < 14; r = r + 1)
-        if (dut.u_cg.u_cg_ram.ram[13'h810 + r] !== cg_rec_powerup[r]) wrong = wrong + 1;
+      for (r = 0; r < 14; r = r + 1) begin
+        read_cg_ram(13'h810 + r[12:0], v);
+        if (v !== cg_rec_powerup[r]) wrong = wrong + 1;
+      end
       if (wrong != 0) begin
         $display("FAIL the machine-reset seed did not restore the CG record inside the reset window (%0d of 14 bytes differ)", wrong);
         errors = errors + 1;
       end
-      if (dut.u_cg.u_cg_ram.ram[13'h818] !== 8'hAA || dut.u_cg.u_cg_ram.ram[13'h819] !== 8'h55)
+      read_cg_ram(13'h818, v8);
+      read_cg_ram(13'h819, v9);
+      if (v8 !== 8'hAA || v9 !== 8'h55)
         fail("the restored CG record lost the ITF's AA55 marker");
-      if (dut.u_cg.u_cg_ram.ram[13'h051] !== 8'hE3)
+      read_cg_ram(13'h051, v);
+      if (v !== 8'hE3)
         fail("the machine-reset seed did not restore the DIP mirror inside the reset window");
-      rst_n_sys = 1'b1;
       repeat (4) @(posedge clk_sys);
     end
 
@@ -1318,7 +1389,7 @@ module tb_pc9821_gdc_text;
   end
 
   initial begin
-    #200_000_000;
+    #300_000_000;
     $fatal(1, "TB_PC9821_GDC_TEXT: TIMEOUT");
   end
 

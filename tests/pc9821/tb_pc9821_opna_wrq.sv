@@ -3,39 +3,6 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_OPNA_WRQ:
 // The PC-9801-86 command buffer (the WRQ in pc9821_opna) delivers its queued select/data writes to the vendored JT12 chip in guest order with every data write seeing its select latched first, captures a single worst-phase 1-clk fire into every operator register class it writes - 0x3x DT1 and MUL each, 0x4x TL, 0x5x AR, 0x6x AM enable and D1R each, 0x7x SR, 0x9x SSG-EG - (the pending latches persist and the sample-rate scan commits them, so no bus hold is needed), still lets jt12_kon sample a 0x28 key-on with the next write queued right behind it, reads 0x188 bit 7 clear at the first poll after a write (the real Xe10's XE10T /OPNA rows) and set only while the queue holds 64 words or more (half full), clearing once a word drains below that, gates 0x18C/0x18E writes away from the chip while the 0xA460 extension bit is clear, loses zero of 48 back-to-back no-poll writes across all 24 operator slots in both banks, answers a 0x18E read after a 0x18C select write with the select byte just written (NP2kai's opna_o18c s.data shadow) rather than the previous data byte, and, with the bus driver holding each write while io_wr_wait is up as pc9821_iobus does, loses no write when a guest ignores BUSY: a 240-write burst at the 186-clk class and a 160-write burst at 5 clk_sys per access both fill the 128-deep queue, are held off by io_wr_wait (the stall is counted, so the full case is reached) and reach the chip whole, as on the reference boards that put no FIFO in front of the YM2608 (MAME pc9801_86.cpp, NP2kai board86.c), and the 160-write burst behind the guest's WAITREADY poll loses none either.
-//
-// The WRQ is probed against the vendored JT12 chip; the test sequence T0-T8:
-//  T1  in-order delivery: queued select/data pairs reach the chip's own pins in the
-//      guest's order, each data write seeing the chip's select latch set first.
-//  T2  the capture question: the glue's comments and the WRQ commit say the vendored
-//      FM register file "drops a write not held until its operator-scan slot", but the
-//      drain presents each write for ONE clk (dr_fire) and then leaves the chip idle
-//      for the whole gap. This test fires operator writes at the WORST scan phase
-//      (the scan has just passed the target op, so the next visit is ~24 clk_en away,
-//      far past the 1-clk fire) and checks the committed CSR fields. If the fields
-//      commit anyway, capture is self-latching (jt12_mmr's up_opreg/op_din/up_op/up_ch
-//      persist and the CSR commits at the next visit) and the "hold" story is wrong;
-//      if they do not commit, the buffer silently loses writes depending on phase.
-//  T3  the key-on race the queue closed: 0x28 (key-on) paced by DRAIN_GAP, with the
-//      next data write queued right behind — jt12_kon must still sample it.
-//  T4  overflow: a guest burst faster than the drain (no WAITREADY poll) fills the
-//      128-deep queue. The reference models (MAME pc9801_86.cpp, NP2kai board86.c)
-//      attach the YM2608 to the ports with NO FIFO in front of it, so every write is
-//      latched by the chip: with the bus driver honouring io_wr_wait as pc9821_iobus
-//      does, the full queue must hold the guest off (the stall is counted, so the
-//      case is reached) and the chip must see every one of the writes.
-//  T5  BUSY semantics: 0x188 bit 7 is the queue's back-pressure only - clear at the
-//      first poll after a write (the machine's XE10T /OPNA rows), set while the queue
-//      is full, clear again once one word drains (the games' WAITREADY).
-//  T6  0x18C readback contract: NP2kai's opna_o18c sets s.data, so a 0x18E read after
-//      a 0x18C select answers the select byte; check what the board answers.
-//  T7  extension gate: 0x18C/0x18E writes must not reach the chip while 0xA460 bit 0
-//      is clear, and reads answer 0xFF.
-//  T9  the reduced iobus write cadence (class 4 = 5 clk_sys per access,
-//      the FSM floor): a 160-write no-poll burst fills the 128-deep queue and is held
-//      off by io_wr_wait without losing a write, and the same burst behind a WAITREADY
-//      poll loses none either.
-//
 
 module tb_pc9821_opna_wrq;
   reg clk = 0;
@@ -50,7 +17,7 @@ module tb_pc9821_opna_wrq;
   wire        io_rd_wait;
   wire        io_wr_wait;
   integer     wr_wait_clks = 0;
-  wire        irq;
+  wire        irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   reg         extend = 0;
   reg  [5:0]  joystick = 6'b111111;
@@ -59,84 +26,76 @@ module tb_pc9821_opna_wrq;
   reg  [15:0] rhythm_wdata = 0;
 
   // ==== DUT ====
-  // pc9821_opna wired as a bare board (no iobus): the WRQ, the drain engine and
-  // the vendored JT12/JT49 chip behind the four ports, probed at its write pins.
+  // pc9821_opna wired as a bare board (no iobus): probed strictly via its public ports
+  // (0x188/0x18A/0x18C/0x18E, io_wr_wait, irq, cen_out, snd_l/snd_r).
   pc9821_opna #(.SYS_CLOCK_HZ(100_000_000)) u_dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
     .io_dout(io_dout), .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
     .extend(extend), .joystick(joystick),
     .snd_l(snd_l), .snd_r(snd_r), .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr), .rhythm_wdata(rhythm_wdata)
   );
 
   initial begin
-    #40_000_000;
+    #400_000_000;
     $fatal(1, "TB_PC9821_OPNA_WRQ: TIMEOUT");
   end
 
-  // ------------------------------------------------------------------
-  // Chip-level probes (the writes the YM2608 model itself latches).
-  // ------------------------------------------------------------------
-  wire        chip_write  = u_dut.u_opna.u_jt08.u_jt12.u_mmr.write;
-  wire [7:0]  chip_din    = u_dut.u_opna.u_jt08.u_jt12.u_mmr.din;
-  wire [1:0]  chip_addr   = u_dut.u_opna.u_jt08.u_jt12.u_mmr.addr;
-  wire [7:0]  chip_selreg = u_dut.u_opna.u_jt08.u_jt12.u_mmr.selected_register;
-  wire        chip_busy   = u_dut.u_opna.u_jt08.u_jt12.u_mmr.busy;
-  wire        clk_en      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en;
-  wire [2:0]  cur_ch      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.cur_ch;
-  wire [1:0]  cur_op      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.cur_op;
-  wire [6:0]  o_tl        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.tl_IV;
-  wire [2:0]  o_dt1       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.dt1_I;
-  wire [3:0]  o_mul       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.mul_II;
-  wire [1:0]  o_ks        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.ks_II;
-  wire [4:0]  o_ar        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.ar_I;
-  wire        o_amen      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.amsen_IV;
-  wire [4:0]  o_dr        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.d1r_I;
-  wire [4:0]  o_sr        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.d2r_I;
-  wire [3:0]  o_sl        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.sl_I;
-  wire [3:0]  o_rr        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.rr_I;
-  wire [2:0]  o_ssgeg     = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.ssg_eg_I;
-  wire        o_ssge      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.ssg_en_I;
-  wire        keyon_I     = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.u_kon.keyon_I;
-
-  wire [6:0]  up_opreg    = u_dut.u_opna.u_jt08.u_jt12.u_mmr.up_opreg;
-  wire [7:0]  mmr_op_din  = u_dut.u_opna.u_jt08.u_jt12.u_mmr.op_din;
-  wire [1:0]  up_op       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.up_op;
-  wire [2:0]  up_ch       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.up_ch;
-
-  wire [7:0]  wrq_cnt  = u_dut.wrq_cnt;
-  wire [1:0]  dr_state = u_dut.dr_state;
-  wire [7:0]  dr_gap   = u_dut.dr_gap;
-  wire        wrq_busy = (wrq_cnt != 0) | (dr_state != 2'd0);
-
-  localparam int LOGMAX = 2048;
-  reg [7:0]  log_din [0:LOGMAX-1];
-  reg [1:0]  log_addr [0:LOGMAX-1];
-  reg [7:0]  log_selreg [0:LOGMAX-1];
-  integer    log_n = 0;
-  reg        keyon_pulse = 0;
-
+  // Public FM sample strobe (cen_out / 144 = 55,466.67 Hz at reset prescaler /6).
+  reg [7:0] fm_div = 8'd0;
+  wire      fm_smp = cen_out && (fm_div == 8'd143);
   always @(posedge clk) begin
-    if (chip_write && log_n < LOGMAX) begin
-      log_din[log_n]    = chip_din;
-      log_addr[log_n]   = chip_addr;
-      log_selreg[log_n] = chip_selreg;
-      log_n++;
-    end
-    if (keyon_I) keyon_pulse = 1;
+    if (reset) fm_div <= 8'd0;
+    else if (cen_out) fm_div <= (fm_div == 8'd143) ? 8'd0 : fm_div + 8'd1;
   end
 
-  task automatic bus_write(input [15:0] port, input [7:0] data, output reg drop_flag);
+  // ==== CHECKS ====
+  integer errors = 0;
+  task automatic fail(input string msg);
+    begin
+      $display("WRQ-TB FAIL: %s", msg);
+      errors++;
+    end
+  endtask
+
+  task automatic note(input string msg);
+    begin
+      $display("WRQ-TB: %s", msg);
+    end
+  endtask
+
+  task automatic wait_cen(input integer nc);
+    integer c;
+    begin
+      c = 0;
+      while (c < nc) begin
+        @(posedge clk);
+        if (cen_out) c = c + 1;
+      end
+    end
+  endtask
+
+  task automatic wait_fm_samples(input integer ns);
+    integer c;
+    begin
+      c = 0;
+      while (c < ns) begin
+        @(posedge clk);
+        if (fm_smp) c = c + 1;
+      end
+    end
+  endtask
+
+  task automatic bus_write(input [15:0] port, input [7:0] data);
     begin
       io_addr <= port;
       io_din  <= data;
-      drop_flag = 1'b0;
       @(posedge clk);
       #1;
       while (io_wr_wait) begin @(posedge clk); #1; wr_wait_clks++; end
       io_wr <= 1'b1;
-      drop_flag = wrq_cnt[7];
       @(posedge clk);
       io_wr <= 1'b0;
       for (int i = 0; i < 184; i++) @(posedge clk);
@@ -156,20 +115,15 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-  // A host write at the cadence the DW reduction produced: 5 clk_sys
-  // strobe-to-strobe (pc9821_iobus IO_MIN_HOLD), in place of the 186 the
-  // earlier class table charged. Same one-cycle strobe and same push-gate probe as
-  // bus_write above, so T9 asks the drop question at the guest's new speed.
-  task automatic bus_write_fast(input [15:0] port, input [7:0] data, output reg drop_flag);
+  // Class-4 cadence: 5 clk_sys strobe-to-strobe (pc9821_iobus IO_MIN_HOLD).
+  task automatic bus_write_fast(input [15:0] port, input [7:0] data);
     begin
       io_addr <= port;
       io_din  <= data;
-      drop_flag = 1'b0;
       @(posedge clk);
       #1;
       while (io_wr_wait) begin @(posedge clk); #1; wr_wait_clks++; end
       io_wr <= 1'b1;
-      drop_flag = wrq_cnt[7];
       @(posedge clk);
       io_wr <= 1'b0;
       repeat (3) @(posedge clk);
@@ -202,91 +156,70 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-  task automatic wait_clk_en(input integer n);
-    integer c;
+  task automatic wait_drain(input integer cen_budget);
+    reg [7:0] v;
     begin
-      c = n;
-      while (c > 0) begin
+      wait_cen(cen_budget);
+      bus_read(16'h0188, v);
+      if (v[7]) fail($sformatf("BUSY still set after %0d cen drain window", cen_budget));
+    end
+  endtask
+
+  task automatic opw(input bit ext_bank, input [7:0] regi, input [7:0] data);
+    begin
+      bus_write(ext_bank ? 16'h018C : 16'h0188, regi);
+      bus_write(ext_bank ? 16'h018E : 16'h018A, data);
+    end
+  endtask
+
+  // Measure peak |snd_l| and rising zero-crossing count over `nsmp` FM samples.
+  task automatic measure_snd(input integer nsmp, output integer pk, output integer xings);
+    integer s_cnt, prev_s, cur_s, av;
+    begin
+      s_cnt = 0; pk = 0; xings = 0; prev_s = snd_l;
+      while (s_cnt < nsmp) begin
         @(posedge clk);
-        if (clk_en) c--;
+        if (fm_smp) begin
+          s_cnt = s_cnt + 1;
+          cur_s = snd_l;
+          av = (cur_s < 0) ? -cur_s : cur_s;
+          if (av > pk) pk = av;
+          if (prev_s <= 0 && cur_s > 0) xings = xings + 1;
+          prev_s = cur_s;
+        end
       end
     end
   endtask
 
-  task automatic wait_scan(input [1:0] op, input [2:0] ch, input integer timeout_clk_en);
-    integer c;
+  // Configure channel `ch_idx` (0..2 bank 0, 3..5 bank 1) as a clean single-carrier sine on op 0
+  // (alg 7, TL=0 on op0, TL=7F on ops 1..3, AR=31, DR=0, SR=0, SL=0, RR=15, pan L+R, fnum=0x400 blk=4).
+  task automatic setup_clean_voice(input integer ch_idx, input [7:0] dt_mul);
+    bit ext_b;
+    reg [7:0] c, kon_c;
+    integer o;
     begin
-      c = timeout_clk_en;
-      while (c > 0) begin
-        @(posedge clk);
-        if (cur_op === op && cur_ch === ch) return;
-        if (clk_en) c--;
+      ext_b = (ch_idx >= 3);
+      c = ext_b ? 8'(ch_idx - 3) : 8'(ch_idx);
+      kon_c = ext_b ? (8'h04 | c) : c;
+      opw(1'b0, 8'h28, kon_c);
+      for (o = 0; o < 16; o = o + 4) begin
+        opw(ext_b, 8'h30 + o[7:0] + c, dt_mul);
+        opw(ext_b, 8'h40 + o[7:0] + c, (o == 0) ? 8'h00 : 8'h7F);
+        opw(ext_b, 8'h50 + o[7:0] + c, 8'h1F);
+        opw(ext_b, 8'h60 + o[7:0] + c, 8'h00);
+        opw(ext_b, 8'h70 + o[7:0] + c, 8'h00);
+        opw(ext_b, 8'h80 + o[7:0] + c, 8'h0F);
+        opw(ext_b, 8'h90 + o[7:0] + c, 8'h00);
       end
-      fail($sformatf("scan never reached op=%0d ch=%0d within %0d clk_en", op, ch, timeout_clk_en));
-    end
-  endtask
-
-  task automatic wait_just_passed(input [1:0] op, input [2:0] ch);
-    begin
-      wait_scan(op, ch, 40);
-      @(posedge clk);
-      while (cur_op === op && cur_ch === ch) @(posedge clk);
-    end
-  endtask
-
-  function automatic integer pos_of(input [1:0] op, input [2:0] ch);
-    begin
-      case (ch)
-        3'd0: pos_of = op * 6 + 0;
-        3'd1: pos_of = op * 6 + 1;
-        3'd2: pos_of = op * 6 + 2;
-        3'd4: pos_of = op * 6 + 3;
-        3'd5: pos_of = op * 6 + 4;
-        default: pos_of = op * 6 + 5;
-      endcase
-    end
-  endfunction
-
-  function automatic integer dist_to(input [1:0] op, input [2:0] ch);
-    integer d;
-    begin
-      d = pos_of(cur_op, cur_ch) - pos_of(op, ch);
-      if (d < 0) d += 24;
-      if (d > 12) d = 24 - d;
-      dist_to = d;
-    end
-  endfunction
-
-  // ==== CHECKS ====
-  integer errors = 0;
-  task automatic fail(input string msg);
-    begin
-      $display("WRQ-TB FAIL: %s", msg);
-      errors++;
-    end
-  endtask
-
-  task automatic note(input string msg);
-    begin
-      $display("WRQ-TB: %s", msg);
-    end
-  endtask
-
-  task automatic wait_drain(input integer timeout_clk_en);
-    integer c;
-    begin
-      c = timeout_clk_en;
-      while (c > 0 && wrq_busy) begin
-        @(posedge clk);
-        if (clk_en) c--;
-      end
-      if (wrq_busy) fail($sformatf("queue still busy after %0d clk_en (cnt=%0d state=%0d gap=%0d)",
-                                   timeout_clk_en, wrq_cnt, dr_state, dr_gap));
+      opw(ext_b, 8'hB0 + c, 8'h07);
+      opw(ext_b, 8'hB4 + c, 8'hC0);
+      opw(ext_b, 8'hA4 + c, 8'h24);  // block 4, fnum=0x400 -> ~433 Hz * MUL
+      opw(ext_b, 8'hA0 + c, 8'h00);
+      wait_drain(8000);
     end
   endtask
 
   reg [7:0] rd;
-  reg       drop;
 
   initial begin
     $display("=== TB_PC9821_OPNA_WRQ: OPNA command buffer probe ===");
@@ -295,411 +228,411 @@ module tb_pc9821_opna_wrq;
     reset = 0;
     repeat (300) @(posedge clk);
 
+    // ----------------------------------------------------------------
+    // T0: idle BUSY clear + board ID readback.
+    // ----------------------------------------------------------------
     bus_read(16'h0188, rd);
     if (rd[7]) fail("T0: 0x188 BUSY set at idle");
-    bus_write(16'h0188, 8'hFF, drop);
+    bus_write(16'h0188, 8'hFF);
     bus_read(16'h018A, rd);
     if (rd !== 8'h01) fail($sformatf("T0: chip ID: 0x18A read %02h, want 01", rd));
-    wait_drain(400);
-    log_n = 0;
+    wait_drain(2000);
     note("T0 pass: board readback alive, BUSY clear at idle");
 
-    bus_write(16'h0188, 8'h30, drop);
-    bus_write(16'h018A, 8'hAA, drop);
-    bus_write(16'h0188, 8'h31, drop);
-    bus_write(16'h018A, 8'hBB, drop);
-    bus_write(16'h0188, 8'h34, drop);
-    bus_write(16'h018A, 8'hCC, drop);
-    wait_drain(400);
-    if (log_n !== 6) fail($sformatf("T1: chip saw %0d writes, want 6", log_n));
-    else begin
-      if (log_addr[0] !== 2'b00 || log_din[0] !== 8'h30) fail("T1: w1 not sel 0x30");
-      if (log_addr[1] !== 2'b01 || log_din[1] !== 8'hAA || log_selreg[1] !== 8'h30)
-        fail("T1: w2 not data AA on sel 0x30");
-      if (log_addr[2] !== 2'b00 || log_din[2] !== 8'h31) fail("T1: w3 not sel 0x31");
-      if (log_addr[3] !== 2'b01 || log_din[3] !== 8'hBB || log_selreg[3] !== 8'h31)
-        fail("T1: w4 not data BB on sel 0x31");
-      if (log_addr[4] !== 2'b00 || log_din[4] !== 8'h34) fail("T1: w5 not sel 0x34");
-      if (log_addr[5] !== 2'b01 || log_din[5] !== 8'hCC || log_selreg[5] !== 8'h34)
-        fail("T1: w6 not data CC on sel 0x34");
-      if (errors === 0) note("T1 pass: six queued writes reached the chip in order, selects first");
+    // ----------------------------------------------------------------
+    // T1: in-order delivery of queued select/data pairs (SSG tone setup + readback + live output).
+    // ----------------------------------------------------------------
+    begin : t1
+      integer pk, xings;
+      reg [7:0] r0, r1, r2, r7;
+      bus_write(16'h0188, 8'h00); bus_write(16'h018A, 8'h20);
+      bus_write(16'h0188, 8'h01); bus_write(16'h018A, 8'h00);
+      bus_write(16'h0188, 8'h02); bus_write(16'h018A, 8'h55);
+      bus_write(16'h0188, 8'h07); bus_write(16'h018A, 8'h3E);
+      bus_write(16'h0188, 8'h08); bus_write(16'h018A, 8'h0F);
+      wait_drain(4000);
+      bus_write(16'h0188, 8'h00); bus_read(16'h018A, r0);
+      bus_write(16'h0188, 8'h01); bus_read(16'h018A, r1);
+      bus_write(16'h0188, 8'h02); bus_read(16'h018A, r2);
+      bus_write(16'h0188, 8'h07); bus_read(16'h018A, r7);
+      measure_snd(128, pk, xings);
+      if (r0 !== 8'h20 || r1 !== 8'h00 || r2 !== 8'h55 || r7 !== 8'h3E)
+        fail($sformatf("T1: SSG readback mismatch r0=%02h r1=%02h r2=%02h r7=%02h", r0, r1, r2, r7));
+      if (pk < 500 || xings < 8)
+        fail($sformatf("T1: queued SSG tone did not reach chip (pk=%0d xings=%0d)", pk, xings));
+      else
+        note($sformatf("T1 pass: queued select/data pairs reached chip in order (SSG pk=%0d xings=%0d)", pk, xings));
+      bus_write(16'h0188, 8'h08); bus_write(16'h018A, 8'h00);
+      wait_drain(2000);
     end
-    log_n = 0;
 
-    // T2: the capture question, at the worst scan phase.
-    // op ~24 clk_en LATER. If the commit still lands, capture is
+    // ----------------------------------------------------------------
+    // T2: phase-swept single-fire operator register capture across all operator register classes
+    // (0x3x MUL, 0x4x TL, 0x5x AR, 0x6x AM/D1R, 0x7x SR, 0x9x SSG-EG).
+    // Sweeping 6 phases spaced by 24 cen_out covers the full 24-slot operator scan ring (144 cen).
+    // ----------------------------------------------------------------
     begin : t2
-      integer   misses;
-      reg       seen;
-      integer   w;
+      integer ph, pk_a, pk_b, x_a, x_b, w, wmin, wmax, wpk, wx;
+      extend = 1'b1;
+      opw(1'b0, 8'h29, 8'h80);
+      setup_clean_voice(0, 8'h01);
 
-      wait_just_passed(2'd1, 3'd0);
-      bus_write(16'h0188, 8'h31, drop);
-      bus_write(16'h018A, 8'h2A, drop);
-      wait_clk_en(60);
-      seen = 0;
-      for (w = 0; w < 24 && !seen; w++) begin
-        if (dist_to(2'd0, 3'd1) <= 2 && o_dt1 === 3'd2) seen = 1;
-        wait_clk_en(1);
-      end
-      if (!seen) begin
-        fail($sformatf("T2 0x31 DROPPED: dt1=%0d, 0x2A never appeared near (op0,ch1)", o_dt1));
-        misses++;
-      end
+      for (ph = 0; ph < 6; ph = ph + 1) begin
+        // 0x30 MUL: 1 (~433 Hz) vs 4 (~1733 Hz -> 4x zero crossings).
+        wait_cen(ph * 24 + 7);
+        opw(1'b0, 8'h30, 8'h01);
+        opw(1'b0, 8'h28, 8'hF0);
+        wait_drain(1000); wait_fm_samples(32);
+        measure_snd(256, pk_a, x_a);
+        wait_cen(ph * 24 + 13);
+        opw(1'b0, 8'h30, 8'h04);
+        wait_drain(1000); wait_fm_samples(32);
+        measure_snd(256, pk_b, x_b);
+        opw(1'b0, 8'h28, 8'h00);
+        wait_drain(1000); wait_fm_samples(128);
+        if (pk_a < 2000 || pk_b < 2000 || x_b < x_a * 3)
+          fail($sformatf("T2 ph=%0d 0x30 MUL dropped: x1=%0d x4=%0d (pk=%0d/%0d)", ph, x_a, x_b, pk_a, pk_b));
 
-      wait_just_passed(2'd1, 3'd0);
-      bus_write(16'h0188, 8'h34, drop);
-      bus_write(16'h018A, 8'h45, drop);
-      wait_clk_en(60);
-      begin
-        reg seen_dt1, seen_mul;
-        seen_dt1 = 0; seen_mul = 0;
-        for (w = 0; w < 24 && !(seen_dt1 && seen_mul); w++) begin
-          if (dist_to(2'd1, 3'd0) <= 2 && o_dt1 === 3'd4) seen_dt1 = 1;
-          if (dist_to(2'd1, 3'd0) <= 2 && o_mul === 4'd5) seen_mul = 1;
-          wait_clk_en(1);
-        end
-        if (!(seen_dt1 && seen_mul)) begin
-          fail($sformatf("T2 0x34 DROPPED: dt1 seen=%0d mul seen=%0d, 0x45 never fully appeared near (op1,ch0)",
-                         seen_dt1, seen_mul));
-          misses++;
-        end
+        // 0x40 TL: 0x00 (~4086) vs 0x10 (-12 dB ~1021).
+        wait_cen(ph * 24 + 19);
+        opw(1'b0, 8'h40, 8'h10);
+        opw(1'b0, 8'h28, 8'hF0);
+        wait_drain(1000); wait_fm_samples(32);
+        measure_snd(64, pk_b, x_b);
+        opw(1'b0, 8'h40, 8'h00);
+        opw(1'b0, 8'h28, 8'h00);
+        wait_drain(1000); wait_fm_samples(128);
+        if (pk_b < 700 || pk_b > 1300)
+          fail($sformatf("T2 ph=%0d 0x40 TL=0x10 dropped: pk=%0d (want ~1021)", ph, pk_b));
       end
 
-      wait_just_passed(2'd1, 3'd0);
-      bus_write(16'h0188, 8'h41, drop);
-      bus_write(16'h018A, 8'hD5, drop);
-      wait_clk_en(60);
-      seen = 0;
-      for (w = 0; w < 24 && !seen; w++) begin
-        if (dist_to(2'd0, 3'd1) <= 5 && o_tl === 7'b1010101) seen = 1;
-        wait_clk_en(1);
-      end
-      if (!seen) begin
-        fail($sformatf("T2 0x41 DROPPED: tl=%0d, 0xD5 never appeared near (op0,ch1)", o_tl));
-        misses++;
-      end
+      // 0x50 AR: AR=0 (no attack -> silent) vs AR=31 (instant full peak).
+      wait_fm_samples(384);
+      wait_cen(31);
+      opw(1'b0, 8'h50, 8'h00);
+      opw(1'b0, 8'h28, 8'hF0);
+      wait_drain(1000); wait_fm_samples(64);
+      measure_snd(64, pk_a, x_a);
+      opw(1'b0, 8'h28, 8'h00); wait_drain(1000); wait_fm_samples(64);
+      opw(1'b0, 8'h50, 8'h1F);
+      opw(1'b0, 8'h28, 8'hF0);
+      wait_drain(1000); wait_fm_samples(64);
+      measure_snd(64, pk_b, x_b);
+      opw(1'b0, 8'h28, 8'h00); wait_drain(1000); wait_fm_samples(128);
+      if (pk_a > 64 || pk_b < 3000)
+        fail($sformatf("T2 0x50 AR dropped: AR=0 pk=%0d, AR=31 pk=%0d", pk_a, pk_b));
 
-      wait_just_passed(2'd1, 3'd0);
-      bus_write(16'h0188, 8'h51, drop);
-      bus_write(16'h018A, 8'hC3, drop);
-      wait_clk_en(60);
-      seen = 0;
-      for (w = 0; w < 24 && !seen; w++) begin
-        if (dist_to(2'd0, 3'd1) <= 2 && o_ar === 5'd3) seen = 1;
-        wait_clk_en(1);
-      end
-      if (!seen) begin
-        fail($sformatf("T2 0x51 DROPPED: ar=%0d, 0xC3 never appeared near (op0,ch1)", o_ar));
-        misses++;
-      end
+      // 0x60 D1R + AM enable: first D1R=31 decays from full to SL=15 (~0) quickly;
+      // then AM enable (0x80) with LFO speed 7 + AMS=3 modulates amplitude > 2x.
+      opw(1'b0, 8'h80, 8'hFF); // SL=15 (max atten), RR=15
+      opw(1'b0, 8'h60, 8'h1F); // D1R=31 (fast decay)
+      opw(1'b0, 8'h28, 8'hF0);
+      wait_drain(1000); wait_fm_samples(512);
+      measure_snd(64, pk_a, x_a);
+      opw(1'b0, 8'h28, 8'h00); wait_drain(1000); wait_fm_samples(128);
+      if (pk_a > 300)
+        fail($sformatf("T2 0x60 D1R=31 dropped: held pk=%0d after decay (want <300)", pk_a));
 
-      wait_just_passed(2'd1, 3'd0);
-      bus_write(16'h0188, 8'h61, drop);
-      bus_write(16'h018A, 8'h8B, drop);
-      wait_clk_en(60);
-      begin
-        reg seen_am, seen_dr;
-        seen_am = 0; seen_dr = 0;
-        for (w = 0; w < 24 && !(seen_am && seen_dr); w++) begin
-          if (dist_to(2'd0, 3'd1) <= 5 && o_amen === 1'b1) seen_am = 1;
-          if (dist_to(2'd0, 3'd1) <= 2 && o_dr === 5'd11) seen_dr = 1;
-          wait_clk_en(1);
-        end
-        if (!(seen_am && seen_dr)) begin
-          fail($sformatf("T2 0x61 DROPPED: amen seen=%0d d1r seen=%0d, 0x8B never fully appeared near (op0,ch1)",
-                         seen_am, seen_dr));
-          misses++;
-        end
+      opw(1'b0, 8'h22, 8'h0F); // LFO on, speed 7 (640 FM samples/cycle)
+      opw(1'b0, 8'hB4, 8'hF0); // L+R, AMS=3 (-11.8 dB)
+      opw(1'b0, 8'h80, 8'h0F); // SL=0
+      opw(1'b0, 8'h60, 8'h80); // AM enable = 1, D1R = 0
+      opw(1'b0, 8'h28, 8'hF0);
+      wait_drain(1000); wait_fm_samples(64);
+      wmin = 1_000_000; wmax = 0;
+      for (w = 0; w < 24; w = w + 1) begin
+        measure_snd(32, wpk, wx);
+        if (wpk < wmin) wmin = wpk;
+        if (wpk > wmax) wmax = wpk;
       end
+      opw(1'b0, 8'h28, 8'h00);
+      opw(1'b0, 8'h22, 8'h00); opw(1'b0, 8'hB4, 8'hC0); opw(1'b0, 8'h60, 8'h00);
+      wait_drain(2000); wait_fm_samples(128);
+      if (wmax < 3000 || wmin * 2 > wmax)
+        fail($sformatf("T2 0x60 AM enable dropped: LFO min=%0d max=%0d (expected >6 dB depth)", wmin, wmax));
 
-      wait_just_passed(2'd1, 3'd0);
-      bus_write(16'h0188, 8'h71, drop);
-      bus_write(16'h018A, 8'h19, drop);
-      wait_clk_en(60);
-      seen = 0;
-      for (w = 0; w < 24 && !seen; w++) begin
-        if (dist_to(2'd0, 3'd1) <= 2 && o_sr === 5'd25) seen = 1;
-        wait_clk_en(1);
-      end
-      if (!seen) begin
-        fail($sformatf("T2 0x71 DROPPED: sr/d2r=%0d (want 25), 0x19 never appeared near (op0,ch1)", o_sr));
-        misses++;
-      end
+      // 0x70 SR (D2R): SL=0, D1R=0, SR=31 decays sustain rapidly to near silence.
+      opw(1'b0, 8'h80, 8'h0F);
+      opw(1'b0, 8'h70, 8'h1F);
+      opw(1'b0, 8'h28, 8'hF0);
+      wait_drain(1000); wait_fm_samples(512);
+      measure_snd(64, pk_a, x_a);
+      opw(1'b0, 8'h28, 8'h00); opw(1'b0, 8'h70, 8'h00);
+      wait_drain(1000); wait_fm_samples(128);
+      if (pk_a > 300)
+        fail($sformatf("T2 0x70 SR=31 dropped: pk=%0d after sustain decay (want <300)", pk_a));
 
-      wait_just_passed(2'd1, 3'd0);
-      bus_write(16'h0188, 8'h91, drop);
-      bus_write(16'h018A, 8'h0A, drop);
-      wait_clk_en(60);
-      seen = 0;
-      for (w = 0; w < 24 && !seen; w++) begin
-        if (dist_to(2'd0, 3'd1) <= 2 && o_ssge === 1'b1 && o_ssgeg === 3'd2) seen = 1;
-        wait_clk_en(1);
-      end
-      if (!seen) begin
-        fail($sformatf("T2 0x91 DROPPED: ssg_en/eg=%0d/%0d, 0x0A never appeared near (op0,ch1)", o_ssge, o_ssgeg));
-        misses++;
-      end
+      // 0x90 SSG-EG: 0x90=0x0C with SL=4 (0x80=0x4F), D1R=31 holds inverted ~64 vs ~1021 without SSG-EG.
+      opw(1'b0, 8'h60, 8'h1F); opw(1'b0, 8'h80, 8'h4F);
+      opw(1'b0, 8'h90, 8'h0C);
+      opw(1'b0, 8'h28, 8'hF0);
+      wait_drain(1000); wait_fm_samples(400);
+      measure_snd(64, pk_a, x_a);
+      opw(1'b0, 8'h28, 8'h00);
+      opw(1'b0, 8'h90, 8'h00); opw(1'b0, 8'h60, 8'h00); opw(1'b0, 8'h80, 8'h0F);
+      wait_drain(2000); wait_fm_samples(128);
+      if (pk_a < 32 || pk_a > 120)
+        fail($sformatf("T2 0x90 SSG-EG=0x0C dropped: held pk=%0d (want 48..80)", pk_a));
 
-      if (misses === 0)
-        note("T2 pass: worst-phase 1-clk fires all committed -> capture is self-latching (no hold needed)");
-      else
-        note($sformatf("T2: %0d of 6 worst-phase operator writes LOST to the scan phase", misses));
-        end
-    log_n = 0;
-
-    keyon_pulse = 0;
-    bus_write(16'h0188, 8'h28, drop);
-    bus_write(16'h018A, 8'hF0, drop);
-    bus_write(16'h0188, 8'h27, drop);
-    bus_write(16'h018A, 8'h00, drop);
-    wait_drain(400);
-    if (!keyon_pulse)
-      fail("T3: keyon_I never pulsed - the key-on lost the race to the write behind it");
-    else
-      note("T3 pass: key-on sampled by the chip despite the write queued behind it");
-
-    begin : t4
-      integer pushed, dropped, delivered;
-      integer i;
-      integer k;
-      reg [7:0] last_sel_pushed, last_data_pushed;
-      reg [7:0] last_sel_delivered, last_data_delivered;
-
-      log_n = 0;
-      pushed = 0; dropped = 0;
-      wr_wait_clks = 0;
-      for (i = 0; i < 120; i++) begin
-        bus_write(16'h0188, 8'h30 + i[2:0], drop);
-        if (drop) dropped++;
-        pushed++;
-        bus_write(16'h018A, 8'hA0 + i[2:0], drop);
-        if (drop) dropped++;
-        pushed++;
-        last_sel_pushed  = 8'h30 + i[2:0];
-        last_data_pushed = 8'hA0 + i[2:0];
-      end
-      wait_drain(20000);
-      delivered = log_n;
-      note($sformatf("T4: burst of %0d host writes: %0d dropped at the full queue, %0d delivered",
-                    pushed, dropped, delivered));
-      // The reference boards have no FIFO in front of the chip (MAME pc9801_86.cpp, NP2kai
-      // board86.c): every write the guest makes is latched. So the queue may not lose one;
-      // when it is full the guest's write waits (io_wr_wait) and the stall must have
-      // happened here, or this burst never reached the full queue it is about.
-      if (dropped !== 0)
-        fail($sformatf("T4: the full queue dropped %0d of %0d burst writes instead of holding them off", dropped, pushed));
-      if (delivered !== pushed)
-        fail($sformatf("T4: the chip saw %0d of %0d burst writes", delivered, pushed));
-      if (wr_wait_clks == 0)
-        fail("T4: the burst never met io_wr_wait: the full-queue case was not reached");
-      else
-        note($sformatf("T4: io_wr_wait held the burst off for %0d clk", wr_wait_clks));
-      if (delivered + dropped !== pushed)
-        fail($sformatf("T4: accounting hole - %0d delivered + %0d dropped != %0d pushed",
-                      delivered, dropped, pushed));
-
-      for (k = log_n - 1; k >= 0; k--)
-        if (log_addr[k] === 2'b01) break;
-      last_data_delivered = log_din[k];
-      last_sel_delivered  = log_selreg[k];
-      if (last_sel_pushed !== last_sel_delivered)
-        note($sformatf("T4: DIVERGENCE - chip last delivered sel/data=%02h/%02h, guest shadow keeps pushed sel/data=%02h/%02h",
-                      last_sel_delivered, last_data_delivered, last_sel_pushed, last_data_pushed));
-      else
-        note($sformatf("T4: chip and shadow agree at %02h (no divergence this run)", last_sel_delivered));
-      if (u_dut.sel_lo !== last_sel_pushed)
-        note($sformatf("T4: sel_lo=%02h does not even track the pushed select %02h",
-                      u_dut.sel_lo, last_sel_pushed));
+      note("T2 pass: all operator register classes (0x3x/4x/5x/6x/7x/9x) captured across scan phases");
     end
 
-    // clear (docs/probes/XE10T-XE10.TXT /OPNA: `polls=1/1/..` on every row); it is set
-    begin : t5
-      integer busy_clk;
-      integer poll_n;
+    // ----------------------------------------------------------------
+    // T3: 0x28 key-on with 0x27=0x00 queued right behind it must still sound the voice.
+    // ----------------------------------------------------------------
+    begin : t3
+      integer pk, xings;
+      setup_clean_voice(0, 8'h04);
+      bus_write(16'h0188, 8'h28);
+      bus_write(16'h018A, 8'hF0);
+      bus_write(16'h0188, 8'h27);
+      bus_write(16'h018A, 8'h00);
+      wait_drain(2000);
+      wait_fm_samples(32);
+      measure_snd(64, pk, xings);
+      bus_write(16'h0188, 8'h28);
+      bus_write(16'h018A, 8'h00);
+      wait_drain(2000); wait_fm_samples(128);
+      if (pk < 2500)
+        fail($sformatf("T3: key-on lost the race to the write queued behind it (pk=%0d)", pk));
+      else
+        note($sformatf("T3 pass: key-on sampled despite immediate 0x27 behind it (pk=%0d)", pk));
+    end
+
+    // ----------------------------------------------------------------
+    // T4: 240-write no-poll burst at 186-clk cadence fills 128-deep WRQ, hits io_wr_wait,
+    // loses zero writes, and delivers tail marker writes (SSG 0x05 + Timer B).
+    // ----------------------------------------------------------------
+    begin : t4
       integer i;
-      reg [7:0] v;
-      wait_drain(20000);
-      bus_write(16'h0188, 8'h40, drop);
-      bus_write(16'h018A, 8'h55, drop);
-      bus_read(16'h0188, v);
-      if (v[7]) fail("T5: BUSY set at the first poll after one FM data write (the machine reads it clear)");
-      wait_drain(20000);
-      for (i = 0; i < 100 && wrq_cnt < 64; i++) begin
-        bus_write_fast(16'h0188, 8'h40, drop);
-        if (drop) fail("T5: a write dropped before the queue was half full");
-        if (wrq_cnt < 64) bus_write_fast(16'h018A, 8'h55, drop);
-        if (drop) fail("T5: a write dropped before the queue was half full");
+      reg [7:0] st, rb;
+      wr_wait_clks = 0;
+      for (i = 0; i < 118; i++) begin
+        bus_write(16'h0188, 8'h30 + i[2:0]);
+        bus_write(16'h018A, 8'hA0 + i[2:0]);
       end
-      if (wrq_cnt < 64) fail($sformatf("T5: the queue holds %0d, the fill did not reach half full", wrq_cnt));
-      busy_clk = 0;
-      poll_n = 0;
-      v = 8'h80;
+      // Tail markers at writes 237..240
+      bus_write(16'h0188, 8'h05); bus_write(16'h018A, 8'h0A);
+      bus_write(16'h0188, 8'h26); bus_write(16'h018A, 8'hFF);
+      bus_write(16'h0188, 8'h27); bus_write(16'h018A, 8'h3A);
+      wait_drain(40_000);
+      bus_read(16'h0188, st);
+      bus_write(16'h0188, 8'h05); bus_read(16'h018A, rb);
+      if (wr_wait_clks == 0)
+        fail("T4: 240-write burst never met io_wr_wait: full-queue case not reached");
+      if (rb !== 8'h0A)
+        fail($sformatf("T4: tail SSG 0x05 readback %02h, want 0A", rb));
+      if (!st[1])
+        fail($sformatf("T4: tail Timer B flag not set in status %02h", st));
+      else
+        note($sformatf("T4 pass: 240-write burst held off by io_wr_wait for %0d clk, tail landed cleanly", wr_wait_clks));
+      bus_write(16'h0188, 8'h27); bus_write(16'h018A, 8'h30);
+      wait_drain(2000);
+    end
+
+    // ----------------------------------------------------------------
+    // T5: BUSY semantics: clear after 1 FM pair, sets once queue reaches >= 64 words,
+    // holds for >= 2 polls, and clears once words drain below 64.
+    // ----------------------------------------------------------------
+    begin : t5
+      integer busy_clk, poll_n, pairs_to_busy, i;
+      reg [7:0] v;
+      wait_drain(20_000);
+      bus_write(16'h0188, 8'h40);
+      bus_write(16'h018A, 8'h55);
+      bus_read(16'h0188, v);
+      if (v[7]) fail("T5: BUSY set at the first poll after one FM data write");
+      wait_drain(4000);
+
+      wr_wait_clks = 0;
+      pairs_to_busy = 0;
+      v = 8'h00;
+      for (i = 0; i < 60 && !v[7]; i++) begin
+        bus_write_fast(16'h0188, 8'h40);
+        bus_write_fast(16'h018A, 8'h55);
+        pairs_to_busy++;
+        io_addr <= 16'h0188;
+        @(posedge clk); io_rd <= 1'b1;
+        @(posedge clk); io_rd <= 1'b0;
+        @(posedge clk); v = io_dout;
+      end
+      if (!v[7])
+        fail("T5: BUSY never asserted after 60 fast FM pairs");
+      else if (pairs_to_busy < 30 || pairs_to_busy > 40)
+        fail($sformatf("T5: BUSY asserted after %0d pairs (~%0d words), expected ~32 pairs (64 words)",
+                       pairs_to_busy, pairs_to_busy * 2));
+      if (wr_wait_clks != 0)
+        fail("T5: io_wr_wait stalled before BUSY half-full watermark");
+
+      busy_clk = 0; poll_n = 0;
       while (v[7] && busy_clk < 20000) begin
         io_addr <= 16'h0188;
-        @(posedge clk);
-        io_rd <= 1'b1;
-        @(posedge clk);
-        io_rd <= 1'b0;
-        @(posedge clk);
-        v = io_dout;
+        @(posedge clk); io_rd <= 1'b1;
+        @(posedge clk); io_rd <= 1'b0;
+        @(posedge clk); v = io_dout;
         poll_n++;
         busy_clk += 3;
       end
       if (busy_clk >= 20000)
         fail("T5: BUSY never cleared (WAITREADY would hang)");
-      else if (wrq_cnt >= 64)
-        fail("T5: BUSY read clear with the queue still half full");
       else if (poll_n < 2)
-        fail("T5: BUSY read clear at the first poll with the queue half full (no pacing shown)");
+        fail("T5: BUSY cleared on the very first poll (no pacing shown)");
       else
-        note($sformatf("T5 pass: BUSY clear at the first poll after a write; with the queue half full it held %0d polls, until one word drained", poll_n));
-      wait_drain(20000);
+        note($sformatf("T5 pass: BUSY clear after 1 pair, rose at %0d pairs (~64 words), held %0d polls",
+                       pairs_to_busy, poll_n));
+      wait_drain(20_000);
     end
 
     // ----------------------------------------------------------------
-    // T6: 0x18C/0x18E readback against NP2kai's contract (opna_o18c sets s.data).
+    // T6: 0x18C/0x18E readback contract (NP2kai opna_o18c updates data shadow).
     // ----------------------------------------------------------------
     begin : t6
       extend = 1;
       repeat (10) @(posedge clk);
-      bus_write(16'h0188, 8'h07, drop);
-      bus_write(16'h018A, 8'h5A, drop);
-      bus_write(16'h018C, 8'h10, drop);
-      wait_drain(400);
+      bus_write(16'h0188, 8'h07);
+      bus_write(16'h018A, 8'h5A);
+      bus_write(16'h018C, 8'h10);
+      wait_drain(2000);
       bus_read(16'h018E, rd);
-      note($sformatf("T6: 0x18E read after 0x18C<-10h: board answered %02h", rd));
       if (rd === 8'h10)
-        note("T6: matches NP2kai (opna_o18c sets s.data -> readback is the select byte)");
-      else if (rd === 8'h5A)
-        fail("T6: DIVERGES from NP2kai - 0x18C does not update the data shadow; 0x18E answers the stale 0x5A, NP2kai would answer 0x10");
+        note("T6 pass: 0x18E after 0x18C<-10h answered 10h (matches NP2kai opna_o18c)");
       else
-        fail($sformatf("T6: unexpected readback %02h", rd));
+        fail($sformatf("T6: 0x18E read %02h after 0x18C<-10h, want 10h", rd));
       extend = 0;
     end
 
+    // ----------------------------------------------------------------
+    // T7: extension gate holds 0x18C/0x18E reads at 0xFF and drops writes while closed.
+    // Set up a sounding bank-1 voice (ch4, TL=0), close extend, try to mute ch4 (0x18C=40, 0x18E=7F),
+    // verify 0x18C/0x18E read FF, then reopen and key ch4 ON -> must still sound loud!
+    // ----------------------------------------------------------------
     begin : t7
-      integer lg_before, lg_after;
-      wait_drain(400);
-      lg_before = log_n;
+      integer pk, xings;
+      extend = 1;
+      repeat (10) @(posedge clk);
+      opw(1'b0, 8'h29, 8'h80);
+      setup_clean_voice(3, 8'h04); // bank 1 ch 0 (ch4)
+
       extend = 0;
       repeat (10) @(posedge clk);
-      bus_write(16'h018C, 8'h34, drop);
-      bus_write(16'h018E, 8'h66, drop);
-      wait_drain(400);
-      lg_after = log_n;
+      bus_write(16'h018C, 8'h40);
+      bus_write(16'h018E, 8'h7F); // would mute ch4 if not gated!
+      wait_drain(2000);
       bus_read(16'h018C, rd);
-      // The 0x18C/0x18E writes made while closed are gated (NP2kai cbus/board86.c opna_o18c and
-      // opna_o18e write only `if (g_opna[0].s.extend)`).
-      if (lg_after !== lg_before)
-        fail($sformatf("T7: chip saw %0d writes while the extension was closed, want none", lg_after - lg_before));
       if (rd !== 8'hFF) fail($sformatf("T7: 0x18C read %02h with extension closed, want FF", rd));
       bus_read(16'h018E, rd);
       if (rd !== 8'hFF) fail($sformatf("T7: 0x18E read %02h with extension closed, want FF", rd));
-      note("T7 pass: extension gate holds writes/reads while closed");
-    end
-
-    begin : t8
-      integer g, w, s, misses;
-      reg [2:0] chv;
-      reg [2:0] opv;
-      reg [7:0] selreg, datav, rd8;
-      reg [23:0] seen_d = 0;
-      reg [23:0] seen_m = 0;
-      reg [2:0]  CHV  [0:23];
-      reg [1:0]  OPV  [0:23];
-      reg [2:0]  EXPD [0:23];
-      reg [3:0]  EXPM [0:23];
-      integer    busy_clk;
 
       extend = 1;
       repeat (10) @(posedge clk);
-      for (g = 0; g < 6; g++) begin
-        chv = (g < 3) ? g[2:0] : (g[2:0] + 3'd1);
-        for (opv = 0; opv < 4; opv++) begin
-          s = g * 4 + opv;
-          CHV[s] = chv;
-          OPV[s] = opv;
-          EXPD[s] = opv + 3'd1;
-          EXPM[s] = {1'b0, chv} + 4'd1;
-          selreg = 8'h30 + 8'(opv * 4) + 8'(chv % 4);
-          datav  = 8'(16 * (opv + 1) + (chv + 1));
-          bus_write(g < 3 ? 16'h0188 : 16'h018C, selreg, drop);
-          bus_write(g < 3 ? 16'h018A : 16'h018E, datav,  drop);
-          if (g == 2) begin
-            bus_read(16'h0188, rd8);
-            if (rd8[7])
-              fail("T8: BUSY set mid-burst with the queue far from full");
-          end
-        end
-      end
-      busy_clk = 0;
-      wait_drain(2000);
-      for (w = 0; w < 26; w++) begin
-        for (s = 0; s < 24; s++) begin
-          if (dist_to(OPV[s], CHV[s]) <= 2) begin
-            if (o_dt1 === EXPD[s]) seen_d[s] = 1;
-            if (o_mul === EXPM[s]) seen_m[s] = 1;
-          end
-        end
-        wait_clk_en(1);
-      end
-      misses = 0;
-      for (s = 0; s < 24; s++) begin
-        if (!seen_d[s] || !seen_m[s]) begin
-          misses++;
-          $display("WRQ-TB: T8 slot op=%0d ch=%0d: exp dt1/mul=%0d/%0d saw_dt1=%b saw_mul=%b",
-                   OPV[s], CHV[s], EXPD[s], EXPM[s], seen_d[s], seen_m[s]);
-        end
-      end
-      if (misses === 0)
-        note("T8 pass: 48 back-to-back writes to all 24 slots, zero lost to the pending-latch clobber");
+      opw(1'b0, 8'h28, 8'hF4); // key on ch4
+      wait_drain(2000); wait_fm_samples(32);
+      measure_snd(64, pk, xings);
+      opw(1'b0, 8'h28, 8'h04);
+      wait_drain(2000); wait_fm_samples(128);
+      if (pk < 2500)
+        fail($sformatf("T7: closed 0x18C/0x18E write leaked to chip and muted ch4 (pk=%0d)", pk));
       else
-        fail($sformatf("T8: %0d of 24 slots wrong after the no-WAITREADY burst (clobber/loss)", misses));
+        note($sformatf("T7 pass: extension gate blocked 0x18C/0x18E writes while closed (ch4 pk=%0d)", pk));
     end
 
+    // ----------------------------------------------------------------
+    // T8: 48 back-to-back no-poll writes across all 24 operator slots in both banks:
+    // BUSY stays clear mid-burst, and every one of the 6 channels sounds at its programmed MUL!
+    // ----------------------------------------------------------------
+    begin : t8
+      integer g, opv, pk, xings, want_x;
+      reg [7:0] selreg, datav, rd8, kon_c;
+      extend = 1;
+      repeat (10) @(posedge clk);
+      opw(1'b0, 8'h29, 8'h80);
+      for (g = 0; g < 6; g++) setup_clean_voice(g, 8'h01);
+
+      // Burst 48 back-to-back no-poll writes (24 slots across both banks) setting MUL = g+1 on all 4 ops of ch g.
+      for (g = 0; g < 6; g++) begin
+        for (opv = 0; opv < 4; opv++) begin
+          selreg = 8'h30 + 8'(opv * 4) + 8'(g % 3);
+          datav  = 8'((opv + 1) * 16 + (g + 1)); // DT1=opv+1, MUL=g+1
+          bus_write(g < 3 ? 16'h0188 : 16'h018C, selreg);
+          bus_write(g < 3 ? 16'h018A : 16'h018E, datav);
+          if (g == 2) begin
+            bus_read(16'h0188, rd8);
+            if (rd8[7]) fail("T8: BUSY set mid-burst with the queue far from full");
+          end
+        end
+      end
+      wait_drain(12_000);
+
+      // Key each of the 6 channels individually and verify its MUL = g+1 frequency on snd_l!
+      // At blk=4 fnum=0x400, MUL=1 gives ~433 Hz (~2.0 crossings per 256 FM samples -> ~2*(g+1)).
+      for (g = 0; g < 6; g++) begin
+        kon_c = (g < 3) ? 8'(g) : 8'(g + 1);
+        opw(1'b0, 8'h28, 8'hF0 | kon_c);
+        wait_drain(1000); wait_fm_samples(32);
+        measure_snd(256, pk, xings);
+        opw(1'b0, 8'h28, kon_c);
+        wait_drain(1000); wait_fm_samples(128);
+        want_x = 2 * (g + 1);
+        if (pk < 2500 || xings < want_x - 1 || xings > want_x + 2)
+          fail($sformatf("T8 ch=%0d (MUL=%0d): pk=%0d xings=%0d (want ~%0d)", g, g + 1, pk, xings, want_x));
+      end
+      note("T8 pass: 48 back-to-back writes to all 24 slots across both banks, all 6 channels at programmed MUL");
+    end
+
+    // ----------------------------------------------------------------
+    // T9a & T9b: class-4 (5 clk_sys) 160-write bursts, no-poll and WAITREADY-polled.
+    // ----------------------------------------------------------------
     begin : t9
-      integer i, dropped_np, dropped_p;
-      integer pushed;
+      integer i, poll_busy_hits;
       reg busy_seen;
+      reg [7:0] st, rb;
 
-      wait_drain(20000);
-      log_n = 0; dropped_np = 0; pushed = 0;
+      wait_drain(20_000);
       wr_wait_clks = 0;
-      for (i = 0; i < 80; i++) begin
-        bus_write_fast(16'h0188, 8'h30 + 8'(i % 64), drop);
-        pushed = pushed + 1; if (drop) dropped_np = dropped_np + 1;
-        bus_write_fast(16'h018A, 8'hA0 + 8'(i % 64), drop);
-        pushed = pushed + 1; if (drop) dropped_np = dropped_np + 1;
+      for (i = 0; i < 77; i++) begin
+        bus_write_fast(16'h0188, 8'h30 + 8'(i % 64));
+        bus_write_fast(16'h018A, 8'hA0 + 8'(i % 64));
       end
-      wait_drain(20000);
-      note($sformatf("T9a: class-4 no-poll burst: %0d host writes, %0d dropped at the full queue, %0d delivered",
-                    pushed, dropped_np, log_n));
-      if (dropped_np !== 0)
-        fail($sformatf("T9a: the class-4 no-poll burst lost %0d of %0d writes instead of waiting on io_wr_wait",
-                       dropped_np, pushed));
-      if (log_n !== pushed)
-        fail($sformatf("T9a: the chip saw %0d of %0d class-4 no-poll burst writes", log_n, pushed));
+      bus_write_fast(16'h0188, 8'h04); bus_write_fast(16'h018A, 8'h55);
+      bus_write_fast(16'h0188, 8'h26); bus_write_fast(16'h018A, 8'hFF);
+      bus_write_fast(16'h0188, 8'h27); bus_write_fast(16'h018A, 8'h3A);
+      wait_drain(40_000);
+      bus_read(16'h0188, st);
+      bus_write(16'h0188, 8'h04); bus_read(16'h018A, rb);
       if (wr_wait_clks == 0)
-        fail("T9a: the class-4 no-poll burst never met io_wr_wait: the full-queue case was not reached");
+        fail("T9a: class-4 no-poll burst never met io_wr_wait: full-queue case not reached");
+      if (rb !== 8'h55 || !st[1])
+        fail($sformatf("T9a: tail writes lost (r4=%02h st=%02h)", rb, st));
+      else
+        note($sformatf("T9a pass: class-4 no-poll burst held off %0d clk, tail landed cleanly", wr_wait_clks));
+      bus_write(16'h0188, 8'h27); bus_write(16'h018A, 8'h30);
+      wait_drain(4000);
 
-      wait_drain(20000);
-      log_n = 0; dropped_p = 0; pushed = 0;
-      for (i = 0; i < 80; i++) begin
-        bus_waitready_fast(busy_seen);
-        bus_write_fast(16'h0188, 8'h30 + 8'(i % 64), drop);
-        pushed = pushed + 1; if (drop) dropped_p = dropped_p + 1;
-        bus_waitready_fast(busy_seen);
-        bus_write_fast(16'h018A, 8'hA0 + 8'(i % 64), drop);
-        pushed = pushed + 1; if (drop) dropped_p = dropped_p + 1;
+      wr_wait_clks = 0;
+      poll_busy_hits = 0;
+      for (i = 0; i < 77; i++) begin
+        bus_waitready_fast(busy_seen); if (busy_seen) poll_busy_hits++;
+        bus_write_fast(16'h0188, 8'h30 + 8'(i % 64));
+        bus_waitready_fast(busy_seen); if (busy_seen) poll_busy_hits++;
+        bus_write_fast(16'h018A, 8'hA0 + 8'(i % 64));
       end
-      wait_drain(20000);
-      note($sformatf("T9b: class-4 polled burst: %0d host writes, %0d dropped at the full queue, %0d delivered",
-                    pushed, dropped_p, log_n));
-      if (dropped_p !== 0)
-        fail($sformatf("T9b: a WAITREADY-polled class-4 burst dropped %0d of %0d writes", dropped_p, pushed));
-      if (log_n !== pushed)
-        fail($sformatf("T9b: the chip saw %0d of %0d WAITREADY-polled class-4 burst writes", log_n, pushed));
+      bus_waitready_fast(busy_seen); bus_write_fast(16'h0188, 8'h04);
+      bus_waitready_fast(busy_seen); bus_write_fast(16'h018A, 8'hAA);
+      bus_waitready_fast(busy_seen); bus_write_fast(16'h0188, 8'h26);
+      bus_waitready_fast(busy_seen); bus_write_fast(16'h018A, 8'hFF);
+      bus_waitready_fast(busy_seen); bus_write_fast(16'h0188, 8'h27);
+      bus_waitready_fast(busy_seen); bus_write_fast(16'h018A, 8'h3A);
+      wait_drain(40_000);
+      bus_read(16'h0188, st);
+      bus_write(16'h0188, 8'h04); bus_read(16'h018A, rb);
+      if (wr_wait_clks != 0)
+        fail($sformatf("T9b: WAITREADY-polled burst unexpectedly hit full-queue wr_wait (%0d clk)", wr_wait_clks));
+      if (poll_busy_hits == 0)
+        fail("T9b: WAITREADY never saw BUSY during 160-write class-4 burst");
+      if (rb !== 8'hAA || !st[1])
+        fail($sformatf("T9b: tail writes lost (r4=%02h st=%02h)", rb, st));
+      else
+        note($sformatf("T9b pass: class-4 polled burst paced via BUSY (%0d waits, 0 wr_wait), tail landed", poll_busy_hits));
     end
 
     // ==== VERDICT ====

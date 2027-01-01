@@ -79,8 +79,8 @@ COVERS: dict[str, dict] = {
              "reg [3:0] ch = 4'd0;", "reg [3:0] ch;",
              "drop the channel counter's power-up seed (the self-fed X-lock)"),
             ("src/pc9821/audio/pc9821_audio_volume.sv",
-             "initial begin\n    out_q = '0;\n    sum_a = '0;\n    sum_b = '0;\n    valid = 1'b0;\n  end",
-             "initial begin\n    valid = 1'b0;\n  end",
+             "initial begin\n    out_q   = '0;\n    sum_a_q = '0;\n    sum_b_q = '0;\n    valid_q = 1'b0;\n  end",
+             "initial begin\n    valid_q = 1'b0;\n  end",
              "drop the captured output fields' and the sums' power-up seed (they read X until first captured)"),
         ],
     },
@@ -105,18 +105,18 @@ COVERS: dict[str, dict] = {
             ("src/pc9821/video/pc9821_cg.sv",
              "  reg         win_rd_d = 1'b0;", "  reg         win_rd_d;",
              "drop the window-read mux register's power-up seed"),
-            ("src/pc9821/video/pc9821_cg.sv",
-             "  reg        cfg_seed_hit_q = 1'b0;\n  reg  [7:0] cfg_seed_read_q = 8'd0;",
-             "  reg        cfg_seed_hit_q;\n  reg  [7:0] cfg_seed_read_q;",
+            ("src/pc9821/video/pc9821_itf_setup.sv",
+             "  reg                    cfg_seed_hit_q  = 1'b0;\n  reg              [7:0] cfg_seed_read_q = 8'd0;",
+             "  reg                    cfg_seed_hit_q;\n  reg              [7:0] cfg_seed_read_q;",
              "drop the configuration-seed compare registers' power-up seed"),
         ],
     },
     "crtc_stat_seed": {
         "mutations": [
-            ("src/pc9821/video/pc9821_crtc.sv",
+            ("src/pc9821/video/pc9821_crtc_regs.sv",
              "  reg       stat_dr = 1'b0;", "  reg       stat_dr;",
              "drop the GDC status toggle's power-up seed (the self-fed X-lock)"),
-            ("src/pc9821/video/pc9821_crtc.sv",
+            ("src/pc9821/video/pc9821_crtc_raster.sv",
              "      vs_sync_ff <= 2'b00;\n      de_ff      <= 2'b00;",
              "      vs_sync_ff <= 2'b11;\n      de_ff      <= 2'b11;",
              "change the resample flops' RESET value (the 2-state half of the claim)"),
@@ -134,9 +134,9 @@ COVERS: dict[str, dict] = {
 UNCOVERED: dict[str, str] = {
     "system_reset_seed": (
         "pc9821_system still does not elaborate in iverilog, but NOT for the two reasons "
-        "this bench once listed: those are fixed (pc9821_dmac.sv:328 (dout_comb = 8'hFF;) is now a "
+        "this bench once listed: those are fixed (pc9821_dmac.sv:360 (dout_comb = 8'hFF;) is now a "
         "legal l-value, and its iobus sibling "
-        "src/pc9821/core/pc9821_iobus.sv:220 (assign dbg_itf_stage = itf_stage;) now "
+        "src/pc9821/core/pc9821_iobus.sv:221 (assign dbg_itf_stage = itf_stage;) now "
         "follows its declaration). What iverilog reports FIRST is a frozen file: "
         "src/opna/jt12/hdl/jt12_top.v labels two generate blocks `gen_adpcm` "
         "(use_adpcm==1 and use_adpcm==2), which iverilog rejects even "

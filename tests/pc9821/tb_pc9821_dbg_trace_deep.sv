@@ -21,7 +21,7 @@ module tb_pc9821_dbg_trace_deep;
   wire [7:0]    lb [0:NI-1];
   wire [NI-1:0] acc = lw;
 
-  `define DTD_PORTS(n) (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(32'h0), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(1'b0), \
+  `define DTD_PORTS(n) (.clk(clk), .reset(1'b0), .cpu_cs(cpu_cs), .cpu_eip(32'h0), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(1'b0), \
         .cpu_intr(1'b0), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(1'b0), .inta_vec(8'h00), \
         .vsync_irq(1'b0), .io_wr(1'b0), .io_rd(1'b0), .io_addr(16'h0), .imr(8'h0), .irr(8'h0), .isr(8'h0), \
         .s_imr(8'h0), .s_isr(8'h0), .ata_block_read(1'b0), .ud_gate(1'b0), \

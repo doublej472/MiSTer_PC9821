@@ -18,11 +18,17 @@ module tb_pc9821_kbd_overrun_break;
   wire [7:0] dout;
   wire irq;
   reg [10:0] ps2_key = 0;
+  reg        lut_we = 0;
+  reg  [9:0] lut_waddr = 0;
+  reg  [7:0] lut_wdata = 0;
+  wire       layer_active_out;
 
   // ==== DUT ====
   pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8), .REPEAT_DELAY(26'd100), .REPEAT_INTERVAL(26'd40)) dut (
       .clk(clk), .rst_n(rst_n), .cs(cs), .a0(a0), .wr(wr), .rd(rd), .din(din), .dout(dout),
-      .irq(irq), .ps2_key(ps2_key)
+      .irq(irq), .ps2_key(ps2_key),
+      .lut_we(lut_we), .lut_waddr(lut_waddr), .lut_wdata(lut_wdata),
+      .layer_active_out(layer_active_out)
   );
 
   integer errors = 0;
@@ -111,9 +117,10 @@ module tb_pc9821_kbd_overrun_break;
           timeout_count = timeout_count + 1;
         end
       end
-      $display("%s: drained %0d bytes, OE=%0d, queue %0d", what, n, oe_seen, dut.fifo_cnt);
+      status_read(value);
+      $display("%s: drained %0d bytes, OE=%0d, rxrdy=%0d", what, n, oe_seen, value[1]);
       if (want_oe && !oe_seen) fail({what, ": the full queue refused a byte but OE is clear"});
-      if (dut.fifo_cnt != 0) fail({what, ": the queue did not drain"});
+      if (irq || value[1]) fail({what, ": the queue did not drain"});
       for (i = 0; i < 128; i = i + 1) begin
         if (seen[i] && (!last_break[i] || makes[i] != breaks[i]))
           fail($sformatf("%s: key %02x left down in the guest (%0d makes, %0d breaks, last %0s)",
@@ -133,9 +140,9 @@ module tb_pc9821_kbd_overrun_break;
 
     send_key(1'b1, 8'h1D);
     repeat (2000) @(posedge clk);
-    if (dut.fifo_cnt < 5'd14) fail("section 1: typematic did not fill the queue");
     send_key(1'b0, 8'h1D);
     drain_and_check("typematic fill", 1'b0);
+    if (n < 16) fail("section 1: typematic did not fill the queue");
 
     send_key(1'b1, 8'h76); send_key(1'b0, 8'h76);
     send_key(1'b1, 8'h16); send_key(1'b0, 8'h16);
@@ -158,6 +165,88 @@ module tb_pc9821_kbd_overrun_break;
     send_key(1'b0, 8'h01); send_key(1'b0, 8'h09);
     drain_and_check("ten held", 1'b1);
     for (i = 0; i < 7; i = i + 1) require_whole("ten held", 7'h62 + i[6:0]);
+
+    // Section 4: repeated full-FIFO saturation + break recovery leaves zero brk_owed leak
+    // (full 8-tap = 16-byte queue capacity remains intact after repeated overruns).
+    begin : chk_brk_owed_recovery
+      integer round;
+      for (round = 0; round < 4; round = round + 1) begin
+        send_key(1'b1, 8'h1D);
+        repeat (2000) @(posedge clk);
+        send_key(1'b0, 8'h1D);
+        drain_and_check("brk_owed recovery fill", 1'b0);
+      end
+      send_key(1'b1, 8'h76); send_key(1'b0, 8'h76);
+      send_key(1'b1, 8'h16); send_key(1'b0, 8'h16);
+      send_key(1'b1, 8'h1E); send_key(1'b0, 8'h1E);
+      send_key(1'b1, 8'h26); send_key(1'b0, 8'h26);
+      send_key(1'b1, 8'h25); send_key(1'b0, 8'h25);
+      send_key(1'b1, 8'h2E); send_key(1'b0, 8'h2E);
+      send_key(1'b1, 8'h36); send_key(1'b0, 8'h36);
+      send_key(1'b1, 8'h3D); send_key(1'b0, 8'h3D);
+      drain_and_check("brk_owed post-recovery 8 taps", 1'b0);
+      for (i = 0; i < 8; i = i + 1) require_whole("brk_owed post-recovery", i[6:0]);
+    end
+
+    // Section 5 (fail-first, Bug B): 4+ rapid back-to-back break-less Pause taps (E0:77 -> 0x60)
+    // on consecutive clocks while event_valid blocks tap_enqueue must not wrap tap_brk 3->0;
+    // every make must receive its matching auto-break 0xE0.
+    begin : chk_pause_tap_burst
+      integer p;
+      for (p = 0; p < 5; p = p + 1) begin
+        @(negedge clk);
+        toggle  = ~toggle;
+        ps2_key = {toggle, 1'b1, 1'b1, 8'h77};
+        @(posedge clk);
+      end
+      repeat (20) @(posedge clk);
+      drain_and_check("pause 5-tap burst", 1'b0);
+      if (makes[7'h60] != 5 || breaks[7'h60] != 5)
+        fail($sformatf("pause 5-tap burst: got %0d makes, %0d breaks for 0x60 (want 5/5)",
+                       makes[7'h60], breaks[7'h60]));
+    end
+
+    // Section 6 (fail-first, Bug C): 16 simultaneous HOLD_SHIFT (0xA1) keys must not saturate
+    // kbd_hold_cnt at 15 and prematurely drop layer_active_out while the 16th key is still held.
+    begin : chk_hold_cnt_16
+      integer h;
+      // Map Set-2 codes 0x10..0x1F to 0xA1 (HOLD_SHIFT) in both Layer 0 and Layer 1.
+      for (h = 0; h < 16; h = h + 1) begin
+        @(negedge clk);
+        lut_we    = 1'b1;
+        lut_waddr = {1'b0, 1'b0, 8'h10 + h[7:0]};
+        lut_wdata = 8'hA1;
+        @(posedge clk);
+        @(negedge clk);
+        lut_waddr = {1'b1, 1'b0, 8'h10 + h[7:0]};
+        lut_wdata = 8'hA1;
+        @(posedge clk);
+      end
+      @(negedge clk);
+      lut_we = 1'b0;
+      repeat (4) @(posedge clk);
+
+      // Press all 16 HOLD_SHIFT keys.
+      for (h = 0; h < 16; h = h + 1) begin
+        send_key(1'b1, 8'h10 + h[7:0]);
+      end
+      repeat (4) @(posedge clk);
+      if (!layer_active_out) fail("hold_cnt_16: layer_active_out not high with 16 keys held");
+
+      // Release 15 keys; 16th key (0x1F) is still held so layer_active_out MUST stay 1.
+      for (h = 0; h < 15; h = h + 1) begin
+        send_key(1'b0, 8'h10 + h[7:0]);
+      end
+      repeat (4) @(posedge clk);
+      if (!layer_active_out)
+        fail("hold_cnt_16: layer_active_out dropped after 15 releases with 16th HOLD_SHIFT key still held");
+
+      // Release the 16th key; layer_active_out must now drop cleanly to 0.
+      send_key(1'b0, 8'h1F);
+      repeat (4) @(posedge clk);
+      if (layer_active_out)
+        fail("hold_cnt_16: layer_active_out stayed high after all 16 HOLD_SHIFT keys released");
+    end
 
     // ==== VERDICT ====
     if (errors == 0) begin

@@ -112,7 +112,7 @@ module tb_pc9821_cg_window;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut_mem (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
-      .clk(clk_sys), .reset(reset),
+      .clk(clk_sys), .reset(reset), .cpu_reset_n(1'b1), .cpu_mem_busy(),
       .top_bank(top_bank), .ide_rom_enable(ide_rom_enable), .d8_bank(2'b00), .ide_ram_gate(1'b1),
       .bios_ram_gate(bios_ram_gate),
       .win0_sel(win0_sel), .win0_sel_moved(win0_sel != 8'h08),
@@ -139,9 +139,8 @@ module tb_pc9821_cg_window;
       .cg_win_dout(cg_win_dout), .cg_win_din(cg_win_din), .cg_win_we(cg_win_we),
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
-      .fmem_addr(fmem_addr), .fmem_din(fmem_din),
-      .fmem_valid(fmem_valid), .fmem_write(fmem_write),
-      .fmem_be(fmem_be), .fmem_burstcount(fmem_burstcount),
+      .fmem_addr(fmem_addr),
+      .fmem_valid(fmem_valid), .fmem_burst(fmem_burstcount),
       .fmem_ready(fmem_ready), .fmem_dout(fmem_dout),
       .fmem_resp_valid(fmem_resp_valid),
       .mem_addr(mem_addr), .mem_din(mem_din), .mem_din_hi(mem_din_hi),
@@ -171,7 +170,7 @@ module tb_pc9821_cg_window;
 
   pc9821_gdc_text_dut dut_gdc (
       .clk_sys(clk_sys), .rst_n_sys(!reset),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(1'b0), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .tram_cpu_addr(tram_addr), .tram_cpu_din(tram_din),
@@ -473,6 +472,48 @@ module tb_pc9821_cg_window;
     if (window_hits != 0) fail("window-boundary read leaked to the backend");
     if (backend_last_addr !== backend_addr_before)
       fail("window-boundary read reached the ordinary backend");
+
+    // One-byte codes 0x0056/0x0057 ignore port 0xA9 and 0xA4000 window writes and never overwrite
+    // two-byte user gaiji 0x8056/0x8057 (docs/probes/LNX-XE10-CG_A9_1B.TXT:1168-1252).
+    begin : cg_a9_1b
+      // Seed 0x8056 (row 0x0F=0xA5, 0x2F=0x3C) and 0x8057 (row 0x0F=0xC3, 0x2F=0x69).
+      select_code(8'h80, 8'h56, 8'h0F); write_io(8'hA9, 8'hA5);
+      read_io(8'hA9, rval); if (rval !== 8'hA5) fail("CG_A9_1B: seed 8056/0F");
+      write_io(8'hA5, 8'h2F); write_io(8'hA9, 8'h3C);
+      read_io(8'hA9, rval); if (rval !== 8'h3C) fail("CG_A9_1B: seed 8056/2F");
+
+      select_code(8'h80, 8'h57, 8'h0F); write_io(8'hA9, 8'hC3);
+      read_io(8'hA9, rval); if (rval !== 8'hC3) fail("CG_A9_1B: seed 8057/0F");
+      write_io(8'hA5, 8'h2F); write_io(8'hA9, 8'h69);
+      read_io(8'hA9, rval); if (rval !== 8'h69) fail("CG_A9_1B: seed 8057/2F");
+
+      // PORT_1B_0056: OUT 0xA9 under 1-byte 0x0056 must leave 0x8056 unchanged (:1205 `O 0xa5`, :1208 `O 0x3c`).
+      select_code(8'h00, 8'h56, 8'h0F); write_io(8'hA9, 8'h5A);
+      write_io(8'hA5, 8'h2F);           write_io(8'hA9, 8'h7E);
+      select_code(8'h80, 8'h56, 8'h0F); read_io(8'hA9, rval);
+      if (rval !== 8'hA5) fail("CG_A9_1B: 1-byte 0056 OUT 0xA9 clobbered 8056/0F");
+      write_io(8'hA5, 8'h2F);           read_io(8'hA9, rval);
+      if (rval !== 8'h3C) fail("CG_A9_1B: 1-byte 0056 OUT 0xA9 clobbered 8056/2F");
+
+      // PORT_1B_0057: OUT 0xA9 under 1-byte 0x0057 must leave 0x8057 unchanged (:1229 `O 0xc3`, :1232 `O 0x69`).
+      select_code(8'h00, 8'h57, 8'h0F); write_io(8'hA9, 8'h11);
+      write_io(8'hA5, 8'h2F);           write_io(8'hA9, 8'h22);
+      select_code(8'h80, 8'h57, 8'h0F); read_io(8'hA9, rval);
+      if (rval !== 8'hC3) fail("CG_A9_1B: 1-byte 0057 OUT 0xA9 clobbered 8057/0F");
+      write_io(8'hA5, 8'h2F);           read_io(8'hA9, rval);
+      if (rval !== 8'h69) fail("CG_A9_1B: 1-byte 0057 OUT 0xA9 clobbered 8057/2F");
+
+      // WIN_1B_0056: window writes 0xA401F/0xA403F under 0x0056 read FF at 0xA401E (:1241) and leave 0x8056 (:1249, :1252).
+      select_code(8'h00, 8'h56, 8'h0F);
+      mem_write_byte(32'h000A_401F, 8'hE1);
+      mem_write_byte(32'h000A_403F, 8'hD2);
+      mem_read_byte(32'h000A_401E, rval);
+      if (rval !== 8'hFF) fail("CG_A9_1B: 1-byte 0056 low window byte 0xA401E != FF");
+      select_code(8'h80, 8'h56, 8'h0F); read_io(8'hA9, rval);
+      if (rval !== 8'hA5) fail("CG_A9_1B: 1-byte 0056 window write clobbered 8056/0F");
+      write_io(8'hA5, 8'h2F);           read_io(8'hA9, rval);
+      if (rval !== 8'h3C) fail("CG_A9_1B: 1-byte 0056 window write clobbered 8056/2F");
+    end
   // ==== VERDICT ====
 
     if (errors == 0) begin

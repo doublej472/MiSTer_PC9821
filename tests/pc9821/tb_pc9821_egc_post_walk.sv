@@ -48,6 +48,7 @@ module tb_pc9821_egc_post_walk;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_eg_owned, dbg_walk_cycle;
 
 
   pc9821_gvram_dut dut (
@@ -67,7 +68,8 @@ module tb_pc9821_egc_post_walk;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_eg_owned(dbg_eg_owned), .dbg_walk_cycle(dbg_walk_cycle));
 
 
 
@@ -104,7 +106,7 @@ module tb_pc9821_egc_post_walk;
       end else dout = 32'd0;
       @(negedge clk);
       egc_gate = 1'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
       repeat (2) @(posedge clk);
     end
   endtask
@@ -157,11 +159,11 @@ module tb_pc9821_egc_post_walk;
   reg win_on = 1'b0;
 
   integer walk_cycles = 0, walk_before = 0;
-  always @(posedge clk) if (win_on && dut.u_arb.m_mode && dut.u_arb.ef_wr) walk_cycles = walk_cycles + 1;
+  always @(posedge clk) if (win_on && dbg_walk_cycle) walk_cycles = walk_cycles + 1;
 
   integer race_cycles = 0;
   always @(posedge clk)
-    if (win_on && dut.u_arb.m_mode && dut.u_arb.ef_wr && !dut.u_arb.cc_write) race_cycles = race_cycles + 1;
+    if (win_on && dbg_walk_cycle && !cpu_write) race_cycles = race_cycles + 1;
   reg [31:0] d0;
 
   // ==== CHECKS ====
@@ -280,8 +282,8 @@ module tb_pc9821_egc_post_walk;
     if (!cpu_resp_valid) fail("walk direction: the read behind the posted write never returned data");
     @(negedge clk);
     egc_gate = 1'b0;
-    while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
-    while (dut.u_arb.m_mode) @(negedge clk);
+    while (dbg_eg_owned) @(negedge clk);
+    while (dbg_walk_cycle) @(negedge clk);
     win_on = 1'b0;
     flush_wcb();
     repeat (20) @(posedge clk);

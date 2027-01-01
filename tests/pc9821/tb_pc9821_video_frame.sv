@@ -77,12 +77,21 @@ module tb_pc9821_video_frame;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire        hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   always @* vsync_irq_arm = io_wr && (io_addr == 8'h64);
 
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
@@ -148,7 +157,7 @@ module tb_pc9821_video_frame;
       .clk(clk),
       .pal_mode16(gfx_mode16), .pal_dig(gfx_dig),
       .pal_wr_en(1'b0), .pal_wr_idx(4'd0), .pal_wr_chan(2'd0), .pal_wr_data(4'd0),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),
@@ -245,15 +254,15 @@ module tb_pc9821_video_frame;
     for (k = 0; k < 400; k = k + 1)
       paint_line(k);
 
-    while (u_gdc.u_crtc.frame_end) @(negedge clk);
-    while (!u_gdc.u_crtc.frame_end) @(negedge clk);
-    while (u_gdc.u_crtc.frame_end) @(negedge clk);
-    while (!u_gdc.u_crtc.frame_end) @(negedge clk);
-    wait (u_gdc.u_crtc.vline == 9'd0);
+    while (o_frame_end) @(negedge clk);
+    while (!o_frame_end) @(negedge clk);
+    while (o_frame_end) @(negedge clk);
+    while (!o_frame_end) @(negedge clk);
+    wait (o_vline == 9'd0);
     shown = 0;
     for (k = 0; k < VACTIVE; k = k + 1) begin
-      wait (u_gdc.u_crtc.vline == k[8:0]);
-      wait (u_gdc.u_crtc.hdot == 10'd0);
+      wait (o_vline == k[8:0]);
+      wait (o_hdot == 10'd0);
       @(negedge clk);
       obs = line_data;
       if (obs !== k) begin

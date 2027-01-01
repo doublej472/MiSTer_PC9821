@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // The steady-state DOS file-read pipeline priced per cycle through the real pc9821_ata and pc9821_block_io with a parameterised HPS host model (block_io's default SERIAL_REQ=0 engine, which queues a request behind a streaming read-ahead burst; the top level builds block_share's SERIAL_REQ=1 engine, which does not), for 32-sector reads at an insw cadence (one 16-bit word per 9 clk_sys and a task-file byte per 5, the costs tb_pc9821_ata_iowait measures through the real pc9821_iobus, + loop/INT overhead) under three cadences (one READ SECTORS, one READ MULTIPLE, a per-sector-command loop) x latency {0, 50, 200, 4600} x stream cost {1, 8} clk/word: every cycle is sorted into the per-word PIO handshake, the guest's inter-sector gap, the command's block-fetch stall or the mid-stream read-ahead stall, and the run reports clk/sector and KB/s at 50 MHz. It pins that a streaming read is DRAIN-bound even at the measured 4600-clk HPS latency: at each stream cost w the READ SECTORS run must land under the midpoint between the guest's own drain floor (256 x (9 + 2) = 2816 clk/sector) and the 4600 + 256 x w clk/sector a handshake-per-512-byte adapter is bound to (4856 at w=1, 6648 at w=8, the bench's own arithmetic), and that the interrupt cadence stays NP2kai's (one per sector for READ SECTORS, one per block for READ MULTIPLE) with every word byte-exact.
@@ -44,10 +45,11 @@ module tb_pc9821_ata_throughput;
   reg [63:0] img_size = 64'd512 * 64'd100000;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .block_read(block_read), .block_write(block_write), .block_lba(block_lba),
@@ -145,7 +147,7 @@ module tb_pc9821_ata_throughput;
       P_WAIT_RA:  cyc_wait_ra  = cyc_wait_ra + 1;
       default:    cyc_unacc    = cyc_unacc + 1;
     endcase
-    if (adapter_busy && ata.status_reg[3]) overlap_cyc = overlap_cyc + 1;
+    if (adapter_busy && dbg_state[0]) overlap_cyc = overlap_cyc + 1;
   end
 
   // ==== CHECKS ====
@@ -382,7 +384,7 @@ module tb_pc9821_ata_throughput;
     img_mounted = 1;
     @(negedge clk);
     img_mounted = 0;
-    while (ata.current_cylinders !== 16'd735) @(negedge clk);
+    repeat (80) @(negedge clk);
     phase = P_CMD;
     tf_write(16'h0432, 8'h00);
 

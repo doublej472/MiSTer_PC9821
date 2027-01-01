@@ -126,7 +126,7 @@ module tb_pc9821_fdd_write;
   pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
-      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq), .res_done(),
+      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
@@ -437,14 +437,16 @@ module tb_pc9821_fdd_write;
     end
   endtask
 
+  reg [7:0] tb_treg [0:3];
   task automatic seek_to(input [1:0] u, input [7:0] c);
   // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88), and a data command does not move the head (docs/probes/XE10FD-XE10-F2A.TXT RCCSEL_A), so a data command for another cylinder follows a SEEK, as the BIOS does.
     begin
-      if (fdd_present[u[0]] && (u[1] == 1'b0) && (fdc.treg[u] != c)) begin
+      if (fdd_present[u[0]] && (u[1] == 1'b0) && (tb_treg[u] != c)) begin
         wr8(3'd1, 8'h0F); wr8(3'd1, {6'd0, u}); wr8(3'd1, c);
         wait_irq(200000, "seek before a data command");
         wr8(3'd1, 8'h08);
         get_result;
+        tb_treg[u] = g_rs[1];
       end
     end
   endtask
@@ -517,6 +519,7 @@ module tb_pc9821_fdd_write;
     build_new;
     build_d88(8'h00);
 
+    for (i = 0; i < 4; i = i + 1) tb_treg[i] = 8'h00;
     reset = 1; repeat (6) @(negedge clk);
     reset = 0; repeat (4) @(negedge clk);
 
@@ -700,8 +703,8 @@ module tb_pc9821_fdd_write;
     host_hold = 1;
     @(negedge clk); a_req_read = 1; @(negedge clk); a_req_read = 0;
     n = 0;
-    while (!(share.b_pend && share.b_pend_write) && n < 400000) begin @(negedge clk); n = n + 1; end
-    expecti(share.b_pend && share.b_pend_write, 1, "W7b the floppy write-back is queued behind the disk");
+    while (!(blk_busy && blk_wr && sd_rd_a && !sd_wr_b) && n < 400000) begin @(negedge clk); n = n + 1; end
+    expecti(blk_busy && blk_wr && !sd_wr_b, 1, "W7b the floppy write-back is queued behind the disk");
     expecti(sd_rd_a, 1, "W7b the disk's read holds the engine");
     b_is_new = 0;
     mount0(RAW_BYTES, 1'b0);
@@ -871,6 +874,7 @@ module tb_pc9821_fdd_write;
     wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h09);
     wait_irq(200000, "W15 SEEK");
     wr8(3'd1, 8'h08); get_result;
+    tb_treg[0] = g_rs[1];
     hwa0 = hw_a;
     // The ID list for SC 8: 32 bytes, the terminal count on the last (the Xe10's FMT74H1 takes all of it,
     // docs/probes/XAUTO2-XE10-FDW.TXT:80 `dmacnt=FFFF`).
@@ -926,6 +930,7 @@ module tb_pc9821_fdd_write;
     wr8(3'd1, 8'h0F); wr8(3'd1, 8'h01); wr8(3'd1, 8'h00);
     wait_irq(200000, "W16 SEEK");
     wr8(3'd1, 8'h08); get_result;
+    tb_treg[1] = g_rs[1];
     hwa0 = hw_d;
     wr8(3'd1, 8'h4D); wr8(3'd1, 8'h01); wr8(3'd1, 8'h03); wr8(3'd1, 8'h03);
     wr8(3'd1, 8'h74); wr8(3'd1, 8'hE5);
@@ -942,6 +947,7 @@ module tb_pc9821_fdd_write;
     wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h0A);
     wait_irq(200000, "W15d SEEK");
     wr8(3'd1, 8'h08); get_result;
+    tb_treg[0] = g_rs[1];
     arm_dma_out(1, 24);
     wr8(3'd1, 8'h4D); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03); wr8(3'd1, 8'h08);
     wr8(3'd1, 8'h74); wr8(3'd1, 8'hA5);
@@ -957,15 +963,17 @@ module tb_pc9821_fdd_write;
     cmp_raw("W15d sector 1 filled with 0xA5 and sector 2 untouched");
 
     // ---------------- W17: eject on the exact wbwant launch cycle must not write back --------
+    // After the 512th byte of block 0 is consumed (fdd_rdy falls 1->0 while blk_rd==0), the very
+    // next posedge is the wbwant launch cycle.
     hwa0 = hw_a;
     arm_dma_out(1024, 25);
     data_cmd(8'h45, 8'h00, 8'h0B, 8'h00, 8'h01, 8'h03, 8'h01);
     n = 0;
-    while (!(media.wbwant && !media.rbusy && !media.blk_req_rd) && n < 200000) begin
-      @(negedge clk); n = n + 1;
-    end
-    if (!(media.wbwant && !media.rbusy && !media.blk_req_rd)) begin
-      $display("  FAIL: W17 setup: media never reached wbwant launch cycle");
+    while (!fdd_rdy && n < 200000) begin @(negedge clk); n = n + 1; end
+    while (fdd_rdy && n < 200000) begin @(negedge clk); n = n + 1; end
+    if (fdd_rdy || blk_rd) begin
+      $display("  FAIL: W17 setup: media never reached block-boundary write-back launch cycle (rdy=%0b blk_rd=%0b)",
+               fdd_rdy, blk_rd);
       fails = fails + 1;
     end else begin
       // Assert eject on this exact negedge so mnt_ev[0] -> abort_now coincides with wbwant launch.
@@ -973,13 +981,41 @@ module tb_pc9821_fdd_write;
       mnt0 = 1'b1;
       @(negedge clk);
       mnt0 = 1'b0;
-      if (media.blk_req_rd && media.blk_req_wr) begin
+      if (blk_rd && blk_wr) begin
         $display("  FAIL: W17 wbwant launched blk_req_wr on the abort_now cycle");
         fails = fails + 1;
       end
       dm_run = 0;
       repeat (2000) @(negedge clk);
       expecti(hw_a - hwa0, 0, "W17 no writeback reached the ejected image");
+    end
+
+    // ---------------- W18: CPU 0x92 data write during DMA write must be ignored (nd=0) ----
+    // Clear W17's leftover result/reset state and remount drive 0 cleanly before W18.
+    wr8(3'd2, 8'h80);
+    wr8(3'd2, 8'h00);
+    repeat (2000) @(negedge clk);
+    mount0(RAW_BYTES, 1'b0);
+    arm_dma_out(1024, 26);
+    data_cmd(8'h45, 8'h00, 8'h0C, 8'h00, 8'h01, 8'h03, 8'h01);
+    n = 0;
+    while (!dma_drq && n < 200000) begin @(negedge clk); n = n + 1; end
+    // Inject stray CPU PIO writes to A_DATA during active DMA transfer (nd=0); must be ignored.
+    wr8(3'd1, 8'hEE);
+    wr8(3'd1, 8'hDD);
+    wait_irq(400000, "W18 DMA write with stray CPU A_DATA write");
+    get_result;
+    expecti(g_rlen, 7, "W18 result length");
+    expect8(g_rs[0], 8'h00, "W18 ST0");
+    expect8(g_rs[1], 8'h00, "W18 ST1");
+    expect8(g_rs[2], 8'h00, "W18 ST2");
+    expecti(dm_n, 1024, "W18 DMA moved all 1024 bytes");
+    t0 = raw_off(12, 0, 1);
+    for (j = 0; j < 1024; j = j + 1) begin
+      if (imgA[t0 + j] !== pw(26, j)) begin
+        $display("  FAIL: W18 cylinder 12 byte %0d got %02x want %02x", j, imgA[t0 + j], pw(26, j));
+        fails = fails + 1;
+      end
     end
 
     // ==== VERDICT ====

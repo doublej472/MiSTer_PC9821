@@ -1,20 +1,56 @@
 // The PC-9801-86's analog output: a low-pass on the PCM, the 0xA466 attenuators, the unclamped sum with the YM2608,
-// and the line-out low-pass, at 7.9872 MHz / 16. The response is the Xe10's line out
+// and the line-out low-pass, at 7.9872 MHz / 16 (499.2 kHz). The response is the Xe10's line out
 // (docs/probes/XAUD-XE10-decode.txt HF); tools/gen/gen_snd86_filter.py holds the fit and writes the coefficients.
+//
+// Port-group contract:
+//   1. Clock / reset / parameters: single `clk` domain; resetless — internal divider, pipeline,
+//      outputs, and filter state RAM (`sram`) power up to `0`, and attenuation easing states
+//      initialize to 0 dB (`att = 4'h0`). No parameters.
+//   2. Handshake: `cen` is an active-high 1-cycle clock enable (nominally 7.9872 MHz), divided
+//      internally by 16 (`cdiv == 15`) into a 499.2 kHz processing strobe (`stb_n`, followed 1
+//      `clk` later by `stb`). Consecutive `stb_n` pulses must be spaced by `>= 29` `clk` cycles
+//      (1 `stb` cycle + 1 launch cycle + 24 pipeline steps + 3 pipeline flush cycles until `p_v`
+//      clears; checked by sim-only `$fatal`). No backpressure.
+//   3. Latency / mode asymmetry:
+//      - 1-cycle sampling skew between `stb_n` and `stb`: `pcm_phase`, `opna_l`, `opna_r`,
+//        `opna_att`, and `pcm_att` are sampled on `stb_n`; `pcm_a_l/r` and `pcm_b_l/r` are
+//        sampled 1 `clk` cycle later on `stb`. Attenuation changes ease exponentially toward
+//        their target gain (~1.026 ms time constant at 499.2 kHz, matching ~1 ms measured in
+//        `docs/probes/XUNI-XE10-decode.txt`).
+//      - `out_l` and `out_r` update simultaneously at the 499.2 kHz cadence (25 `clk` cycles after
+//        `stb_n`, when step 19 `D_C` completes `p_v` at `t=24`) and hold steady until the next
+//        round completes.
+//   4. Packing / valid ranges:
+//      - `pcm_a_l/r`, `pcm_b_l/r`: signed 18-bit FOH interval endpoints (`|word| <= PCM_PEAK =
+//        98304`, checked by sim-only `$fatal`).
+//      - `pcm_phase[11:0]`: unsigned Q12 fractional FOH position in `[0, 4095] / 4096`.
+//      - `opna_l`, `opna_r`: signed 20-bit unclamped YM2608 mix (`|word| <= OPNA_PEAK = 65536`,
+//        checked by sim-only `$fatal`).
+//      - `opna_att[3:0]`, `pcm_att[3:0]`: unsigned 4-bit attenuation codes (`4'h0` = 0 dB /
+//        reference gain .. `4'hE` = -64 dB, `4'hF` = -88 dB sub-LSB floor, not exact zero).
+//        `pcm_gain` implements the two-board mean `0xA466` select-`101` law scaled to the
+//        measured +15.31 dB PCM:FM balance at `0xA0` (`docs/probes/PCMVOL-steps-XE10.txt`,
+//        `docs/probes/PCMVOL-steps-XE10-board2.txt`, `docs/probes/SNDTEST-balance-XE10-PCM.txt`,
+//        `docs/probes/core/SNDTEST-CORE-r6-c3ef0e7b-s5.TXT`); `opna_gain` implements the
+//        select-`000` FM/SSG attenuation law with unit gain at `4'h0`
+//        (`docs/probes/PCMVOL2-steps-XE10-B1.txt`, `docs/probes/PCMVOL2-steps-XE10-B2.txt`).
+//      - `out_l`, `out_r`: signed 20-bit unclamped line-out stereo sum (`|out| <= 163840`).
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_snd86_analog (
     input  wire               clk,
-    input  wire               cen,       // pc9821_opna cen_out (7.9872 MHz)
-    input  wire signed [17:0] pcm_a_l,   // pc9821_pcm86_dac a/b
-    input  wire signed [17:0] pcm_a_r,
-    input  wire signed [17:0] pcm_b_l,
-    input  wire signed [17:0] pcm_b_r,
-    input  wire        [11:0] pcm_phase, // pc9821_pcm86 snd_phase[11:0]
-    input  wire signed [19:0] opna_l,    // pc9821_opna snd_l/r
-    input  wire signed [19:0] opna_r,
-    input  wire        [3:0]  opna_att,  // pc9821_pcm86 snd_att_opna
-    input  wire        [3:0]  pcm_att,   // pc9821_pcm86 snd_att
+    input  wire               cen,       // active-high 7.9872 MHz clock enable (divided /16 -> 499.2 kHz)
+    input  wire signed [17:0] pcm_a_l,   // FOH interval start sample, left  (sampled on stb = stb_n + 1)
+    input  wire signed [17:0] pcm_a_r,   // FOH interval start sample, right (sampled on stb = stb_n + 1)
+    input  wire signed [17:0] pcm_b_l,   // FOH interval end sample, left    (sampled on stb = stb_n + 1)
+    input  wire signed [17:0] pcm_b_r,   // FOH interval end sample, right   (sampled on stb = stb_n + 1)
+    input  wire        [11:0] pcm_phase, // unsigned Q12 FOH fraction 0..4095/4096 (sampled on stb_n)
+    input  wire signed [19:0] opna_l,    // signed 20-bit unclamped YM2608 mix, left  (sampled on stb_n)
+    input  wire signed [19:0] opna_r,    // signed 20-bit unclamped YM2608 mix, right (sampled on stb_n)
+    input  wire        [3:0]  opna_att,  // 4-bit YM2608 attenuation code 0..15 (sampled on stb_n)
+    input  wire        [3:0]  pcm_att,   // 4-bit PCM attenuation code 0..15    (sampled on stb_n)
     output wire signed [19:0] out_l,
     output wire signed [19:0] out_r
 );
@@ -26,7 +62,7 @@ module pc9821_snd86_analog (
   localparam signed [17:0] C_A1 = -18'sd109845;
   localparam signed [17:0] C_A2 = 18'sd47567;
   // END gen_snd86_filter.py iir
-  // Accepted ranges, proved by tools/formal/check_fir_acc_bound.py.
+  // Accepted input peak range (checked in simulation).
   localparam integer OPNA_PEAK = 65536;
   localparam integer PCM_PEAK  = 98304;
   localparam integer F = 8;   // fraction bits of the filter states

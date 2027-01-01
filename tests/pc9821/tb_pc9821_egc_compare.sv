@@ -43,6 +43,7 @@ module tb_pc9821_egc_compare;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_eg_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -61,7 +62,8 @@ module tb_pc9821_egc_compare;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_eg_owned(dbg_eg_owned));
 
 
   /* verilator lint_off UNUSEDPARAM */
@@ -106,7 +108,7 @@ module tb_pc9821_egc_compare;
       end else dout = 32'h0000_0000;
       @(negedge clk);
       egc_gate = 1'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
       repeat (2) @(posedge clk);
     end
   endtask

@@ -1,5 +1,56 @@
-// Moves whole blocks between pc9821_ata and MiSTer's hps_io, up to 32 per handshake.
+// Moves 512-byte sectors between a storage controller and the host SD block interface, BURST_SECTORS (1..8)
+// per handshake, with an optional read-ahead sector cache.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Single synchronous `clk` domain; active-low synchronous `rst_n` resets FSMs, read-ahead window, and
+//      owed requests while preserving `sd_lba` (so an in-flight host write does not redirect to sector 0) and
+//      latched media metadata (`mounted`, `readonly`, `capacity`). When `EXT_MEDIA == 0`, `img_mounted` is
+//      sampled even while `!rst_n`.
+//    - `BURST_SECTORS`: integer in `1..8` (default `8`), enforced at elaboration (3-bit slot index
+//      `sd_buff_addr[10:8]`).
+//    - `SERIAL_REQ`: `0` (default) allows a new request to queue in `S_WAIT` while a background read-ahead
+//      burst finishes; non-zero requires the caller to issue requests only while `!busy` (sim-only `$fatal`).
+//    - `EXT_MEDIA`: `0` (default) latches `mounted`/`readonly`/`capacity` from `img_mounted`/`img_readonly`/
+//      `img_size`; non-zero uses `ext_mounted`/`ext_readonly`/`ext_capacity` for rejection and burst clamping
+//      while `img_mounted` still drives eject/write-withdraw/flush events.
+// 2. Handshake:
+//    - Media control (`img_mounted`, `img_readonly`, `img_size[63:0]`, `win_flush`, `mounted`, `readonly`,
+//      `capacity[31:0]`, plus `ext_*` when `EXT_MEDIA != 0`): `img_mounted` is a 1-cycle mount/eject pulse
+//      (`img_size < 512` = eject, aborting any active fetch and completing an owed or same-cycle request with
+//      `req_error = 1`; `img_size >= 512` during an unacknowledged `F_REQ` write withdraws `sd_wr` and
+//      completes with `req_error = 1`). `win_flush` is a 1-cycle pulse invalidating the read-ahead cache and
+//      blocking same-cycle cache hits (in standalone `!SERIAL_REQ && !EXT_MEDIA` mode, `img_mounted` also
+//      triggers `mount_flush_now` automatically).
+//    - Request port (`req_read`, `req_write`, `req_lba[31:0]`, `req_window`, `req_done`, `req_error`, `busy`):
+//      `req_read` and `req_write` are mutually exclusive 1-cycle pulses, never asserted while a request is
+//      owed (unless `eject`) or while `SERIAL_REQ && busy` (all sim-only `$fatal`). `req_lba` and `req_window`
+//      are sampled on the request pulse. `req_done` is a 1-cycle pulse qualified by `req_error`.
+//    - Read buffer write port (`buf_we`, `buf_addr[7:0]`, `buf_data[15:0]`): streams 256 x 16-bit words
+//      (`buf_addr = 0..255`) for the requested sector before `req_done`.
+//    - Write buffer read port (`buf_rd_addr[7:0]`, `buf_rd_data[15:0]`): 0-cycle combinational pass-through
+//      (`buf_rd_addr = sd_buff_addr[7:0]`, `sd_buff_din = buf_rd_data`).
+//    - Host SD block port (`sd_lba[31:0]`, `sd_blk_cnt[5:0]`, `sd_rd`, `sd_wr`, `sd_ack`, `sd_buff_wr`,
+//      `sd_buff_addr[12:0]`, `sd_buff_dout[15:0]`, `sd_buff_din[15:0]`): `sd_rd`/`sd_wr` hold until `own_ack`
+//      (requires observing `sd_ack == 0` after issue to ignore stale pre-reset acks); `sd_blk_cnt = blocks - 1`.
+// 3. Latency & Mode Asymmetry:
+//    - `sd_ack`, `sd_buff_wr`, `sd_buff_addr`, and `sd_buff_dout` are registered 1 cycle internally (`hs_*`);
+//      `buf_rd_addr` -> `sd_buff_din` is 0-cycle combinational.
+//    - `req_window = 1` enables sequential run detection (`run_len_next >= 3` promotes reads to `BURST_SECTORS`
+//      clamped to remaining capacity) and `cache_ram` replay (`S_REPLAY`, 1-cycle M10K read latency);
+//      `req_window = 0` issues single-sector reads without populating `cache_ram`.
+//    - Multi-sector reads (`fetch_total > 1`) pulse `req_done` early upon slot 0's 256th word (`slot0_done`)
+//      while continuing to fill slots `1..fetch_total-1` into `cache_ram`.
+//    - Writes are always single-sector (`sd_blk_cnt = 0`), flush `cache_ram`, and complete when `sd_ack` drops.
+// 4. Packing & Valid Ranges:
+//    - `BURST_SECTORS`: `1..8` (elaboration guard).
+//    - `img_size[63:0]` (bytes): `< 512` = unmounted/eject; `>= 2^41` saturates `capacity` to `32'hFFFF_FFFF`;
+//      otherwise `capacity = img_size[40:9]` (512-byte sectors).
+//    - `sd_buff_addr[12:0]`: word index `0 .. fetch_total*256 - 1`; out-of-range words or word-count overflow
+//      latch `transfer_error`.
+//    - `dbg_hps_cycles[31:0]`: saturating `clk` cycle count from request accept to `req_done`, latched on `req_done`.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_block_io #(
@@ -36,7 +87,7 @@ module pc9821_block_io #(
     output wire [ 7:0] buf_rd_addr,
     input  wire [15:0] buf_rd_data,
 
-    output reg  [31:0] sd_lba,
+    output wire [31:0] sd_lba,
     output wire [ 5:0] sd_blk_cnt,
     output reg         sd_rd,
     output reg         sd_wr,
@@ -51,11 +102,11 @@ module pc9821_block_io #(
     output reg [31:0] dbg_hps_cycles
 );
 
+  localparam bit     BAD_BURST  = (BURST_SECTORS < 1) || (BURST_SECTORS > 8);
+  localparam integer BURST_SAFE = BAD_BURST ? 1 : BURST_SECTORS;
   generate
-    if (BURST_SECTORS > 8 || BURST_SECTORS < 1) begin : gen_burst_width_check
-      initial
-        $error("pc9821_block_io: BURST_SECTORS=%0d outside 1..8 -- the slot decode is three bits (sd_buff_addr[10:8]), so a window over 8 would alias slot k-8 onto slot k and replay ANOTHER sector's data to the guest",
-               BURST_SECTORS);
+    if (BAD_BURST) begin : g_bad_burst_sectors
+      pc9821_block_io_requires_burst_sectors_1_to_8 u_err ();
     end
   endgenerate
 
@@ -74,11 +125,11 @@ module pc9821_block_io #(
   reg  [12:0] words_received;
   reg         transfer_error;
 
-  (* ramstyle = "M10K, no_rw_check" *) reg [15:0] cache_ram[0:BURST_SECTORS*256-1];
+  (* ramstyle = "M10K, no_rw_check" *) reg [15:0] cache_ram[0:BURST_SAFE*256-1];
   reg [31:0] win_base;
   reg [4:0]  win_total;
-  reg [BURST_SECTORS-1:0] win_mask;
-  localparam integer WIN_ADDR_BITS = $clog2(BURST_SECTORS * 256);
+  reg [BURST_SAFE-1:0] win_mask;
+  localparam integer WIN_ADDR_BITS = $clog2(BURST_SAFE * 256);
   /* verilator lint_off UNUSEDSIGNAL */
   wire [10:0] win_rd_idx_full = {rp_slot, rp_addr[7:0]};
   /* verilator lint_on UNUSEDSIGNAL */
@@ -92,26 +143,43 @@ module pc9821_block_io #(
   wire fetch_active = (fetch_st != F_IDLE);
   wire req_owed     = (serve_st != S_NONE);
 
-  wire [7:0]  run_len_next  = (req_window && (req_lba == run_next)) ? (run_len + 8'd1) : 8'd1;
-  wire [4:0]  burst_want    = (req_window && (run_len_next >= 8'd3)) ? BURST_SECTORS[4:0] : 5'd1;
-  wire        mounted_w  = EXT_MEDIA ? ext_mounted  : mounted;
-  wire        readonly_w = EXT_MEDIA ? ext_readonly : readonly;
-  wire [31:0] capacity_w = EXT_MEDIA ? ext_capacity : capacity;
-  wire [32:0] room33        = {1'b0, capacity_w} - {1'b0, req_lba};
+  wire [7:0]  run_len_next  = (!mount_flush_now && req_window && (req_lba == run_next))
+                              ? (run_len + 8'd1) : 8'd1;
+  wire [4:0]  burst_want    = (req_window && (run_len_next >= 8'd3)) ? BURST_SAFE[4:0] : 5'd1;
+  wire        mounted_w    = EXT_MEDIA ? ext_mounted  : mounted;
+  wire        readonly_w   = EXT_MEDIA ? ext_readonly : readonly;
+  wire [31:0] capacity_w   = EXT_MEDIA ? ext_capacity : capacity;
+  // Effective media metadata including same-cycle img_mounted in EXT_MEDIA=0 mode.
+  wire        eff_mounted  = (!EXT_MEDIA && img_mounted) ? (img_size >= 64'd512) : mounted_w;
+  wire        eff_readonly = (!EXT_MEDIA && img_mounted) ? img_readonly : readonly_w;
+  wire [31:0] eff_capacity = (!EXT_MEDIA && img_mounted)
+                             ? ((|img_size[63:41]) ? 32'hFFFFFFFF : img_size[40:9])
+                             : capacity_w;
+  wire [32:0] room33        = {1'b0, eff_capacity} - {1'b0, req_lba};
   wire [31:0] room          = room33[31:0];
   wire        req_past_end  = room33[32] || (room33[31:0] == 32'd0);
   wire [4:0]  burst_blocks  = (room < {27'd0, burst_want}) ? room[4:0] : burst_want;
 
+  // In standalone (!SERIAL_REQ) mode, eject (and any img_mounted when EXT_MEDIA=0) automatically
+  // invalidates the read-ahead window; SERIAL_REQ=1 multi-slot callers control window flushes via win_flush.
+  wire        mount_flush_now = win_flush || (!SERIAL_REQ && (eject || (!EXT_MEDIA && img_mounted)));
   wire [31:0] win_off     = req_lba - win_base;
   /* verilator lint_off WIDTHTRUNC */
-  wire        win_hit_now = req_window && (win_off < {27'd0, win_total}) &&
+  wire        win_hit_now = !mount_flush_now && req_window && (win_off < {27'd0, win_total}) &&
                             win_mask[win_off[2:0]] && !req_write;
   wire [31:0] win_off_q = req_lba_q - win_base;
-  wire        win_hit_q = req_window_q && (win_off_q < {27'd0, win_total}) &&
+  wire        win_hit_q = !mount_flush_now && req_window_q && (win_off_q < {27'd0, win_total}) &&
                           win_mask[win_off_q[2:0]] && !req_is_write;
   /* verilator lint_on WIDTHTRUNC */
 
-  wire req_reject = !mounted_w || req_past_end || (req_write && readonly_w);
+  wire req_reject = !eff_mounted || req_past_end || (req_write && eff_readonly);
+
+  // Re-validate a queued S_WAIT request against current media metadata (including same-cycle img_mounted).
+  wire [32:0] room_q33       = {1'b0, eff_capacity} - {1'b0, req_lba_q};
+  wire [31:0] room_q         = room_q33[31:0];
+  wire        req_q_past_end = room_q33[32] || (room_q33[31:0] == 32'd0);
+  wire        req_q_reject   = !eff_mounted || req_q_past_end || (req_is_write && eff_readonly);
+  wire [5:0]  req_blocks_q_clamped = (room_q < {26'd0, req_blocks}) ? room_q[5:0] : req_blocks;
 
   /* verilator lint_off PROCASSINIT */
   reg        hs_ack = 1'b0, hs_wr = 1'b0;
@@ -162,31 +230,46 @@ module pc9821_block_io #(
   assign sd_blk_cnt = sd_blk_cnt_r;
 
   assign busy = req_owed || fetch_active;
-`ifdef VERILATOR
-  always @(posedge clk)
-    if (SERIAL_REQ && rst_n && (req_read || req_write) && busy)
-      $error("pc9821_block_io: SERIAL_REQ engine got a request while busy (serve %0d, fetch %0d)",
-             serve_st, fetch_st);
-`endif
 
   // synthesis translate_off
   always @(posedge clk)
     if (rst_n) begin
+      if (SERIAL_REQ && (req_read || req_write) && busy)
+        $fatal(1, "pc9821_block_io %m: SERIAL_REQ engine got a request while busy (serve %0d, fetch %0d)",
+               serve_st, fetch_st);
       if (req_read && req_write)
         $fatal(1, "pc9821_block_io %m: req_read and req_write together");
       if ((req_read || req_write) && req_owed && !eject)
         $fatal(1, "pc9821_block_io %m: a request while one is owed (serve %0d): it would be dropped without a done", serve_st);
+      if (!req_reject && req_read && (burst_blocks == 5'd0))
+        $fatal(1, "pc9821_block_io %m: burst_blocks underflow (0) on accepted read");
     end
   // synthesis translate_on
 
   /* verilator lint_off PROCASSINIT */
-  reg readonly_r = 1'b1;
+  reg        readonly_r = 1'b1;
+  reg [31:0] sd_lba_r   = 32'd0;
   /* verilator lint_on PROCASSINIT */
   assign readonly = readonly_r;
+  assign sd_lba   = sd_lba_r;
   initial begin
     mounted  = 1'b0;
     capacity = 32'd0;
   end
+
+  wire wait_launch_ok  = !eject && !SERIAL_REQ && (serve_st == S_WAIT) && !win_hit_q && !fetch_active &&
+                         !req_q_reject;
+  wire wait_start_rd   = wait_launch_ok && !req_is_write;
+  wire wait_start_wr   = wait_launch_ok &&  req_is_write;
+  wire new_accept      = !eject && (req_read || req_write) && (serve_st == S_NONE) && !req_reject;
+  wire new_run_upd     = new_accept && !req_write && req_window;
+  wire new_launch_ok   = new_accept && !win_hit_now && (SERIAL_REQ || !fetch_active);
+  wire new_start_rd    = new_launch_ok && !req_write;
+  wire new_start_wr    = new_launch_ok &&  req_write;
+  wire any_start_rd    = wait_start_rd || new_start_rd;
+  wire any_start_wr    = wait_start_wr || new_start_wr;
+  wire any_start_fetch = any_start_rd  || any_start_wr;
+  wire any_start_win   = (wait_start_rd && req_window_q) || (new_start_rd && req_window);
 
   always @(posedge clk) begin
     if (!EXT_MEDIA && img_mounted) begin
@@ -203,7 +286,7 @@ module pc9821_block_io #(
       fetch_write    <= 1'b0;
       fetch_total    <= blocks[4:0];
       fetch_win      <= use_win;
-      sd_lba         <= lba;
+      sd_lba_r       <= lba;
       sd_rd          <= 1'b1;
       sd_wr          <= 1'b0;
       sd_blk_cnt_r   <= blocks - 6'd1;
@@ -212,7 +295,7 @@ module pc9821_block_io #(
       if (use_win) begin
         win_base     <= lba;
         win_total    <= blocks[4:0];
-        win_mask     <= {BURST_SECTORS{1'b0}};
+        win_mask     <= {BURST_SAFE{1'b0}};
       end
       serve_st       <= S_STREAM;
     end
@@ -225,14 +308,14 @@ module pc9821_block_io #(
       fetch_write    <= 1'b1;
       fetch_total    <= 5'd1;
       fetch_win      <= 1'b0;
-      sd_lba         <= lba;
+      sd_lba_r       <= lba;
       sd_rd          <= 1'b0;
       sd_wr          <= 1'b1;
       sd_blk_cnt_r   <= 6'd0;
       words_received <= 13'd0;
       transfer_error <= 1'b0;
       win_total      <= 5'd0;
-      win_mask       <= {BURST_SECTORS{1'b0}};
+      win_mask       <= {BURST_SAFE{1'b0}};
       serve_st       <= S_STREAM;
     end
   endtask
@@ -267,7 +350,7 @@ module pc9821_block_io #(
       transfer_error <= 1'b0;
       win_base     <= 32'd0;
       win_total    <= 5'd0;
-      win_mask     <= {BURST_SECTORS{1'b0}};
+      win_mask     <= {BURST_SAFE{1'b0}};
       run_next     <= 32'd0;
       run_len      <= 8'd0;
       req_window_q <= 1'b0;
@@ -308,7 +391,7 @@ module pc9821_block_io #(
         else
           words_received <= words_received + 13'd1;
       end
-      if (valid_buffer_word && fetch_win) begin
+      if (valid_buffer_word && fetch_win && !mount_flush_now) begin
         cache_ram[hs_addr[WIN_ADDR_BITS-1:0]] <= hs_dout;
         /* verilator lint_off WIDTHTRUNC */
         if (hs_addr[7:0] == 8'd255)
@@ -316,9 +399,19 @@ module pc9821_block_io #(
         /* verilator lint_on WIDTHTRUNC */
       end
 
-      if (win_flush) begin
-        win_mask  <= {BURST_SECTORS{1'b0}};
-        win_total <= 5'd0;
+      if (mount_flush_now) begin
+        if (!any_start_fetch) begin
+          win_mask  <= {BURST_SAFE{1'b0}};
+          win_total <= 5'd0;
+          fetch_win <= 1'b0;
+        end else if (any_start_rd && !any_start_win) begin
+          win_mask  <= {BURST_SAFE{1'b0}};
+          win_total <= 5'd0;
+        end
+        if (!new_run_upd) begin
+          run_len  <= 8'd0;
+          run_next <= 32'd0;
+        end
       end
 
       if (eject) begin
@@ -327,12 +420,11 @@ module pc9821_block_io #(
         sd_wr          <= 1'b0;
         words_received <= 13'd0;
         transfer_error <= 1'b0;
-        rp_run         <= 1'b0;
         if (req_owed) complete(1'b1);
         else if (req_read || req_write) complete(1'b1);
       end else begin
         case (fetch_st)
-          F_IDLE: begin
+          F_IDLE: if (!any_start_fetch) begin
             sd_rd <= 1'b0;
             sd_wr <= 1'b0;
           end
@@ -374,8 +466,9 @@ module pc9821_block_io #(
             rp_addr  <= 9'd0;
             rp_run   <= 1'b1;
           end else if (!fetch_active) begin
-            if (req_is_write) start_write_fetch(req_lba_q);
-            else start_read_fetch(req_lba_q, req_blocks, req_window_q);
+            if (req_q_reject) complete(1'b1);
+            else if (req_is_write) start_write_fetch(req_lba_q);
+            else start_read_fetch(req_lba_q, req_blocks_q_clamped, req_window_q);
           end
         end
 

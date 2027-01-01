@@ -1,28 +1,11 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The SSG-vs-FM level BALANCE at the -86 board's sum against the PAIRED SNDTEST captures - the fail-first for the measured board trim (the die stops at its pins: the SSG leaves on the analog pin 27 as `o_analog = volume_lut[vol_a/b/c]`, fmopna_impl.c:2438-2441, while FM+ADPCM leave as the YM3016 DAC word, so the two paths' ratio is the BOARD's analog summing network and is in no chip model). The WITHIN-SIDE ratio SSG(max)/FM(max) is immune to the two recorders' unrelated gains; measured on each segment's own STEADY-STATE plateau (tools/debug/sndtest_balance.py, output docs/probes/SNDTEST-balance-2026-09-25.txt; an earlier transcript-timed aligner's windows are SUPERSEDED: they were off by one segment) it is XE10+PMD -8.79 dB, XE10 no-PMD -8.79 dB, and this core -3.03 dB, with the frequency sweeps' own SSG/FM pairing in the same files agreeing to 0.05 dB - so 5.76 dB of SSG leg was hot and the JOIN is the psg<<2 baseline times the measured board trim 33/64 (pc9821_opna.sv's SSG_JOIN_NUM/SSG_JOIN_SHIFT). The bench replays SEG 01's FM register program (one sine at TL 0x00, 440.104 Hz) and SEG 07's SSG program (one tone at volume 15, 439.437 Hz) verbatim, measures each leg's steady RMS at the board output, and requires the amplitude ratio x10000 to land in 3239..4077 (-9.79..-7.79 dB) around the capture's -8.79 dB; it also checks the board is silent unprogrammed, that the FM arm really swings (not a drift), and that the FM release is finished before the SSG arm is measured so the residual cannot inflate the ratio. The machine's own SSG sweep is flat within 0.35 dB from 100 Hz to 4 kHz and its FM sweep within 0.1 dB to 2 kHz, its SSG square arrives with its 3rd harmonic at -9.5 dB (the ideal -9.54), and the FM at 440 Hz is a sine below 1 kHz, so the analog capture chain cannot have materially distorted the ratio.
+// The SSG-vs-FM level BALANCE at the -86 board's sum against the PAIRED SNDTEST captures - the fail-first for the measured board trim (the die stops at its pins: the SSG leaves on the analog pin 27 as `o_analog = volume_lut[vol_a/b/c]`, fmopna_impl.c:2438-2441, while FM+ADPCM leave as the YM3016 DAC word, so the two paths' ratio is the BOARD's analog summing network and is in no chip model). The WITHIN-SIDE ratio SSG(max)/FM(max) is immune to the two recorders' unrelated gains; measured on each segment's own STEADY-STATE plateau (tools/debug/sndtest_balance.py, output docs/probes/SNDTEST-balance-2026-09-25.txt) it is XE10+PMD -8.79 dB, XE10 no-PMD -8.79 dB, and the untrimmed psg<<2 join -3.03 dB, with the frequency sweeps' own SSG/FM pairing in the same files agreeing to 0.05 dB - so the SSG leg takes the measured board trim 33/64 (pc9821_opna.sv's SSG_JOIN_NUM/SSG_JOIN_SHIFT). The bench replays SEG 01's FM register program (one sine at TL 0x00, 440.104 Hz) and SEG 07's SSG program (one tone at volume 15, 439.437 Hz) verbatim, measures each leg's steady RMS at the board output, and requires the amplitude ratio x10000 to land in 3239..4077 (-9.79..-7.79 dB) around the capture's -8.79 dB; it also checks the board is silent unprogrammed, that the FM arm really swings (not a drift), and that the FM release is finished before the SSG arm is measured so the residual cannot inflate the ratio. The machine's own SSG sweep is flat within 0.35 dB from 100 Hz to 4 kHz and its FM sweep within 0.1 dB to 2 kHz, its SSG square arrives with its 3rd harmonic at -9.5 dB (the ideal -9.54), and the FM at 440 Hz is a sine below 1 kHz, so the analog capture chain cannot have materially distorted the ratio.
 //
-// WHY THE EXPECTED NUMBER COMES FROM tools/debug/sndtest_balance.py AND NOT FROM
-// a transcript-timed aligner (retired). The aligner's per-segment WINDOW is not a gain window:
-// `dur_ms` is the whole segment slot, hold plus the 0.5 s of written silence that
-// closes it (the transcript's own ENDSEG note: "the delta covers the hold PLUS the
-// 0.5 s of written silence that closes it: a 1.500 s hold reads ~614400 ticks, not
-// 460800"), so a window-RMS mixes signal with silence and reads LOW by a different
-// amount per segment. On top of that the aligner's anchor - "the program's first
-// significant sound" - is SEG 01's FM tone and not SEG 00's start marker, because
-// sndtest.s leaves `sg_vol` at its `.byte 0` initializer: `sec_marker` (called
-// first) never writes it, the first write is in `sec_ssg_vol`, so the MARK's
-// "double beep at 2971.4 Hz, vol=15" is written out as SSG channel A level 0 and
-// never sounds. Measured: the 2971.4 Hz band never exceeds -60 dBFS in the first
-// 12 s of ANY of the three recordings, and the XE10's SEG 01 window (5.78-7.62 s)
-// lands entirely inside the real SEG 02 plateau (6.26-7.76 s). Both mechanisms
-// read the first cut's machine ratio as -9.70 dB instead of -8.79.
-//
-// This bench's own module-side measurement is the cross-check that settles it: with
-// the OLD join it reads -2.99 dB, against the corrected capture's -3.03 for this
-// core - i.e. the capture and the RTL agree to 0.04 dB on this side, where the
-// superseded table claimed -3.20.
+// Measurement method: tools/debug/sndtest_balance.py locates each segment's steady-state
+// plateau directly (excluding the 0.5 s written silence closing each segment, and without
+// relying on SEG 00's silent start marker). Both Xe10 recordings agree at -8.79 dB.
 //
 
 // ==== DUT ====
@@ -53,18 +36,19 @@ module tb_pc9821_opna_sndtest_balance;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, irq;
+  wire       io_rd_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   reg  [5:0] joystick = 6'b111111;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(1'b0),
     .joystick(joystick),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
@@ -98,7 +82,7 @@ module tb_pc9821_opna_sndtest_balance;
       cnt = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) cnt = cnt + 1;
+        if (cen_out) cnt = cnt + 1;
       end
     end
   endtask
@@ -115,7 +99,7 @@ module tb_pc9821_opna_sndtest_balance;
       swing_lo = 1_000_000; swing_hi = -1_000_000;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) begin
+        if (cen_out) begin
           cnt   = cnt + 1;
           sq    = snd_l * snd_l;
           sumsq = sumsq + sq;
@@ -132,7 +116,7 @@ module tb_pc9821_opna_sndtest_balance;
       cnt = 0; vabsmax = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) begin
+        if (cen_out) begin
           cnt = cnt + 1;
           if (snd_l > vabsmax) vabsmax = snd_l;
           if (-snd_l > vabsmax) vabsmax = -snd_l;

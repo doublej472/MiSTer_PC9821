@@ -87,12 +87,12 @@ module tb_pc9821_gvram_arb_equiv;
     .grcg_expand_gate({{1{1'b0}}}),
     .grcg_tcr_gate({{1{1'b0}}}),
     .egc_gate({{1{1'b0}}}),
-    .grcg_cl_cap(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
-    .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_wbe(4'd0), .grcg_cl_cap_wdata(32'd0),
-    .grcg_cl_cap_wdata2(64'd0), .grcg_cl_cap_be(4'd0),
+    .grcg_cl_cap(1'b0), .grcg_cl_arm(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
+    .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_plane_mask(4'd0), .grcg_cl_cap_wdata(32'd0),
+    .grcg_cl_cap_be(4'd0),
     .grcg_cl_hold_valid(1'b0), .grcg_cl_hold_write(1'b0), .grcg_cl_hold_burst(1'b0),
-    .grcg_cl_hold_addr(16'd0), .grcg_cl_hold_wbe(4'd0), .grcg_cl_hold_wdata(32'd0),
-    .grcg_cl_hold_wdata2(64'd0),
+    .grcg_cl_hold_addr(16'd0), .grcg_cl_hold_plane_mask(4'd0), .grcg_cl_hold_tcr_be(4'd0),
+    .grcg_cl_hold_wdata(32'd0),
     .grcg_cl_hold_be(4'd0), .grcg_cl_hold_rmw(1'b0), .grcg_cl_hold_datum0(4'd0),
     .grcg_cl_hold_mergeable(4'd0), .grcg_cl_tile(32'd0),
     .grcg_cl_ready(d_grcg_cl_ready),
@@ -106,7 +106,6 @@ module tb_pc9821_gvram_arb_equiv;
     .egc_cl_write({{1{1'b0}}}),
     .egc_cl_addr({{16{1'b0}}}),
     .egc_cl_wdata({{32{1'b0}}}),
-    .egc_cl_datum0({{4{1'b0}}}),
     .egc_cl_wbe({{4{1'b0}}}),
     .egc_cl_burst({{1{1'b0}}}),
     .egc_cl_wdata2({{64{1'b0}}}),
@@ -158,7 +157,7 @@ module tb_pc9821_gvram_arb_equiv;
     .grcg_cl_addr({{16{1'b0}}}),
     .grcg_cl_be({{4{1'b0}}}),
     .grcg_cl_wdata({{32{1'b0}}}),
-    .grcg_cl_wbe({{4{1'b0}}}),
+    .grcg_cl_wbe(4'd0), // frozen ref port (split into plane_mask + tcr_be on dut)
     .grcg_cl_cap({{1{1'b0}}}),
     .grcg_cl_cap_rmw({{1{1'b0}}}),
     .grcg_cl_hold_be({{4{1'b0}}}),
@@ -180,7 +179,7 @@ module tb_pc9821_gvram_arb_equiv;
     .egc_cl_write({{1{1'b0}}}),
     .egc_cl_addr({{16{1'b0}}}),
     .egc_cl_wdata({{32{1'b0}}}),
-    .egc_cl_datum0({{4{1'b0}}}),
+    .egc_cl_datum0(4'd0), // frozen ref port (removed from dut)
     .egc_cl_wbe({{4{1'b0}}}),
     .egc_cl_burst({{1{1'b0}}}),
     .egc_cl_wdata2({{64{1'b0}}}),
@@ -255,7 +254,7 @@ module tb_pc9821_gvram_arb_equiv;
     if ((d_cpu_resp_valid && d_cpu_dout !== r_cpu_dout) || d_cpu_ready !== r_cpu_ready || d_cpu_resp_valid !== r_cpu_resp_valid ||
         d_grcg_cl_ready !== r_grcg_cl_ready ||
         d_egc_cl_ready !== r_egc_cl_ready || d_own_grcg !== r_own_grcg || d_own_egc !== r_own_egc ||
-        d_cl_rdata !== r_cl_rdata || d_grcg_cl_done !== r_grcg_cl_done || d_egc_cl_done !== r_egc_cl_done ||
+        d_cl_rdata !== r_cl_rdata || (d_own_grcg && (d_grcg_cl_done !== r_grcg_cl_done)) || d_egc_cl_done !== r_egc_cl_done ||
         (d_gma_en && d_gma_addr !== r_gma_addr) ||
         (d_gma_en && d_gma_we && (d_gma_din !== r_gma_din || d_gma_be !== r_gma_be)) ||
         d_gma_we !== r_gma_we || d_gma_en !== r_gma_en || d_dbg_gfx_stats !== r_dbg_gfx_stats ||

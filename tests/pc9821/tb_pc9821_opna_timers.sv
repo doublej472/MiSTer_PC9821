@@ -27,7 +27,7 @@
 //   * Phi M for this board is 7.9872 MHz: NP2kai sound/opngen.h:13 has
 //     OPNA_CLOCK = 3993600 and sound/opna.c:123 doubles it for the FM engine,
 //     and the glue's clock enable runs at that doubled rate
-//     (pc9821_opna.sv:124 `CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ`).
+//     (pc9821_opna.sv:125 `CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ`).
 //   * Which bit does what is NP2kai sound/opntimer.c:172-231 (opna_settimer),
 //     cross-checked against sound/opntimer.c:104-145 (fmport_a/fmport_b):
 //     0x27 bit0 starts Timer A, bit1 starts Timer B, bit2 enables A's IRQ,
@@ -75,7 +75,7 @@ module tb_pc9821_opna_timers;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(1'b0),
     .snd_l(snd_l), .snd_r(snd_r),
@@ -93,7 +93,7 @@ module tb_pc9821_opna_timers;
   reg         pic_cpu_inta = 0;
   wire [31:0] pic_inta_din;
   wire        pic_inta_ready;
-  wire [7:0]  pic_dout, pic_dbg_imr, pic_dbg_irr, pic_dbg_isr;
+  wire [7:0]  pic_dout, pic_dbg_imr, pic_dbg_irr, pic_dbg_isr, pic_dbg_s_isr;
   wire        pic_pit_out0, pic_pit_out1, pic_pit_out2;
 
   pc9821_interrupts #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) pic (
@@ -107,7 +107,8 @@ module tb_pc9821_opna_timers;
     .cpu_intr(pic_cpu_intr), .cpu_inta(pic_cpu_inta),
     .cpu_inta_din(pic_inta_din), .cpu_inta_ready(pic_inta_ready),
     .pit_out0(pic_pit_out0), .pit_out1(pic_pit_out1), .pit_out2(pic_pit_out2),
-    .dbg_imr(pic_dbg_imr), .dbg_irr(pic_dbg_irr), .dbg_isr(pic_dbg_isr)
+    .dbg_imr(pic_dbg_imr), .dbg_irr(pic_dbg_irr), .dbg_isr(pic_dbg_isr),
+    .dbg_s_imr(), .dbg_s_isr(pic_dbg_s_isr)
   );
 
   integer errors = 0;
@@ -175,6 +176,22 @@ module tb_pc9821_opna_timers;
       pic_wr = 1;
       @(negedge clk);
       pic_wr = 0;
+    end
+  endtask
+
+  task automatic pic_read(input [15:0] portnum, output [7:0] data);
+    begin
+      @(negedge clk);
+      pic_addr = portnum;
+      pic_master_cs = (portnum == 16'h0000) || (portnum == 16'h0002);
+      pic_slave_cs  = (portnum == 16'h0008) || (portnum == 16'h000A);
+      pic_pit_cs    = 0;
+      pic_rd = 1;
+      #1 data = pic_dout;
+      @(negedge clk);
+      pic_rd = 0;
+      pic_master_cs = 0;
+      pic_slave_cs  = 0;
     end
   endtask
 
@@ -369,11 +386,13 @@ module tb_pc9821_opna_timers;
     while (!pic_cpu_intr && n_cycles < 3000000) begin @(posedge clk); n_cycles = n_cycles + 1; end
     if (!pic_cpu_intr)
       fail("the OPNA timer IRQ never reached the 8259");
-    if (pic.dbg_irr[7] !== 1'b1)
+    if (pic_dbg_irr[7] !== 1'b1)
       fail("the sound line did not raise the master's cascade input (IRQ7)");
-    if (pic.dbg_irr[5] !== 1'b0)
+    if (pic_dbg_irr[5] !== 1'b0)
       fail("the sound line raised master IRQ5; the factory-default line is the slave's IRQ12");
-    if (pic.slave.ir_latch[4] !== 1'b1)
+    pic_write(16'h0008, 8'h0A); // OCW3: read slave IRR
+    pic_read(16'h0008, st);
+    if (st[4] !== 1'b1)
       fail("the sound line did not latch the slave's IR4 (system IRQ12)");
 
     inta_cycle();
@@ -383,7 +402,7 @@ module tb_pc9821_opna_timers;
                pic_inta_din[7:0]);
       errors = errors + 1;
     end
-    if (pic.slave.isr !== 8'h10)
+    if (pic_dbg_s_isr !== 8'h10)
       fail("the acknowledge did not put the slave's IR4 in service");
     sound_o(8'h27, 8'h28);
     repeat (60) @(posedge clk);

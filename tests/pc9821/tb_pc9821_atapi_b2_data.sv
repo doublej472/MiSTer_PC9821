@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATAPI_B2_DATA: with the CD on the selected bank in a data phase, setting 0x0432 bit 2 (05) leaves the data port 0x0640/0x0641 with the CD, as the hard-disk bank's data port is left with its drive (pc9821_ata's bit-2 echo covers the task file 0x0642-0x064E only; todo/storage/ide-bank-select.md, docs/probes/KIT2-XE10-IDE2.TXT:8): an IDENTIFY PACKET DEVICE read with 05 written after its first word returns the same 256 words as one read wholly at 01, every data-port read is answered by the CD (io_own), and the drive leaves DRQ only after its last word, while the task file in that state is still handed to the bit-2 echo - FAIL-FIRST, the CD gave up the data port in the bit-2 state while still advancing its buffer pointer on the read, so the guest read FF FF and the CD consumed the word.
@@ -27,10 +28,16 @@ module tb_pc9821_atapi_b2_data;
   wire [31:0] cdda_data;
 
   // ==== DUT ====
+  `PC9821_ATAPI_ADDR_DECODE(cd_dec, io_addr)
+  `PC9821_ATAPI_BANK_LATCH(cd_dec, clk, rst_n, io_wr, io_addr, io_din)
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b0)) cd (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
+      .io_rd(io_rd), .io_wr(io_wr),
+      .tf_sel(cd_dec_tf_sel), .tf_reg(cd_dec_tf_reg),
+      .ctl_sel(cd_dec_ctl_sel), .ctl_addr(cd_dec_ctl_addr),
+      .bank1_in(cd_dec_bank1), .bank_b2_in(cd_dec_bank_b2),
+      .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq), .xfer(),
       .img_mounted(img_mounted), .img_size(img_size),
       .sd_lba(sd_lba), .sd_blk_cnt(sd_blk_cnt), .sd_rd(sd_rd), .sd_ack(sd_ack),

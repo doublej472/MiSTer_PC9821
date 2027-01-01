@@ -1,6 +1,7 @@
 // tb_pc9821_ata_ideki - the hard disk's status answers against the Xe10's IDEKI and IDEK rows.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_IDEKI: the hard disk answers the way the Xe10's drive does in the XE10N /IDEKI rows (docs/probes/XAUTO2-XE10-IDEKI.TXT) and /IDEK rows (docs/probes/XAUTO-XE10-IDEK.TXT): a READ SECTORS waiting for its sector reads 0xD0 at 0x074C and 0x064E, then 0x58 with INTRQ (RD_0M, RD_0S); an IDENTIFY held busy reads 0xD0 (EC_0M); a READ SECTORS at the LBA one past the capacity ends with STATUS 0x51, ERROR 0x10, INTRQ and 0x0433 bit 0 set and no sector request (RNX_0M); SET FEATURES AA aborts with STATUS 0x51, ERROR 0x04 and INTRQ (EF_0M) while SET FEATURES 03 still completes 0x50; SET MULTIPLE 3 aborts with STATUS 0x51, ERROR 0x04 (IDEK SETMULT n=3); with device 1 selected and absent, 0x0642-0x064C read 0x0E and 0x064E/0x074C read 0x00, an IDENTIFY to it raises no INTRQ, and device 0 reads 0x50 again (IDEK UNIT1, IDEKI U1_0M); a command written while a READ SECTORS is busy replaces it once the outstanding sector is in: IDENTIFY presents one 256-word block with 0x58 and one INTRQ, its word 0 the IDENTIFY page's 0x044A as NP2kai ideio_o64e makes it (the capture counts the block and logs no content), INITIALIZE DEVICE PARAMETERS ends 0x50 with no data phase, the busy reading 0xD0 throughout and no further sector requested (IDEK C2B_EC, C2B_91); a command written in a data phase whose read-ahead is outstanding reads 0xD0 (IDEK C2D_EC); EXECUTE DEVICE DIAGNOSTIC raises INTRQ and leaves 0x0642-0x064E reading 01 01 01 00 00 00 50, drive/head 0x00 (IDEK DIAG); and READ BUFFER (0xE4) completes rather than aborting: 0x58 with INTRQ, one 256-word block holding the sector buffer (the sector just read, ATA-3 READ BUFFER), then STATUS 0x50 and ERROR 0x00 with no sector request (IDEK ABT_E4).
@@ -33,12 +34,13 @@ module tb_pc9821_ata_ideki;
   reg [7:0] lo, hi;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -150,8 +152,7 @@ module tb_pc9821_ata_ideki;
       rst_n = 0;
       repeat (4) @(negedge clk);
       rst_n = 1;
-      while (dut.current_cylinders !== 16'd14) @(negedge clk);
-      repeat (4) @(negedge clk);
+      repeat (80) @(negedge clk);
       ad_reqs = 0;
       write_byte(16'h0432, 8'h00);
     end

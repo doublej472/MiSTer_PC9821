@@ -5,6 +5,7 @@
 // Reference: NP2kai ideio_o430 ignores writes with bit 7 set; QEMU hw/ide/pc98-ide.c:120-137 `cur_bus = &bus[val & 1]`.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_BLOCKMAP:
@@ -33,10 +34,11 @@ module tb_pc9821_ata_blockmap;
   wire [31:0] dbg_cmd;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .block_read(block_read), .block_write(block_write), .block_lba(block_lba),

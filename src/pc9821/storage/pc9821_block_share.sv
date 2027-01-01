@@ -1,6 +1,51 @@
-// One HPS block engine shared by the hard disks and both floppy drives (docs/dev/trade-candidates.md T9). The real
-// machine overlaps FDC and IDE transfers (NP2kai io/fdc.c:88, cbus/ideio.c:306-321).
+// One shared host block engine arbitrated across four media slots (two hard disks, two floppy drives).
+// The real machine overlaps FDC and IDE transfers (NP2kai io/fdc.c:88, cbus/ideio.c:306-321).
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Single synchronous `clk` domain; no module parameters.
+//    - Active-low synchronous `rst_n` resets the arbiter, pending requests, and kill flags while preserving
+//      all four slots' latched media metadata (`a/d/b/c` mounted/readonly/capacity); `*_img_mounted` strobes
+//      are sampled even while `!rst_n`.
+// 2. Handshake:
+//    - Four-slot ownership: port A serves HDD slots `a` (HDD0, `a_req_unit = 0`) and `d` (HDD1, `a_req_unit = 1`);
+//      port B serves FDD slots `b` (FDD0, `b_req_slot = 0`) and `c` (FDD1, `b_req_slot = 1`).
+//    - Port A (`a_req_read`, `a_req_write`, `a_req_lba[31:0]`, `a_req_window`, `a_req_unit`, `a_req_done`,
+//      `a_req_error`, `a_busy`, `a_buf_*`): mutually exclusive 1-cycle request pulses, never asserted while
+//      `a_pend` is already high (both sim-only `$fatal`); `a_req_lba` and `a_req_unit` MUST hold while
+//      pending (`a_pend`, until granted in `ARB_IDLE`), and `a_req_window` MUST hold from accept through
+//      engine issue (`ARB_REQ`) (both sim-only `$fatal`).
+//    - Port B (`b_req_read`, `b_req_write`, `b_req_lba[15:0]`, `b_req_slot`, `b_req_done`, `b_req_error`,
+//      `b_busy`, `b_buf_*`): `b_req_lba` and `b_req_slot` are latched on accept (`!b_pend`). `b_req_write` is
+//      accepted either standalone (`b_req_read = 0`) or combined with `b_req_read = 1` (held write-qualifier
+//      encoding). The caller MUST release `b_req_read`/`b_req_write` once `b_busy` asserts; leaving them high
+//      after `grant_b` clears `b_pend` re-latches a duplicate request.
+//    - Media mounts (`a/d/b/c_img_mounted`, `*_img_readonly`, `*_img_size[63:0]`): 1-cycle mount/eject pulses;
+//      mounting a slot while a write for that slot is pending or in `ARB_META` kills the write (`*_req_done=1`,
+//      `*_req_error=1`, no host `sd_wr`).
+//    - Host SD slots (`a/d/b/c_sd_*`, shared `sd_buff_wr`, `sd_buff_addr[12:0]`, `sd_buff_dout[15:0]`):
+//      `a/d/b/c_sd_ack` MUST be at-most-one-hot (`$onehot0`, sim-only `$fatal`).
+//    - Debug (`dbg_hps_cycles[31:0]`): forwarded from the internal `pc9821_block_io` engine.
+// 3. Latency & Mode Asymmetry:
+//    - Round-robin arbitration between port A and port B (`last_owner`); switching the owning slot incurs one
+//      `ARB_META` cycle (`ARB_IDLE -> ARB_META -> ARB_REQ -> ARB_HELD`), while back-to-back requests to the
+//      same slot skip `ARB_META` (`ARB_IDLE -> ARB_REQ`).
+//    - Read-ahead caching (`req_window`) is enabled for port A only (`!eng_owner && a_req_window`) and flushed
+//      automatically on HDD unit change (`win_unit_change`) or remount of the cached HDD unit.
+//    - Broadcast `sd_*` rule: `*_sd_lba`, `*_sd_blk_cnt`, and `*_sd_buff_din` are broadcast identically to all
+//      four slots; `*_sd_rd` and `*_sd_wr` are one-hot gated to the active slot. Write-back read data selects
+//      `b_buf_rd_data` vs `a_buf_rd_data` directly from `b_sd_ack | c_sd_ack` so pre-reset in-flight host
+//      writes still read the acknowledged group's buffer.
+// 4. Packing & Valid Ranges:
+//    - HDD capacity (`a`, `d`): truncates `*_img_size` to whole 512-byte sectors (`< 512` = 0/unmounted,
+//      `>= 2^41` saturates to `32'hFFFF_FFFF`, else `size[40:9]`).
+//    - FDD capacity (`b`, `c`): rounds partial trailing bytes up to a full sector (`+ |size[8:0]`) and
+//      saturates to `17'h10000` (`65536` sectors = 32 MiB) via `cap_sat`; `< 512` bytes yields `17'd0`.
+//    - `a_req_lba[31:0]` is 32-bit LBA; `b_req_lba[15:0]` is zero-extended to 32 bits (`0..65535`).
+//    - `dbg_hps_cycles[31:0]`: saturating `clk` cycle count from engine request accept to `req_done`,
+//      latched on each completed engine transfer.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_block_share (
@@ -16,7 +61,7 @@ module pc9821_block_share (
 
     input  wire        a_req_read,
     input  wire        a_req_write,
-    // a_req_lba and a_req_unit hold from a request until its a_req_done (checked below).
+    // a_req_lba/a_req_unit hold while pending (until grant); a_req_window holds through ARB_REQ (checked below).
     input  wire [31:0] a_req_lba,
     input  wire        a_req_window,
     input  wire        a_req_unit,
@@ -50,6 +95,9 @@ module pc9821_block_share (
     input  wire        b_img_readonly,
     input  wire [63:0] b_img_size,
 
+    // b_req_write is accepted either standalone (b_req_read=0) or combined with
+    // b_req_read=1 (held write-qualifier encoding); b_req_lba and
+    // b_req_slot are latched on accept.
     input  wire        b_req_read,
     input  wire        b_req_write,
     input  wire [15:0] b_req_lba,
@@ -180,8 +228,9 @@ module pc9821_block_share (
 
   wire a_want = a_pend;
   wire b_want = b_pend;
-  wire grant_a_now = a_want && (!b_want || !last_owner);
-  wire grant_b_now = b_want && (!a_want ||  last_owner);
+  // last_owner: 0 = A last, 1 = B last; favor !last_owner so simultaneous demand alternates.
+  wire grant_a_now = a_want && (!b_want ||  last_owner);
+  wire grant_b_now = b_want && (!a_want || !last_owner);
   wire granting    = (arb == ARB_IDLE) && (a_want || b_want);
   wire grant_a     = granting && grant_a_now;
   wire grant_b     = granting && grant_b_now;
@@ -199,6 +248,10 @@ module pc9821_block_share (
   wire        md_latch_ro = owner_sel[1] ? (owner_sel[0] ? c_readonly     : b_readonly)
                                          : (owner_sel[0] ? d_readonly     : a_readonly);
   wire        md_inplace  = md_mount;
+  wire [31:0] md_cap_now  = owner_sel[1] ? {15'd0, (owner_sel[0] ? c_cap_d : b_cap_d)}
+                                         : ((|md_size[63:41]) ? 32'hFFFFFFFF : md_size[40:9]);
+  wire [31:0] md_eff_cap  = md_inplace ? md_cap_now  : md_capacity;
+  wire        md_eff_ro   = md_inplace ? md_readonly : md_latch_ro;
 
   wire bio_img_mounted;
   wire [63:0] bio_img_size;
@@ -249,7 +302,7 @@ module pc9821_block_share (
 
   pc9821_block_io #(.SERIAL_REQ(1), .EXT_MEDIA(1)) engine (
       .clk(clk), .rst_n(rst_n),
-      .ext_mounted(1'b1), .ext_readonly(md_latch_ro), .ext_capacity(md_capacity),
+      .ext_mounted(1'b1), .ext_readonly(md_eff_ro), .ext_capacity(md_eff_cap),
       .img_mounted(bio_img_mounted), .img_readonly(bio_img_readonly), .img_size(bio_img_size),
       /* verilator lint_off PINCONNECTEMPTY */
       .mounted(), .readonly(), .capacity(),
@@ -307,6 +360,13 @@ module pc9821_block_share (
   assign b_busy = b_pend || (owner && (arb != ARB_IDLE));
   assign a_busy = a_pend || (!owner && (arb != ARB_IDLE));
 
+  wire w_kill_set = (b_req_write && !b_pend && b_mnt_take) ||
+                    (b_pend && b_pend_write && b_mnt_pend) ||
+                    (owner && grant_write && (arb == ARB_META) && b_mnt_grant);
+  wire a_kill_set = (a_req_write && !a_pend && a_mnt_take) ||
+                    (a_pend && a_pend_write && a_mnt_take) ||
+                    (!owner && grant_write && (arb == ARB_META) && a_mnt_grant);
+
   always @(posedge clk) begin
     if (!rst_n) begin
       arb          <= ARB_IDLE;
@@ -334,26 +394,16 @@ module pc9821_block_share (
         a_pend       <= 1'b1;
         a_pend_write <= a_req_write;
       end
-      if (b_req_read && !b_pend) begin
+      if ((b_req_read || b_req_write) && !b_pend) begin
         b_pend       <= 1'b1;
         b_pend_write <= b_req_write;
         b_pend_lba   <= b_req_lba;
         b_pend_slot  <= b_req_slot;
       end
       w_kill_done <= kill_now;
-      if (kill_now)
-        w_kill <= 1'b0;
-      else if ((b_req_read && !b_pend && b_req_write && b_mnt_take) ||
-               (b_pend && b_pend_write && b_mnt_pend) ||
-               (owner && grant_write && (arb == ARB_META) && b_mnt_grant))
-        w_kill <= 1'b1;
+      w_kill      <= (w_kill && !kill_now) || w_kill_set;
       a_kill_done <= a_kill_now;
-      if (a_kill_now)
-        a_kill <= 1'b0;
-      else if ((a_req_write && !a_pend && a_mnt_take) ||
-               (a_pend && a_pend_write && a_mnt_take) ||
-               (!owner && grant_write && (arb == ARB_META) && a_mnt_grant))
-        a_kill <= 1'b1;
+      a_kill      <= (a_kill && !a_kill_now) || a_kill_set;
 
       case (arb)
         ARB_IDLE: if (a_want || b_want) begin
@@ -383,14 +433,33 @@ module pc9821_block_share (
     end
   end
 
-`ifdef VERILATOR
+  // synthesis translate_off
   reg [32:0] a_hold_q;
+  reg        a_win_q;
+  wire       a_win_hold = a_pend || (!owner && ((arb == ARB_META) || (arb == ARB_REQ)));
   always @(posedge clk) begin
-    if (rst_n && a_pend && ({a_req_unit, a_req_lba} != a_hold_q))
-      $error("pc9821_block_share: a_req_lba/a_req_unit moved while a request was pending");
-    if ((a_req_read || a_req_write) && !a_pend) a_hold_q <= {a_req_unit, a_req_lba};
+    if (!rst_n) begin
+      a_hold_q <= 33'd0;
+      a_win_q  <= 1'b0;
+    end else begin
+      if (a_req_read && a_req_write)
+        $fatal(1, "pc9821_block_share %m: a_req_read and a_req_write asserted together");
+      if ((a_req_read || a_req_write) && a_pend)
+        $fatal(1, "pc9821_block_share %m: port A request asserted while a_pend is already high");
+      if (a_pend && ({a_req_unit, a_req_lba} != a_hold_q))
+        $fatal(1, "pc9821_block_share %m: a_req_lba/a_req_unit moved while a request was pending");
+      if (a_win_hold && (a_req_window != a_win_q))
+        $fatal(1, "pc9821_block_share %m: a_req_window moved before engine accept (ARB_REQ)");
+      if ((a_req_read || a_req_write) && !a_pend) begin
+        a_hold_q <= {a_req_unit, a_req_lba};
+        a_win_q  <= a_req_window;
+      end
+      if (!$onehot0({d_sd_ack, c_sd_ack, b_sd_ack, a_sd_ack}))
+        $fatal(1, "pc9821_block_share: multiple sd_ack asserted concurrently: %b",
+               {d_sd_ack, c_sd_ack, b_sd_ack, a_sd_ack});
+    end
   end
-`endif
+  // synthesis translate_on
 
 endmodule
 

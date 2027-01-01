@@ -17,30 +17,46 @@ module tb_pc9821_pcm86_buf;
   reg  [14:0] wr_addr = 0;
   reg   [7:0] wr_data = 0;
 
-  reg         rd_req  = 0;
-  reg  [14:0] rd_addr = 0;
+  reg         rd_req   = 0;
+  reg         rd_flush = 0;
+  reg  [14:0] rd_addr  = 0;
   wire  [7:0] rd_data;
   wire        rd_valid;
+  wire        rd_busy;
+
+  wire        mem_valid, mem_ready, mem_write, mem_resp_valid;
+  wire [14:0] mem_addr;
+  wire  [7:0] mem_wdata, mem_rdata;
 
   wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
-  wire [31:0] sdram_addr, sdram_din, sdram_dout;
+  wire [26:0] sdram_addr;
+  wire [31:0] sdram_din, sdram_dout;
   wire  [3:0] sdram_be;
-  wire  [7:0] sdram_burstcount;
 
   pc9821_pcm86_buf dut (
-    .clk(clk), .reset(reset), .buf_base(BUF_BASE),
+    .clk(clk), .reset(reset), .soft_reset(1'b0),
     .wr_en(wr_en), .wr_addr(wr_addr), .wr_data(wr_data), .wr_wait(wr_wait),
-    .rd_req(rd_req), .rd_addr(rd_addr), .rd_data(rd_data), .rd_valid(rd_valid),
+    .rd_req(rd_req), .rd_flush(rd_flush), .rd_addr(rd_addr), .rd_data(rd_data), .rd_valid(rd_valid),
+    .rd_busy(rd_busy),
+    .mem_valid(mem_valid), .mem_ready(mem_ready), .mem_write(mem_write),
+    .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
+    .mem_resp_valid(mem_resp_valid)
+  );
+
+  mem_byte_port #(.AW(15)) u_port (
+    .clk(clk), .reset(reset), .base_addr(BUF_BASE[26:0]),
+    .req_valid(mem_valid), .req_ready(mem_ready), .req_write(mem_write),
+    .req_addr(mem_addr), .req_wdata(mem_wdata),
+    .resp_rdata(mem_rdata), .resp_valid(mem_resp_valid),
     .sdram_valid(sdram_valid), .sdram_ready(sdram_ready), .sdram_write(sdram_write),
     .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
-    .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
-    .sdram_burstcount(sdram_burstcount)
+    .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be)
   );
 
   pcm86_sdram_model #(.BASE_HI(BUF_BASE[31:15])) u_sdram (
     .clk(clk), .reset(reset),
     .valid(sdram_valid), .ready(sdram_ready), .write(sdram_write),
-    .addr(sdram_addr), .din(sdram_din), .dout(sdram_dout),
+    .addr({5'd0, sdram_addr}), .din(sdram_din), .dout(sdram_dout),
     .resp_valid(sdram_resp_valid), .be(sdram_be)
   );
 
@@ -176,6 +192,171 @@ module tb_pc9821_pcm86_buf;
         rd(15'h1000 + 15'(i), got);
         if (got !== (8'h80 + i[7:0]))
           begin $display("FAIL: one-clk burst %0d: wrote %02x, read %02x", i, 8'h80 + i[7:0], got); errors = errors + 1; end
+      end
+    end
+
+    // CHK-7: rd_flush drops both an in-flight read and a queued read without
+    // poisoning a following read.
+    begin : flush_chk
+      integer saw_valid, k;
+      wr(15'h0200, 8'h5C);
+      wr(15'h0201, 8'h93);
+      repeat (20) @(posedge clk);
+
+      // In-flight read flush: issue rd_req, wait until SDRAM read is launched,
+      // then pulse rd_flush before sdram_resp_valid returns.
+      @(negedge clk);
+      rd_addr = 15'h0200; rd_req = 1'b1;
+      @(posedge clk); #1 rd_req = 1'b0;
+      @(posedge clk); #1; // B_IDLE -> B_RD launched
+      @(negedge clk);
+      rd_flush = 1'b1;
+      @(posedge clk); #1 rd_flush = 1'b0;
+      saw_valid = 0;
+      for (k = 0; k < 20; k = k + 1) begin
+        if (rd_valid) saw_valid = saw_valid + 1;
+        @(posedge clk); #1;
+      end
+      if (saw_valid != 0)
+        fail("CHK-7a: rd_flush did not suppress in-flight rd_valid");
+
+      // Next read must return the new address cleanly.
+      rd(15'h0201, got);
+      if (got !== 8'h93)
+        begin $display("FAIL: CHK-7a post-flush read: wanted 0x93, got %02x", got); errors = errors + 1; end
+
+      // Queued read flush while a write is draining: rd_pending set during B_WR,
+      // then cancelled by rd_flush before B_RD starts.
+      @(negedge clk);
+      wr_addr = 15'h0202; wr_data = 8'h77; wr_en = 1'b1;
+      rd_addr = 15'h0200; rd_req  = 1'b1;
+      @(posedge clk); #1 wr_en = 1'b0; rd_req = 1'b0;
+      @(negedge clk);
+      rd_flush = 1'b1;
+      @(posedge clk); #1 rd_flush = 1'b0;
+      saw_valid = 0;
+      for (k = 0; k < 20; k = k + 1) begin
+        if (rd_valid) saw_valid = saw_valid + 1;
+        @(posedge clk); #1;
+      end
+      if (saw_valid != 0)
+        fail("CHK-7b: rd_flush did not cancel queued rd_pending");
+
+      rd(15'h0202, got);
+      if (got !== 8'h77)
+        begin $display("FAIL: CHK-7b write during flush lost: wanted 0x77, got %02x", got); errors = errors + 1; end
+
+      // CHK-7c (R39): rd_flush arriving on the exact sdram_resp_valid cycle in B_RWAIT must
+      // suppress rd_valid, leave rd_drop clear, and not poison the following read.
+      @(negedge clk);
+      rd_addr = 15'h0200; rd_req = 1'b1;
+      @(posedge clk); #1 rd_req = 1'b0;
+      k = 0;
+      while (!sdram_resp_valid && k < 20) begin
+        @(negedge clk); k = k + 1;
+      end
+      if (!sdram_resp_valid) fail("CHK-7c setup: sdram_resp_valid did not arrive");
+      rd_flush = 1'b1;
+      @(posedge clk); #1 rd_flush = 1'b0;
+      if (rd_valid) fail("CHK-7c: rd_valid asserted on same-cycle rd_flush + sdram_resp_valid");
+      if (rd_busy)  fail("CHK-7c: rd_busy stayed high on same-cycle rd_flush + sdram_resp_valid");
+      rd(15'h0201, got);
+      if (got !== 8'h93)
+        begin $display("FAIL: CHK-7c post-flush read: wanted 0x93, got %02x", got); errors = errors + 1; end
+    end
+
+    // CHK-8: rd_busy stays high while a flushed in-flight SDRAM read drains, then drops so a
+    // caller waiting on rd_busy can issue the next read without deadlocking.
+    begin : chk_8_rd_busy
+      integer guard;
+      wr(15'd20, 8'h4C);
+      @(negedge clk);
+      rd_addr = 15'd20; rd_req = 1'b1;
+      @(posedge clk); #1 rd_req = 1'b0;
+      guard = 0;
+      while (!(sdram_valid && !sdram_write && sdram_ready) && guard < 20) begin
+        @(posedge clk); #1; guard = guard + 1;
+      end
+      @(negedge clk); rd_flush = 1'b1;
+      @(posedge clk); #1 rd_flush = 1'b0;
+      if (!rd_busy) fail("CHK-8 rd_busy dropped while flushed SDRAM read was still in flight");
+      guard = 0;
+      while (rd_busy && guard < 20) begin @(posedge clk); #1; guard = guard + 1; end
+      if (rd_busy) fail("CHK-8 rd_busy stayed stuck high after flushed read drained");
+      rd(15'd20, got);
+      if (got !== 8'h4C)
+        begin $display("FAIL: CHK-8 post-drain read: wanted 0x4C, got %02x", got); errors = errors + 1; end
+    end
+
+    // CHK-9: bounded read fairness under sustained back-to-back writes, preserving same-address
+    // write-before-read ordering.
+    begin : chk_9_starvation
+      integer cyc_k, wr_issued, rd_done_cyc, got_rd;
+      reg [7:0] rd_val;
+
+      // 9a: Same-cycle wr_en + rd_req to the same address must commit the write before reading.
+      wr(15'h0300, 8'hAA);
+      repeat (20) @(posedge clk);
+      @(negedge clk);
+      wr_addr = 15'h0300; wr_data = 8'h55; wr_en  = 1'b1;
+      rd_addr = 15'h0300; rd_req  = 1'b1;
+      @(posedge clk); #1 wr_en = 1'b0; rd_req = 1'b0;
+      cyc_k = 0;
+      while (!rd_valid && cyc_k < 50) begin @(posedge clk); #1; cyc_k = cyc_k + 1; end
+      if (!rd_valid) fail("CHK-9a: same-cycle WBR read never completed");
+      else if (rd_data !== 8'h55)
+        begin $display("FAIL: CHK-9a same-cycle WBR: wanted 0x55, got %02x", rd_data); errors = errors + 1; end
+
+      // 9b: Sustained back-to-back writes must not starve a queued read, and writes queued
+      // before rd_req must commit before the read runs.
+      wr(15'h0310, 8'hC7);
+      repeat (20) @(posedge clk);
+      wr_issued   = 0;
+      got_rd      = 0;
+      rd_done_cyc = -1;
+      rd_val      = 8'h00;
+      for (cyc_k = 0; cyc_k < 120; cyc_k = cyc_k + 1) begin
+        @(negedge clk);
+        if (!wr_wait && wr_issued < 40) begin
+          wr_addr   = 15'h0400 + 15'(wr_issued);
+          wr_data   = 8'h10 + wr_issued[7:0];
+          wr_en     = 1'b1;
+          wr_issued = wr_issued + 1;
+        end else begin
+          wr_en = 1'b0;
+        end
+        // Issue read targeting the first streamed write (already queued) once 3 writes are in flight.
+        if (cyc_k == 3) begin
+          rd_addr = 15'h0401;
+          rd_req  = 1'b1;
+        end else begin
+          rd_req = 1'b0;
+        end
+        @(posedge clk);
+        #1;
+        if (rd_valid) begin
+          got_rd      = got_rd + 1;
+          rd_done_cyc = cyc_k;
+          rd_val      = rd_data;
+        end
+      end
+      @(negedge clk); wr_en = 1'b0; rd_req = 1'b0;
+      if (got_rd != 1)
+        begin $display("FAIL: CHK-9b read starved under sustained writes (got_rd=%0d, wr_issued=%0d)", got_rd, wr_issued); errors = errors + 1; end
+      else begin
+        if (rd_val !== 8'h11)
+          begin $display("FAIL: CHK-9b WBR under sustained writes: wanted 0x11, got %02x", rd_val); errors = errors + 1; end
+        if (rd_done_cyc > 40)
+          begin $display("FAIL: CHK-9b read latency unbounded under sustained writes (done at cyc %0d)", rd_done_cyc); errors = errors + 1; end
+      end
+      // Verify all 40 streamed writes committed intact once drained.
+      repeat (200) @(posedge clk);
+      if (wr_issued != 40)
+        begin $display("FAIL: CHK-9b expected 40 writes issued, got %0d", wr_issued); errors = errors + 1; end
+      for (i = 0; i < wr_issued; i = i + 1) begin
+        rd(15'h0400 + 15'(i), got);
+        if (got !== (8'h10 + i[7:0]))
+          begin $display("FAIL: CHK-9b streamed write %0d: wanted %02x, got %02x", i, 8'h10 + i[7:0], got); errors = errors + 1; end
       end
     end
 

@@ -122,7 +122,7 @@ module tb_pit_tick_at #(parameter integer CLK_HZ = 90_000_000) (
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== CHECKS ====
@@ -158,7 +158,7 @@ module tb_pit_tick_at #(parameter integer CLK_HZ = 90_000_000) (
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
       cpu_write = 1'b0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 

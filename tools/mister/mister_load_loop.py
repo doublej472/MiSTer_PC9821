@@ -2,7 +2,7 @@
 """Load a core over and over on a MiSTer and check that every load starts the scaler and can still
 take a screenshot.
 
-The "scaler wedge" (docs/dev/mister-testing.md, Screenshots) is a card state in which the scaler's frame
+The "scaler wedge" is a card state in which the scaler's frame
 buffer is written out of step: the f2sdram port the scaler writes through stores each burst's data
 k 16-byte beats early, so the frame header that belongs at the base of the buffer (byte 0 = 01,
 ascal.vhd's header layout) lands k beats before the end of the frame, and `echo screenshot >
@@ -37,7 +37,7 @@ it is new, stamped at or after the request, and named after what the run loaded
 (<stamp>-<pack>.png for a zreg build, <stamp>-screen.png for Menu). --reboot-on-wedge reboots the
 card: use it only on a card you may reboot (a wedge that survives an ssh reboot needs a power cycle).
 
-MiSTer.ini is never changed (docs/dev/mister-testing.md, rules). --debug-log only collects Main's
+MiSTer.ini is never changed. --debug-log only collects Main's
 /tmp/debug.txt, which exists when the card's owner has set debug=2; without it there is no log.
 
 Output (--out, default .build/mister-load-loop/<time>): log.txt, loads.csv (one row per load),

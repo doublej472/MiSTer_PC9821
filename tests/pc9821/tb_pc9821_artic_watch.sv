@@ -64,7 +64,7 @@ module tb_pc9821_artic_watch;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
     .clk(clk), .reset(reset), .triple_fault_reset(triple_fault_reset),
     .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_be(cpu_be),
@@ -132,7 +132,7 @@ module tb_pc9821_artic_watch;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -158,7 +158,7 @@ module tb_pc9821_artic_watch;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -210,10 +210,9 @@ module tb_pc9821_artic_watch;
       end
     end
 
-    @(negedge clk);
-    dut.artic_cnt = 32'h00A5_C300;
+    repeat (100_000) @(posedge clk);
     read_word_5e;
-    if (word5e[31:16] !== dbg_artic_hi) begin
+    if (word5e[31:16] === 16'd0 || word5e[31:16] !== dbg_artic_hi) begin
       $display("FAIL CHK-3/4 a word read at 0x5E gave 0x%04X in bits 31:16 but dbg_artic_hi is 0x%04X",
                word5e[31:16], dbg_artic_hi);
       errors = errors + 1;

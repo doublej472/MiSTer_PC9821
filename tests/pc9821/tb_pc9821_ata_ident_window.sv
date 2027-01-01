@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_IDENT_WINDOW:
@@ -114,7 +115,7 @@ module tb_pc9821_ata_ident_window;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) bus (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) bus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs, opna_cs,
@@ -137,11 +138,12 @@ module tb_pc9821_ata_ident_window;
 
   assign device_io_dout = ata_cs ? ata_io_dout : 8'hC3;
 
+  `PC9821_ATA_ADDR_DECODE(ata_dec, device_io_addr)
   pc9821_ata ata (
 
       .clk(clk), .rst_n(!reset),
       .io_rd(device_io_rd && ata_cs), .io_wr(device_io_wr && ata_cs),
-      .io_addr(device_io_addr), .io_din(device_io_din), .io_dout(ata_io_dout),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(device_io_din), .io_dout(ata_io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(ata_capacity),
       .block_read(ata_block_read), .block_write(ata_block_write),
       .block_lba(ata_block_lba),
@@ -164,17 +166,21 @@ module tb_pc9821_ata_ident_window;
   endtask
 
   // ==== MONITOR ====
-  reg  [8:0] ptr_prev = 9'd0;
+  // The IDENTIFY word pointer moves on the posedge of a 0x0641 read in X_PIO_IDENT (dbg_state[4:2]==2)
+  // or a 0x064E IDENTIFY (0xEC) command write.
+  reg        ptr_moved_q = 1'b0;
   integer    ptr_moved_at = 0;
   integer    min_gap = 1 << 30;
   integer    lane_samples = 0;
   integer    gap;
+  always @(posedge clk) begin
+    if (reset) ptr_moved_q <= 1'b0;
+    else ptr_moved_q <= (device_io_rd && ata_cs && (ata_dbg_state[4:2] == 3'd2) && (device_io_addr == 16'h0641)) ||
+                        (device_io_wr && ata_cs && (device_io_addr == 16'h064E) && (device_io_din == 8'hEC));
+  end
   always @(negedge clk) begin
-    if (ata.pio_byte !== ptr_prev) begin
-      ptr_prev = ata.pio_byte;
-      ptr_moved_at = cycle;
-    end
-    if (device_io_rd && ata_cs && ata.xfer_state == 3'd2 &&
+    if (ptr_moved_q) ptr_moved_at = cycle;
+    if (device_io_rd && ata_cs && ata_dbg_state[4:2] == 3'd2 &&
         (device_io_addr == 16'h0640 || device_io_addr == 16'h0641)) begin
       gap = cycle - ptr_moved_at;
       if (gap < min_gap) min_gap = gap;
@@ -188,7 +194,8 @@ module tb_pc9821_ata_ident_window;
                           output [31:0] dout);
     integer waited;
     begin
-      while (bus.state != 0 || cpu_ready) @(negedge clk);
+      while (cpu_ready) @(negedge clk);
+      @(negedge clk);
       cpu_addr = {16'd0, port[15:2], 2'b00};
       cpu_be = be;
       cpu_write = wr;

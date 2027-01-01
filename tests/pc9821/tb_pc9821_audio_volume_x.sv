@@ -20,6 +20,8 @@ module tb_pc9821_audio_volume_x;
   reg  [NUM_CH*5-1:0]          volumes_in;
   reg  [NUM_CH*SAMPLE_WIDTH-1:0] samples_in;
   wire [NUM_CH*SAMPLE_WIDTH-1:0] samples_out;
+  wire [SAMPLE_WIDTH-1:0]        sum_a;
+  wire [SAMPLE_WIDTH-1:0]        sum_b;
   wire                          valid;
 
   // ==== DUT ====
@@ -31,6 +33,8 @@ module tb_pc9821_audio_volume_x;
       .volumes_in(volumes_in),
       .samples_in(samples_in),
       .samples_out(samples_out),
+      .sum_a(sum_a),
+      .sum_b(sum_b),
       .valid(valid)
   );
 
@@ -58,9 +62,8 @@ module tb_pc9821_audio_volume_x;
     // ==== 4-STATE X-CHECK ====
     for (i = 0; i < 4 * NUM_CH; i = i + 1) begin
       @(negedge clk);
-      if ($isunknown(samples_out) || $isunknown(valid) || $isunknown(dut.ch) ||
-          $isunknown(dut.gain) || $isunknown(dut.sample)) begin
-        fail("X in the mixer state (ch/gain/sample/samples_out/valid): the sequencer never resolves");
+      if ($isunknown(samples_out) || $isunknown(valid) || $isunknown(sum_a) || $isunknown(sum_b)) begin
+        fail("X in the mixer outputs (samples_out/valid/sum_a/sum_b): the sequencer never resolves");
         i = 4 * NUM_CH;
       end
     end

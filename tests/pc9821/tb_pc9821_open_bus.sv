@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_OPEN_BUS: the open-bus responder's phases: no combinational response, acceptance separate from the data response, all-ones data, and a line read answered as FOUR all-ones word beats on cpu_resp_valid (the L1's only fill form; there is no 128-bit line port since P3).
+// TB_PC9821_OPEN_BUS: the open-bus responder's phases: no combinational response, acceptance separate from the data response, all-ones data, and a line read answered as FOUR all-ones word beats on cpu_resp_valid.
 
 module tb_pc9821_open_bus;
   reg clk = 0;
@@ -9,8 +9,7 @@ module tb_pc9821_open_bus;
   reg reset = 1;
   reg cpu_valid = 0, cpu_write = 0, cpu_line_read = 0;
   wire [31:0] cpu_dout;
-  wire [31:0] cpu_line_word;
-  wire cpu_ready, cpu_resp_valid, cpu_line_word_valid;
+  wire cpu_ready, cpu_resp_valid;
 
   // ==== DUT ====
   pc9821_open_bus dut (.*);
@@ -68,12 +67,12 @@ module tb_pc9821_open_bus;
     cpu_valid = 1;
     cpu_write = 1;
     repeat (2) @(negedge clk);
-    if (!cpu_ready || cpu_resp_valid || cpu_line_word_valid) begin
+    if (!cpu_ready || cpu_resp_valid) begin
       $display("FAIL dropped-write acceptance");
       errors = errors + 1;
     end
     @(negedge clk);
-    if (cpu_resp_valid || cpu_line_word_valid) begin
+    if (cpu_resp_valid) begin
       $display("FAIL dropped write generated response");
       errors = errors + 1;
     end

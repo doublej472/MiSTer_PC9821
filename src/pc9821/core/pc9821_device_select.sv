@@ -1,3 +1,23 @@
+// Pure combinational PC-9821 I/O port address decoder.
+//
+// Port-group contract:
+// 1. Clock/reset: none (purely combinational, 0-cycle decode).
+// 2. Handshake: none — every `*_cs` output reflects `addr[15:0]` and `spb` in the same cycle.
+// 3. Mode / decode asymmetry:
+//    - `spb = 1` (Speak Board mode) disables `pcm_cs` (forced `0` for all addresses).
+//    - `interrupt_cs` is the union `pic_master_cs | pic_slave_cs | pit_cs`.
+//    - `gdc_cs` is the catch-all complement of all named top-level device selects (`interrupt_cs`, `kbd_cs`,
+//      `ata_cs`, `cal_cs`, `opna_cs`, `pcm_cs`, `gameport_cs`, `mpu_cs`, `sdph_cs`); `dev_bus_cs` is the
+//      explicit device-bus subset (those named selects with `ata_bus_cs` in place of `ata_cs`, plus internal
+//      `gdc_text_cs`, `pit_window_cs`, `grcg_cs`, and `cg_cs`).
+//    - `ata_bus_cs` (inside `dev_bus_cs`) excludes odd bytes on `0x064x` other than `0x0641` and all odd
+//      bytes on `0x074x`, while `ata_cs` includes `0x0640..0x064E`, `0x0740..0x074E`, and `0x0430/2/3/5`.
+//    - `sdph_cs` decodes optional dynamic SDRAM phase-control ports `0x5FF0`/`0x5FF2` when
+//      `SDRAM_PHASE_DYN = 1`; `gameport_cs` (`0x1480..0x1487`) is gated by `GAMEPORT_118`; `mpu_cs`
+//      (`0xE0D0`, `0xE0D2`) is gated by `MPU_EN`.
+// 4. Packing / valid ranges: full 16-bit `addr[15:0]` range is valid; all `*_cs` outputs are active-high.
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_device_select #(
@@ -42,10 +62,10 @@ module pc9821_device_select #(
   assign opna_cs = (addr == 16'h0188) || (addr == 16'h018A) ||
                    (addr == 16'h018C) || (addr == 16'h018E);
   assign pcm_cs = !spb &&
-                  ((addr == 16'h0A462) || (addr == 16'h0A464) ||
-                   (addr == 16'h0A466) || (addr == 16'h0A468) ||
-                   (addr == 16'h0A46A) || (addr == 16'h0A46C) ||
-                   (addr == 16'h0A46E));
+                  ((addr == 16'hA462) || (addr == 16'hA464) ||
+                   (addr == 16'hA466) || (addr == 16'hA468) ||
+                   (addr == 16'hA46A) || (addr == 16'hA46C) ||
+                   (addr == 16'hA46E));
   assign gameport_cs = GAMEPORT_118 && (addr[15:3] == 13'h0290);
   // MAME maps 0xE0D0-0xE0D3 (pc9821.cpp:774); NP2kai attaches two ports, as here.
   assign mpu_cs = MPU_EN && ((addr == 16'hE0D0) || (addr == 16'hE0D2));

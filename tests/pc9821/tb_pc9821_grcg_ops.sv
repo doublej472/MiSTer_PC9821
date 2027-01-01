@@ -45,6 +45,7 @@ module tb_pc9821_grcg_ops;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_gr_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -64,21 +65,40 @@ module tb_pc9821_grcg_ops;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_gr_owned(dbg_gr_owned));
 
-  // ==== backend model ====
+  // ==== backend preload pattern (loaded through the public CPU port after reset) ====
   function [7:0] grcg_pat(input [31:0] a);
     grcg_pat = a[7:0] ^ {2'b0, a[13:8]} ^ {4'b0, a[19:16]} ^ 8'hA5;
   endfunction
 
-  integer   bi;
-  initial for (bi = 0; bi < (BACKEND_BYTES >> 2); bi = bi + 1)
+  task automatic preload_all;
+    integer pg, pl, dw, bi;
+    reg [31:0] w;
     begin
-      dut.u_gmem.mem0[bi] = grcg_pat(4*bi + 0);
-      dut.u_gmem.mem1[bi] = grcg_pat(4*bi + 1);
-      dut.u_gmem.mem2[bi] = grcg_pat(4*bi + 2);
-      dut.u_gmem.mem3[bi] = grcg_pat(4*bi + 3);
+      grcg_we = 1'b0;
+      for (pg = 0; pg < 2; pg = pg + 1) begin
+        access_page = pg[0];
+        for (pl = 0; pl < 4; pl = pl + 1) begin
+          win_plane = pl[1:0];
+          for (dw = 0; dw < 8192; dw = dw + 1) begin
+            bi = pg * 32768 + dw * 4;
+            w = {grcg_pat(4*(bi + 3) + pl), grcg_pat(4*(bi + 2) + pl),
+                 grcg_pat(4*(bi + 1) + pl), grcg_pat(4*(bi + 0) + pl)};
+            @(negedge clk);
+            win_offset = {dw[12:0], 2'b00};
+            cpu_din = w; cpu_be = 4'hF; cpu_write = 1'b1; cpu_valid = 1'b1;
+            while (!cpu_ready) @(negedge clk);
+            @(negedge clk);
+            cpu_valid = 1'b0; cpu_write = 1'b0;
+          end
+        end
+      end
+      access_page = 1'b0;
+      repeat (6) @(posedge clk);
     end
+  endtask
 
   pc9821_grcg_ref #(.GVRAM_BASE(GVRAM_BASE)) gold();
 
@@ -169,7 +189,7 @@ module tb_pc9821_grcg_ops;
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
       wd = 0;
-      while ((dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 3'd0)) begin
+      while (dbg_gr_owned || dbg_walk_cycle) begin
         @(negedge clk);
         wd = wd + 1;
         if (wd == 400) begin
@@ -177,7 +197,7 @@ module tb_pc9821_grcg_ops;
           $fatal(1, "TB_PC9821_GRCG_OPS: FAIL (hang: the GVRAM datapath never returned to idle)");
         end
       end
-      repeat (2) @(posedge clk);
+      repeat (6) @(posedge clk);
     end
   endtask
 
@@ -268,6 +288,7 @@ module tb_pc9821_grcg_ops;
     repeat (8) @(posedge clk);
     reset = 1'b0;
     repeat (8) @(posedge clk);
+    preload_all;
     gold.rst();
 
     begin : plain_path

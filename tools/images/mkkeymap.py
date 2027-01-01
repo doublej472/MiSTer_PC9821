@@ -148,10 +148,11 @@ for _n, _code in ((0, 0x70), (1, 0x69), (2, 0x72), (3, 0x7A), (4, 0x6B),
 
 JOY_SOURCES: dict[str, int] = {
     "RIGHT": 0, "LEFT": 1, "DOWN": 2, "UP": 3,
+    "A": 4, "B": 5, "X": 6, "Y": 7, "L": 8, "R": 9,
+    "SELECT": 10, "START": 11, "L2": 12, "R2": 13,
+    "L1": 8, "R1": 9,
     "B1": 4, "B2": 5, "B3": 6, "B4": 7, "B5": 8, "B6": 9,
     "B7": 10, "B8": 11, "B9": 12, "B10": 13,
-    "RETURN": 6, "SPACE": 7, "ESC": 8, "SHIFT": 9,
-    "Z": 10, "X": 11, "MOUSE_L": 12, "MOUSE_R": 13,
 }
 
 MOUSE_SOURCES: dict[str, int] = {
@@ -164,7 +165,7 @@ MOUSE_SOURCES: dict[str, int] = {
 
 DEFAULT_JOY1 = [
     0x80, 0x81, 0x82, 0x83, 0x84, 0x85,
-    0x1C, 0x34, 0x00, 0x70, 0x29, 0x2A, 0x90, 0x91,
+    0x34, 0x70, 0x29, 0x2A, 0x00, 0x1C, 0x90, 0x91,
 ]
 DEFAULT_JOY2 = [0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8D]
 
@@ -241,27 +242,27 @@ PRESETS: dict[str, str] = {
     "controller-only": """
         # Controller-only ADV/SLG/action hybrid: stick moves mouse, D-pad is keypad 2/4/6/8.
         # Set Controller = Remapped in the core OSD after loading this .kmp.
-        JOY1:UP    = KP8
-        JOY1:DOWN  = KP2
-        JOY1:LEFT  = KP4
-        JOY1:RIGHT = KP6
-        JOY1:B1    = RETURN
-        JOY1:B2    = ESC
-        JOY1:B3    = SPACE
-        JOY1:B4    = Z
-        JOY1:B5    = X
-        JOY1:B6    = SHIFT
-        JOY1:B7    = MOUSE_L
-        JOY1:B8    = MOUSE_R
-        JOY1:B9    = HELP
-        JOY1:B10   = HOLD_SHIFT
+        JOY1:UP     = KP8
+        JOY1:DOWN   = KP2
+        JOY1:LEFT   = KP4
+        JOY1:RIGHT  = KP6
+        JOY1:A      = RETURN
+        JOY1:B      = ESC
+        JOY1:X      = SPACE
+        JOY1:Y      = SHIFT
+        JOY1:L      = Z
+        JOY1:R      = X
+        JOY1:SELECT = HELP
+        JOY1:START  = RETURN
+        JOY1:L2     = MOUSE_L
+        JOY1:R2     = HOLD_SHIFT
         SHIFT:JOY1:UP    = MOUSE_MOVE_UP
         SHIFT:JOY1:DOWN  = MOUSE_MOVE_DOWN
         SHIFT:JOY1:LEFT  = MOUSE_MOVE_LEFT
         SHIFT:JOY1:RIGHT = MOUSE_MOVE_RIGHT
-        SHIFT:JOY1:B1    = F1
-        SHIFT:JOY1:B2    = F2
-        SHIFT:JOY1:B3    = STOP
+        SHIFT:JOY1:A     = F1
+        SHIFT:JOY1:B     = F2
+        SHIFT:JOY1:X     = STOP
         FLAG:joy1_stick  = mouse
         FLAG:mouse_speed = normal
         FLAG:shift_toast = shift
@@ -270,23 +271,23 @@ PRESETS: dict[str, str] = {
         # Two-player single-keyboard games (e.g. Touhou 3 Yumejikuu) on two MiSTer controllers.
         # Set Controller = Remapped in the core OSD after loading this .kmp.
         # Player 1 (Controller 1 -> PC-98 1P keys: Keypad 8/2/4/6 + Z/X)
-        JOY1:UP    = KP8
-        JOY1:DOWN  = KP2
-        JOY1:LEFT  = KP4
-        JOY1:RIGHT = KP6
-        JOY1:B1    = Z
-        JOY1:B2    = X
-        JOY1:B3    = RETURN
-        JOY1:B4    = ESC
+        JOY1:UP     = KP8
+        JOY1:DOWN   = KP2
+        JOY1:LEFT   = KP4
+        JOY1:RIGHT  = KP6
+        JOY1:A      = Z
+        JOY1:B      = X
+        JOY1:START  = RETURN
+        JOY1:SELECT = ESC
         # Player 2 (Controller 2 -> PC-98 2P keys: R/F/D/G + Q/W)
-        JOY2:UP    = R
-        JOY2:DOWN  = F
-        JOY2:LEFT  = D
-        JOY2:RIGHT = G
-        JOY2:B1    = Q
-        JOY2:B2    = W
-        JOY2:B3    = SPACE
-        JOY2:B4    = ESC
+        JOY2:UP     = R
+        JOY2:DOWN   = F
+        JOY2:LEFT   = D
+        JOY2:RIGHT  = G
+        JOY2:A      = Q
+        JOY2:B      = W
+        JOY2:START  = SPACE
+        JOY2:SELECT = ESC
         FLAG:joy1_stick = digital
         FLAG:joy2_stick = digital
     """,
@@ -488,7 +489,7 @@ def dump_kmp(data: bytes) -> str:
                 src = rev_ps2.get((ext, code), f"E0:{code:02X}" if ext else f"0x{code:02X}")
                 tgt = rev_tgt.get(data[lay_off + idx], f"0x{data[lay_off + idx]:02X}")
                 lines.append(f"{prefix}:{src} = {tgt}")
-    joy_names = ["RIGHT", "LEFT", "DOWN", "UP"] + [f"B{i}" for i in range(1, 11)]
+    joy_names = ["RIGHT", "LEFT", "DOWN", "UP", "A", "B", "X", "Y", "L", "R", "SELECT", "START", "L2", "R2"]
     mouse_names = ["L", "R", "M", "B4", "B5", "WHEEL_UP", "WHEEL_DOWN",
                    "MOVE_R", "MOVE_L", "MOVE_D", "MOVE_U"]
     for lay_off, prefix in ((0x400, ""), (0x450, "SHIFT:")):
@@ -503,8 +504,10 @@ def dump_kmp(data: bytes) -> str:
                 lines.append(f"{prefix}MOUSE:{nm} = {rev_tgt.get(v, f'0x{v:02X}')}")
     cmod, ckey, flags = struct.unpack_from("<HHH", data, 0x4A0)
     if cmod & 0x200:
-        ms = rev_ps2.get((bool(cmod & 0x100), cmod & 0xFF), f"0x{cmod & 0x1FF:03X}")
-        ks = rev_ps2.get((bool(ckey & 0x100), ckey & 0xFF), f"0x{ckey & 0x1FF:03X}")
+        ms = rev_ps2.get((bool(cmod & 0x100), cmod & 0xFF),
+                         f"E0:{cmod & 0xFF:02X}" if (cmod & 0x100) else f"0x{cmod & 0xFF:02X}")
+        ks = rev_ps2.get((bool(ckey & 0x100), ckey & 0xFF),
+                         f"E0:{ckey & 0xFF:02X}" if (ckey & 0x100) else f"0x{ckey & 0xFF:02X}")
         lines.append(f"FLAG:shift_chord = {ms} + {ks}")
     else:
         lines.append("FLAG:shift_chord = none")
@@ -571,10 +574,10 @@ def selftest() -> int:
         SHIFT:PS2:U = F1
         JOY1:Up = HELP
         JOY2:Up = R
-        JOY3:B1 = SPACE
-        JOY4:B2 = ESC
-        SHIFT:JOY1:B1 = MOUSE_MOVE_UP
-        JOY1:B10 = HOLD_SHIFT
+        JOY3:A = SPACE
+        JOY4:B = ESC
+        SHIFT:JOY1:A = MOUSE_MOVE_UP
+        JOY1:R2 = HOLD_SHIFT
         MOUSE:Right = ESC
         MOUSE:WHEEL_UP = ROLLUP
         MOUSE:MOVE_R = RIGHT
@@ -607,8 +610,25 @@ def selftest() -> int:
 
     dumped = dump_kmp(bytes(buf))
     assert "MOUSE:R = ESC" in dumped and "JOY2:UP = R" in dumped
+    assert "JOY3:A = SPACE" in dumped and "JOY1:R2 = HOLD_SHIFT" in dumped
     assert "FLAG:shift_chord = LALT + SPACE" in dumped
     assert "FLAG:mouse_move = remap" in dumped and "FLAG:shift_toast = shift" in dumped
+
+    ext_buf = build_default_kmp()
+    apply_rules(ext_buf, "FLAG:shift_chord = E0:21 + E0:22\n")
+    ext_dump = dump_kmp(bytes(ext_buf))
+    assert "FLAG:shift_chord = E0:21 + E0:22" in ext_dump, ext_dump
+    ext_rt = build_default_kmp()
+    apply_rules(ext_rt, ext_dump)
+    assert ext_rt == ext_buf
+
+    raw_buf = build_default_kmp()
+    apply_rules(raw_buf, "FLAG:shift_chord = 0x08 + E0:22\n")
+    raw_dump = dump_kmp(bytes(raw_buf))
+    assert "FLAG:shift_chord = 0x08 + E0:22" in raw_dump, raw_dump
+    raw_rt = build_default_kmp()
+    apply_rules(raw_rt, raw_dump)
+    assert raw_rt == raw_buf
 
     for bad in ("PS2:NO_SUCH_KEY = A", "JOY1:B99 = A", "JOY5:B1 = A", "MOUSE:X = A",
                 "PS2:A = NO_SUCH_TARGET", "FLAG:bogus = on", "FLAG:shift_chord = LALT + LALT"):
@@ -618,6 +638,13 @@ def selftest() -> int:
             pass
         else:
             raise AssertionError(f"invalid rule was accepted: {bad}")
+
+    import contextlib
+    import io
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc = main(["--dump", "/nonexistent_mkkeymap_selftest.kmp"])
+    assert rc == 1 and "error:" in err.getvalue(), (rc, err.getvalue())
 
     print("MKKEYMAP SELFTEST: PASS")
     return 0
@@ -643,20 +670,24 @@ def main(argv: list[str]) -> int:
         txt = PRESETS[args.print_preset].strip("\n")
         print("\n".join(line.lstrip() for line in txt.splitlines()) if txt else "# default built-in table")
         return 0
-    if args.dump:
-        print(dump_kmp(args.dump.read_bytes()))
-        return 0
-    if not args.output:
-        ap.error("-o/--output is required")
+    try:
+        if args.dump:
+            print(dump_kmp(args.dump.read_bytes()))
+            return 0
+        if not args.output:
+            ap.error("-o/--output is required")
 
-    buf = build_default_kmp()
-    if args.preset:
-        apply_rules(buf, PRESETS[args.preset])
-    if args.input:
-        apply_rules(buf, args.input.read_text())
-    args.output.write_bytes(buf)
-    print(f"wrote {len(buf)} bytes to {args.output}")
-    return 0
+        buf = build_default_kmp()
+        if args.preset:
+            apply_rules(buf, PRESETS[args.preset])
+        if args.input:
+            apply_rules(buf, args.input.read_text())
+        args.output.write_bytes(buf)
+        print(f"wrote {len(buf)} bytes to {args.output}")
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

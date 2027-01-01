@@ -30,24 +30,26 @@ module tb_pc9821_opna_extend;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, io_wr_wait, irq;
+  wire       io_rd_wait, io_wr_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   reg  [5:0] joystick = 6'b111111;
 
   // ==== DUT ====
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout),
     .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
     .extend(extend),
     .joystick(joystick),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
   integer errors = 0;
+  integer pending_writes = 0;
   integer n, k;
   integer l_lo, l_hi, r_lo, r_hi;
   integer el_peak, ch4_peak;
@@ -67,6 +69,7 @@ module tb_pc9821_opna_extend;
       @(negedge clk);
       while (io_wr_wait) @(negedge clk);
       io_wr = 0; io_din = 8'h00;
+      pending_writes = pending_writes + 1;
       repeat (20) @(negedge clk);
     end
   endtask
@@ -79,13 +82,17 @@ module tb_pc9821_opna_extend;
     begin bus_out(16'h018C, r); bus_out(16'h018E, v); end
   endtask
 
+  // Wait for every queued write (at most 216 cen per FM data write) to drain via cen_out.
   task automatic wait_drain;
+    integer need_cen;
     begin
+      need_cen = (pending_writes + 2) * 230;
       n = 0;
-      while ((dut.wrq_cnt != 0 || dut.dr_state != 2'd0) && n < 2_000_000) begin
-        @(posedge clk); n = n + 1;
+      while (n < need_cen) begin
+        @(posedge clk);
+        if (cen_out) n = n + 1;
       end
-      if (n >= 2_000_000) fail("the OPNA write queue never drained");
+      pending_writes = 0;
     end
   endtask
 

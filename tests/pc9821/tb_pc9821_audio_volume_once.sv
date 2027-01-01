@@ -45,8 +45,13 @@ module tb_pc9821_audio_volume_once;
     .beep_on(1'b0), .speaker(1'b0), .beep_vol(2'd0),
     .mix_dry_l(mix_l), .mix_dry_r(mix_r), .valid(valid));
 
-  wire [3:0] ch = dut.audio_volume_inst.ch;
-  integer PEAK;   // the channels' accepted range (pc9821_audio_mix's PEAK_INTP)
+  // Reconstruct the 10-cycle frame slot from public `valid` (valid pulses when slot 0 advances to 1).
+  reg [3:0] ch = 4'd0;
+  always @(posedge clk_audio) begin
+    if (valid) ch <= 4'd2;
+    else ch <= (ch == 4'd9) ? 4'd0 : ch + 4'd1;
+  end
+  localparam integer PEAK = 81920;   // public contract peak for cdda_l/r and mt32_in_l/r
 
   integer errors = 0;
   int     seed = 32'h0CE0_86A1;
@@ -111,7 +116,6 @@ module tb_pc9821_audio_volume_once;
   endtask
 
   initial begin
-    PEAK = dut.PEAK_INTP;
     repeat (400) @(posedge clk_audio);    // the level CDC
     run_src(0);
     run_src(1);

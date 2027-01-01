@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # z486's OWN Verilator suite (src/z486/tests), run against the vendored CPU: a plain copy of the
-# z486 fork (AGENTS.md, "The CPU: fork first").
+# z486 fork (AGENTS.md, "Frozen and vendored trees").
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

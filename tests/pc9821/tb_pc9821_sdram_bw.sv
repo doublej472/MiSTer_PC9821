@@ -2,7 +2,7 @@
 `include "sdram_sync_bench.svh"
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SDRAM_BW: the four-stream SDRAM demand fits inside the machine's own deadline through the REAL sdram_sync_bridge at the deployed settings (the controller on clk_sys, FREQ = clk_sys = 90 MHz by default, the shipping build, ADQM=1, FAST_GRADE=0, GATHER_K=4) against sdram_chip_model with its AUTO REFRESH gap held to tREFI under this load - the PEGC packed scanout's 160-dword line completes inside the SHORTER of the machine's two raster lines - the 31 kHz line (800 dots at the Xe10's 25.168 MHz 31 kHz dot clock, pc9821_vclk_pkg / docs/probes/CRT31K.TXT: 31.79 us = 2860 clk_sys at 90 MHz, the 640x480 256-colour mode's line), not only the 24 kHz 40.28 us one (3625) and the CPU is served under a saturating cache-line stream, its MB/s REPORTED against the old 40 MB/s requirement (tb_pc9821_sdram_tdm's, a 50/100 split-clock number the same-clock build does not meet, the accepted T36 trade), while the single-port engine ceiling (15-dword read and single-word write MB/s) and the all-four-saturating adversarial aggregate are REPORTED, not asserted, so the instrument decides whether the serial transaction engine limits the current demand.
+// TB_PC9821_SDRAM_BW: the four-stream SDRAM demand fits inside the machine's own deadline through the REAL sdram_backend at the deployed settings (the controller on clk_sys, FREQ = clk_sys = 90 MHz by default, the shipping build, ADQM=1, FAST_GRADE=0, GATHER_K=4) against sdram_chip_model with its AUTO REFRESH gap held to tREFI under this load - the PEGC packed scanout's 160-dword line completes inside the SHORTER of the machine's two raster lines - the 31 kHz line (800 dots at the Xe10's 25.168 MHz 31 kHz dot clock, pc9821_vclk_pkg / docs/probes/CRT31K.TXT: 31.79 us = 2860 clk_sys at 90 MHz, the 640x480 256-colour mode's line), not only the 24 kHz 40.28 us one (3625) and the CPU is served under a saturating cache-line stream, its MB/s REPORTED against the old 40 MB/s requirement (tb_pc9821_sdram_tdm's, a 50/100 split-clock number the same-clock build does not meet, the accepted T36 trade), while the single-port engine ceiling (15-dword read and single-word write MB/s) and the all-four-saturating adversarial aggregate are REPORTED, not asserted, so the instrument decides whether the serial transaction engine limits the current demand.
 
 module tb_pc9821_sdram_bw;
   localparam integer CAS       = 2;
@@ -78,25 +78,24 @@ module tb_pc9821_sdram_bw;
   wire        nWE, nRAS, nCAS, nCS, CKE;
   wire        busy;
 
-  sdram_sync_bridge #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(CTRL_MHZ * 1_000_000), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(GK)
   ) backend (
-      .clk(clk_sys), .resetn(resetn),
-      .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
-      .valid0(cpu_valid),  .ready0(cpu_ready),  .wr0(cpu_wr),
-      .addr0(cpu_addr), .din0(cpu_din), .din0_hi(32'd0), .gath0(1'b0), .gath0_extra(441'd0),
-      .dout0(cpu_dout), .resp_valid0(cpu_resp_valid), .be0(cpu_be), .burst_cnt0(cpu_burst),
-      .valid1(font_valid), .ready1(font_ready), .wr1(font_wr),
-      .addr1(font_addr), .din1(font_din),
-      .dout1(font_dout), .resp_valid1(font_resp_valid), .be1(font_be), .burst_cnt1(font_burst),
-      .valid2(pcm_valid), .ready2(pcm_ready), .wr2(pcm_wr),
-      .addr2(pcm_addr), .din2(pcm_din),
-      .dout2(pcm_dout), .resp_valid2(pcm_resp_valid), .be2(pcm_be), .burst_cnt2(pcm_burst),
-      .valid3(scan_valid), .ready3(scan_ready), .wr3(scan_wr),
-      .addr3(scan_addr), .din3(scan_din),
-      .dout3(scan_dout), .resp_valid3(scan_resp_valid), .be3(scan_be), .burst_cnt3(scan_burst),
-      .SDRAM_DQ(DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQM(SDRAM_DQM), .SDRAM_BA(SDRAM_BA),
-      .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS), .SDRAM_CKE(CKE)
+      .clk(clk_sys), .reset(!resetn), .warm_reset(1'b0),
+      .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(busy),
+      .mem0_valid(cpu_valid),  .mem0_ready(cpu_ready),  .mem0_write(cpu_wr),
+      .mem0_addr(cpu_addr), .mem0_din(cpu_din), .mem0_din_hi(32'd0),
+      .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
+      .mem0_dout(cpu_dout), .mem0_resp_valid(cpu_resp_valid), .mem0_be(cpu_be), .mem0_burst(cpu_burst),
+      .mem1_valid(font_valid), .mem1_ready(font_ready),
+      .mem1_addr(font_addr), .mem1_dout(font_dout), .mem1_resp_valid(font_resp_valid), .mem1_burst(font_burst),
+      .mem2_valid(pcm_valid), .mem2_ready(pcm_ready), .mem2_write(pcm_wr),
+      .mem2_addr(pcm_addr), .mem2_din(pcm_din),
+      .mem2_dout(pcm_dout), .mem2_resp_valid(pcm_resp_valid), .mem2_be(pcm_be),
+      .mem3_valid(scan_valid), .mem3_ready(scan_ready),
+      .mem3_addr(scan_addr), .mem3_dout(scan_dout), .mem3_resp_valid(scan_resp_valid), .mem3_burst(scan_burst),
+      .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_dqm(SDRAM_DQM), .sdram_ba(SDRAM_BA),
+      .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS), .sdram_cke(CKE)
   );
 
   // The AUTO REFRESH gap is held to tREFI = 64 ms / 8192 rows (the AS4C32M16SB datasheet's 8192
@@ -223,10 +222,10 @@ module tb_pc9821_sdram_bw;
         pcm_gap <= pcm_gap - 1;
       end
     end else if (mode == 4) begin
-      pcm_valid <= 1'b1; pcm_burst <= 4'd15;
+      pcm_valid <= 1'b1; pcm_wr <= 1'b0;
       if (pcm_ready) begin
         adv_pcm_accepts <= adv_pcm_accepts + 1;
-        pcm_addr <= pcm_addr + 27'd60;
+        pcm_addr <= pcm_addr + 27'd4;
       end
     end else begin
       pcm_valid <= 1'b0;
@@ -365,8 +364,8 @@ module tb_pc9821_sdram_bw;
     repeat (ADV_CYCLES) @(posedge clk_sys);
     cyc1 = cyc_sys; dwords1 = supply_dwords;
     mode = 0;
-    // The chip model judges a refresh gap only when the next AUTO REFRESH arrives; the gap still open
-    // at the end of the saturating window is judged here.
+    // Also verify refresh ran and stayed within budget through the saturating window (sdram_chip_model
+    // enforces REFRESH_INTERVAL continuously once ref_seen is set; this catches ref_seen never rising).
     if (!chip.ref_seen || chip.ref_gap > (SYS_MHZ * 1_000_000 / 128_000))
       fail("AUTO REFRESH was starved through the end of the all-four-saturating window");
     adv_dwords = dwords1 - dwords0;

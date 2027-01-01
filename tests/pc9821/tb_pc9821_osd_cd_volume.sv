@@ -20,26 +20,21 @@ module tb_pc9821_osd_cd_volume;
 
   // ==== DUT ====
   reg  [2:0] sel = 3'd0;
+  wire [127:0] status = {61'd0, sel, 64'd0};
   wire [4:0] code_on;
   wire [4:0] code_off;
 
+  /* verilator lint_off PINCONNECTEMPTY */
   pc9821_osd #(.CD_AUDIO_EN(1'b1)) dut_on (
-    .osd_ram_size  (3'd0),
-    .osd_gdc_clock (1'b0),
-    .osd_cd_volume (sel),
-    .ram_size_code (),
-    .gdc_clock_5m  (),
-    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code(code_on)
+    .status        (status),
+    .cd_volume_code(code_on)
   );
 
   pc9821_osd #(.CD_AUDIO_EN(1'b0)) dut_off (
-    .osd_ram_size  (3'd0),
-    .osd_gdc_clock (1'b0),
-    .osd_cd_volume (sel),
-    .ram_size_code (),
-    .gdc_clock_5m  (),
-    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code(code_off)
+    .status        (status),
+    .cd_volume_code(code_off)
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   integer errors = 0;
 

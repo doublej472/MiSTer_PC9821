@@ -1,7 +1,8 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
-// A conformance sweep of the PC-9821 ATA interface against NP2kai's cbus/ideio.c: the port register file (0x0430/0x0432/0x0433/0x0435 and the 0x064x/0x074x block), a PIO sector read and write, the status/error semantics (a command abort, an ERROR-register read, READ VERIFY) and the reset paths (software reset, DEVICE RESET, EXECUTE DEVICE DIAGNOSTIC, NOP) are each compared word for word with the reference, while the IDENTIFY words are asserted against the machine's capture with the PIO-only core's documented capability substitutions (docs/probes/IDE.TXT) for the same capacity. The NP2kai divergences Round 3 fixed are asserted; eight documented divergences (the measured 0x0430/0x074E/0x064C, the 0x0644/0x0646 post-reset default, and the withdrawn multiple-mode words 47/59) print a WAIVED line, EXECUTE DEVICE DIAGNOSTIC's ERROR is asserted against the machine (0x01, docs/probes/IDE.TXT:342) where NP2kai's 0x81 disagrees and so is its interrupt (docs/probes/XAUTO-XE10-IDEK.TXT DIAG, IRR set after BSY clears) where NP2kai's 0x90 raises none, while DEVICE RESET is asserted against the MACHINE (status 0x51 / ERROR 0x04, docs/probes/IDE.TXT:343) where NP2kai's 0x01|0x80 disagrees, and so is the ERROR-register read, which keeps STATUS.ERR on the machine (IDE.TXT:343,349) where NP2kai's ideio_i642 clears it; a command abort and the refusal of a run past the image read the Xe10's STATUS 0x51 (docs/probes/XAUTO2-XE10-IDEKI.TXT EF_0M, docs/probes/XAUTO-XE10-IDEK.TXT SETMULT) where NP2kai's cmdabort answers 0x41. READ NATIVE MAX ADDRESS (0xF8) is asserted against the machine too: ABORTED with ERROR 0x04 and STATUS 0x51, Sector Count and Sector Number rewritten to 01/01 and the cylinder and drive/head kept, for both drive/head forms, as the Xe10's HPA-less drive answers (docs/probes/XE10Z-XE10.TXT:217-219) and the ATA spec requires of a device whose IDENTIFY word 82 has bit 10 clear, where NP2kai loads the sector count (FAIL-FIRST: the core answered 0x50 with the count). IDENTIFY PACKET DEVICE (0xA1) to the hard disk is asserted against the machine: ERROR 0x04, STATUS 0x51, SC/SN 01/01 and the cylinder and drive/head kept (docs/probes/XE10Y-XE10-K3M.TXT IDENT cmd=A1), where NP2kai's cmdabort answers 0x41; and IDENTIFY DEVICE reads Sector Count 00 while the page is presented and FF after it (K3M IDENT cmd=EC), where NP2kai leaves it alone.
+// A conformance sweep of the PC-9821 ATA interface against NP2kai's cbus/ideio.c: the port register file (0x0430/0x0432/0x0433/0x0435 and the 0x064x/0x074x block), a PIO sector read and write, the status/error semantics (a command abort, an ERROR-register read, READ VERIFY) and the reset paths (software reset, DEVICE RESET, EXECUTE DEVICE DIAGNOSTIC, NOP) are each compared word for word with the reference, while the IDENTIFY words are asserted against the machine's capture with the PIO-only core's documented capability substitutions (docs/probes/IDE.TXT) for the same capacity. The fixed NP2kai divergences are asserted; eight documented divergences (the measured 0x0430/0x074E/0x064C, the 0x0644/0x0646 post-reset default, and the withdrawn multiple-mode words 47/59) print a WAIVED line, EXECUTE DEVICE DIAGNOSTIC's ERROR is asserted against the machine (0x01, docs/probes/IDE.TXT:342) where NP2kai's 0x81 disagrees and so is its interrupt (docs/probes/XAUTO-XE10-IDEK.TXT DIAG, IRR set after BSY clears) where NP2kai's 0x90 raises none, while DEVICE RESET is asserted against the MACHINE (status 0x51 / ERROR 0x04, docs/probes/IDE.TXT:343) where NP2kai's 0x01|0x80 disagrees, and so is the ERROR-register read, which keeps STATUS.ERR on the machine (IDE.TXT:343,349) where NP2kai's ideio_i642 clears it; a command abort and the refusal of a run past the image read the Xe10's STATUS 0x51 (docs/probes/XAUTO2-XE10-IDEKI.TXT EF_0M, docs/probes/XAUTO-XE10-IDEK.TXT SETMULT) where NP2kai's cmdabort answers 0x41. READ NATIVE MAX ADDRESS (0xF8) is asserted against the machine too: ABORTED with ERROR 0x04 and STATUS 0x51, Sector Count and Sector Number rewritten to 01/01 and the cylinder and drive/head kept, for both drive/head forms, as the Xe10's HPA-less drive answers (docs/probes/XE10Z-XE10.TXT:217-219) and the ATA spec requires of a device whose IDENTIFY word 82 has bit 10 clear, where NP2kai loads the sector count (FAIL-FIRST: the core answered 0x50 with the count). IDENTIFY PACKET DEVICE (0xA1) to the hard disk is asserted against the machine: ERROR 0x04, STATUS 0x51, SC/SN 01/01 and the cylinder and drive/head kept (docs/probes/XE10Y-XE10-K3M.TXT IDENT cmd=A1), where NP2kai's cmdabort answers 0x41; and IDENTIFY DEVICE reads Sector Count 00 while the page is presented and FF after it (K3M IDENT cmd=EC), where NP2kai leaves it alone.
 
 module tb_pc9821_ata_conform;
 
@@ -26,13 +27,14 @@ module tb_pc9821_ata_conform;
   wire [31:0] dbg_cmd;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -533,6 +535,42 @@ module tb_pc9821_ata_conform;
     read_byte(16'h0646, value); check_machine("identify_done_sector_number", value, 8'hA5);
     read_byte(16'h0648, value); check_machine("identify_done_cylinder_low", value, 8'h3C);
     read_byte(16'h064A, value); check_machine("identify_done_cylinder_high", value, 8'hC3);
+
+    // P1-RTL-25: 0x91 IDP immediately followed by 0xEC IDENTIFY must wait for geometry divider + u_cur_cap.
+    write_byte(16'h0644, 8'h10); // 16 sectors/track
+    write_byte(16'h064C, 8'hA3); // 4 heads (head_max=3) -> stride = 64
+    write_byte(16'h064E, 8'h91);
+    write_byte(16'h064E, 8'hEC);
+    begin : wait_ident_geo
+      integer gw;
+      gw = 0;
+      read_byte(16'h074C, value);
+      while (value[7] && gw < 200) begin
+        read_byte(16'h074C, value);
+        gw = gw + 1;
+      end
+      check_machine("idp_ident_drq_status", value, 8'h58);
+      for (n = 0; n < 256; n = n + 1) begin
+        read_byte(16'h0640, lo);
+        read_byte(16'h0641, hi);
+        // 13600 / 64 = 212 (0x00D4) cyls, 4 heads, 16 spt -> cur_cap = 212*64 = 13568 = 0x00003500
+        if (n == 54) check_machine("idp_ident_w54_cyls_lo", lo, 8'hD4);
+        if (n == 54) check_machine("idp_ident_w54_cyls_hi", hi, 8'h00);
+        if (n == 55) check_machine("idp_ident_w55_heads",   lo, 8'h04);
+        if (n == 56) check_machine("idp_ident_w56_spt",     lo, 8'h10);
+        if (n == 57) check_machine("idp_ident_w57_cap_lo",  lo, 8'h00);
+        if (n == 57) check_machine("idp_ident_w57_cap_hi",  hi, 8'h35);
+        if (n == 58) check_machine("idp_ident_w58_cap_lo",  lo, 8'h00);
+        if (n == 58) check_machine("idp_ident_w58_cap_hi",  hi, 8'h00);
+      end
+    end
+
+    // P1-RTL-28: SRST release with Device 1 selected (drive_head=0xF0) must clear drive_head[4:0] to Device 0.
+    write_byte(16'h064C, 8'hF0);
+    write_byte(16'h074C, 8'h04); // SRST=1
+    write_byte(16'h074C, 8'h00); // SRST=0
+    read_byte(16'h064C, value); check_machine("srst_clears_dev1_bit", value, 8'hE0);
+    read_byte(16'h074C, value); check_machine("srst_dev0_ready",      value, 8'h50);
 
     // ==== VERDICT ====
     $display("NOTE ata_conform: %0d cases, %0d mismatched, %0d waived",

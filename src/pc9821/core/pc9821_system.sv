@@ -1,4 +1,64 @@
 // The PC-9821 machine without MiSTer: the CPU, the I/O bus, memory, video, sound, storage and the debug records.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Primary clock `clk_sys` with active-high synchronous `reset` (fan-out registered via `rst_q[]`,
+//      except `pc9821_memory_subsystem` and `pc9821_raster_reseed` which intentionally consume raw
+//      `reset` so the subsystem reset tree and one-clock raster reseed see the unbuffered edge).
+//      `hps_apply_reset` marks an HPS-initiated reset so `pack_load_hold` can hold off loader/SDRAM
+//      warm reset while the firmware pack (`ioctl_download` on boot0.rom) is still streaming.
+//    - Derived gated clock `cpu_clk` (`pc9821_cpu_clk u_cpu_clk`, enabled by `pc9821_cpu_throttle`
+//      `cpu_ce_next` for CPU speed throttling): drives `z486` (`cpu`) and `pc9821_cpu_dbg_adapter`
+//      (`u_cpu_dbg`). Crossings between `cpu_clk` and `clk_sys` go through `pc9821_cpu_bus_bridge`
+//      (`u_cpu_bridge`) under the `cpu_ce` hold/back-pressure contract checked by
+//      `tools/check/check_cpu_domain.py`.
+//    - Parameters: `SYS_CLOCK_HZ` defaults to 0 and is guarded `> 0` here, with inherited child
+//      elaboration guards requiring `SYS_CLOCK_HZ >= 1_000_000` (`pc9821_memory_subsystem`),
+//      `GATHER_K` in `1..4` (`pc9821_memory_subsystem`), and nonzero `GDC_WRITE_PACE_NS` /
+//      `GDC_FIG_PACE_NS` exceeding 1 `clk_sys` period (`pc9821_gdc2`).
+// 2. Handshakes (External Memory, IOCTL, Storage, Audio/CD-DA, Video, Debug & Control):
+//    - External SDRAM ports (`ext_mem0..3_*`, `ext_mem_busy`): `valid` holds with stable address,
+//      data, byte-enables, burst, and gather controls until the 1-cycle `ready` accept pulse; reads
+//      return 1 beat per 1-cycle `resp_valid` pulse (`ext_mem0`: full R/W + burst/gather,
+//      `ext_mem1`/`ext_mem3`: read-only burst for font/PEGC scanout, `ext_mem2`: single-dword R/W
+//      for PCM86/SPB ADPCM).
+//    - Firmware/keymap download (`ioctl_download`, `ioctl_index`, `ioctl_wr`, `ioctl_addr`,
+//      `ioctl_dout` -> `ioctl_wait`, `pack_load_hold`): MiSTer `hps_io` download protocol;
+//      `ioctl_wr` is a 1-cycle strobe stalled whenever `ioctl_wait` is high.
+//    - Storage & block-slot acks: `img_mounted` (HDD0) and `hdd1_mounted` (HDD1) must not assert on
+//      the same `clk_sys` cycle (shared `hdd_image` `img_size`/`img_readonly` mux). `hdd_quiet[1:0]`
+//      masks new guest requests per HDD unit (`[0]`=HDD0, `[1]`=HDD1) during a disk-change reset
+//      window; no queued request may sit pending while quiet. Block-slot acks (`img_ack`,
+//      `hdd1_ack`, `fdd_ack`, `fdd1_ack`, `cd_ack`) are mutually exclusive (sim-only `$fatal`).
+//    - CD-DA stream (`cdda_req`, `cdda_req4`, `cdda_played` -> `cdda_flush`, `cdda_wr`,
+//      `cdda_data[31:0]`): `cdda_wr` pulses 1 cycle per 32-bit stereo sample pushed when requested;
+//      `cdda_flush` is a 1-cycle flush pulse; `cdda_played` pulses per played sample.
+//    - Video (`video_ce`, `video_frame_end`, `video_31k`, `video_200`, `video_blank_n`,
+//      `video_hsync`, `video_vsync`, `video_r/g/b`): `video_ce` is a 1-cycle pixel-enable strobe on
+//      `clk_sys`; `video_frame_end` is a 1-cycle end-of-frame pulse; sync/blank/RGB/mode outputs
+//      update synchronously on `video_ce`.
+//    - Control & debug: `rtc_upd` is a toggle input latching `rtc[55:0]`; `software_reset` is a
+//      1-cycle pulse; `input_kmp_reset` is a 1-cycle strobe; `input_info_req`/`input_info_code`
+//      emit 0-cycle toast pulses; `dbg_uart_we`/`dbg_uart_byte` hold steady until `dbg_uart_accept`;
+//      `trace_trig` and `debug_post_write` are 1-cycle pulses; `debug_*`/`cpu_*`/`led_*` are live
+//      status taps.
+// 3. Latency & Mode Asymmetry:
+//    - External SDRAM ports have variable backend latency with separate accept (`ready`) and read
+//      response (`resp_valid`) phases; local memories/I/O devices respond within their respective
+//      `io_timing_xe10` (Xe10 measured vs Fast) pacing classes.
+//    - `sound_board_spb` selects Speak Board (1) vs PC-9801-86 (0) and is sampled at reset;
+//      `PERF_LOG_EN` selects watchdog/perf/gfx telemetry over the `DBG_*`/`CDROM_LOG_EN` logger mux;
+//      `CDROM_EN`, `CDROM_AUDIO_EN`, `MPU_EN`, `GAMEPORT_118`, `SDRAM_PHASE_DYN`, and
+//      `DBG_STATUS_PORT` gate optional hardware at elaboration.
+// 4. Memory & Audio Packing / Valid Ranges:
+//    - `ram_size[2:0]` and `ram_size_max[2:0]` encode guest RAM / SDRAM ceiling (`0..7` -> 1, 2, 4,
+//      8, 16, 32, 64, 96 MiB); callers must keep `ram_size <= ram_size_max` on every cycle out of
+//      reset (enforced by sim-only `$fatal` in `pc9821_ram_cfg`). `ext_mem0_addr` is limited to
+//      27 bits (`[31:27]==0`) and `ext_mem0_burst <= 15` (both sim-asserted); internal `snd_buf_base`
+//      is 256 KiB aligned for SPB ADPCM addressing on `ext_mem2`.
+//    - `sample_86_l` / `sample_86_r` are signed 20-bit wide unclamped audio sums in `clk_sys`
+//      (saturated once at the 16-bit DAC in `pc9821_audio_out`).
+`timescale 1ns / 1ps
 `default_nettype none
 
 `include "z486_pc98_preset.svh"
@@ -25,46 +85,41 @@ module pc9821_system (
 
     input   [1:0] sdram_size,
     input         ext_mem_busy,
-    output [31:0] ext_mem0_addr,
+    output [26:0] ext_mem0_addr,
     output [31:0] ext_mem0_din,
     output [31:0] ext_mem0_din_hi,
     output        ext_mem0_gath,
-    output [440:0] ext_mem0_gath_extra,
+    output [sdram_pkg::GATH_EXTRA_W-1:0] ext_mem0_gath_extra,
     input  [31:0] ext_mem0_dout,
     input         ext_mem0_resp_valid,
     output  [3:0] ext_mem0_be,
-    output  [7:0] ext_mem0_burstcount,
+    output  [3:0] ext_mem0_burst,
     input         ext_mem0_ready,
     output        ext_mem0_valid,
     output        ext_mem0_write,
-    output [31:0] ext_mem1_addr,
-    output [31:0] ext_mem1_din,
+
+    output [26:0] ext_mem1_addr,
     input  [31:0] ext_mem1_dout,
     input         ext_mem1_resp_valid,
-    output  [3:0] ext_mem1_be,
-    output  [7:0] ext_mem1_burstcount,
+    output  [3:0] ext_mem1_burst,
     input         ext_mem1_ready,
     output        ext_mem1_valid,
-    output        ext_mem1_write,
 
-    output [31:0] ext_mem2_addr,
+    output [26:0] ext_mem2_addr,
     output [31:0] ext_mem2_din,
     input  [31:0] ext_mem2_dout,
     input         ext_mem2_resp_valid,
     output  [3:0] ext_mem2_be,
-    output  [7:0] ext_mem2_burstcount,
     input         ext_mem2_ready,
     output        ext_mem2_valid,
     output        ext_mem2_write,
-    output [31:0] ext_mem3_addr,
-    output [31:0] ext_mem3_din,
+
+    output [26:0] ext_mem3_addr,
     input  [31:0] ext_mem3_dout,
     input         ext_mem3_resp_valid,
-    output  [3:0] ext_mem3_be,
-    output  [7:0] ext_mem3_burstcount,
+    output  [3:0] ext_mem3_burst,
     input         ext_mem3_ready,
     output        ext_mem3_valid,
-    output        ext_mem3_write,
 
     input         ioctl_download,
     input  [15:0] ioctl_index,
@@ -123,31 +178,15 @@ module pc9821_system (
     output        cdda_wr,
     output [31:0] cdda_data,
 
-    input         ps2_kbclk_in,
-    input         ps2_kbdat_in,
     input  [10:0] ps2_key,
     input  [24:0] ps2_mouse,
     input  [15:0] ps2_mouse_ext,
-    output        ps2_kbclk_out,
-    output        ps2_kbdat_out,
 
     output [2:0]  kbd_led_status,
 
     output  [7:0] dbg_uart_byte,
     output        dbg_uart_we,
     output        trace_trig,
-    output        cpu_dbg_gate_read,
-    output [31:0] cpu_dbg_gate_addr,
-    output  [2:0] cpu_dbg_pf_code,
-    output [31:0] cpu_dbg_pf_addr,
-    output [31:0] cpu_dbg_eflags,
-    output        cpu_dbg_page_fault,
-    output [31:0] cpu_dbg_walk_pde,
-    output [31:0] cpu_dbg_walk_pte,
-    output [31:0] cpu_dbg_cr3,
-    output [15:0] cpu_dbg_SP,
-    output        cpu_dbg_issue,
-    output [31:0] cpu_dbg_issue_eip,
     /* verilator lint_off UNUSEDSIGNAL */
     input         dbg_uart_accept,
     /* verilator lint_on UNUSEDSIGNAL */
@@ -165,6 +204,7 @@ module pc9821_system (
     input   [2:0] ram_size,
     input   [2:0] ram_size_max,
     input   [2:0] input_ctrl_mode,
+    input   [1:0] input_mouse_speed,
     input         input_kmp_reset,
     output        input_info_req,
     output  [4:0] input_info_code,
@@ -177,7 +217,7 @@ module pc9821_system (
     /* verilator lint_off UNUSEDSIGNAL */
     input   [4:0] cd_volume_code,
     /* verilator lint_on UNUSEDSIGNAL */
-    input   [2:0] cfg_fdd_mode,
+    input   [2:0] boot_order_sel,
     input   [3:0] cpu_speed_sel,
     input         io_timing_xe10,
     // 0 = PC-9801-86, 1 = Speak Board, taken at reset
@@ -208,12 +248,10 @@ module pc9821_system (
     output  [4:0] vol_voice_r,
     output  [4:0] vol_cd_l,
     output  [4:0] vol_cd_r,
-    output  [4:0] vol_line_l,
-    output  [4:0] vol_line_r,
     output  [1:0] vol_spk,
     // NP2kai io/dipsw.c:44-57, sound/beepg.c.
     output  [1:0] beep_vol,
-    output  [4:0] vol_en,
+    output  [1:0] vol_en_cd,
 
     output reg [2:0]  debug_boot_stage,
     output reg    debug_sd_error,
@@ -264,13 +302,17 @@ module pc9821_system (
   parameter DBG_TRACE_AW = 9;
   parameter GATHER_K = 4;
 
+  generate if (SYS_CLOCK_HZ <= 0) begin : g_bad_sys_clock_hz
+    pc9821_system_requires_positive_sys_clock_hz u_err ();
+  end endgenerate
+
   wire [31:2] z_addr;
   wire [3:0] z_be;
   wire [7:0] z_burstcount;
   wire z_line_read, z_valid, z_write, z_io, z_inta;
   wire [31:0] z_dout;
-  reg [31:0] z_din;
-  reg z_ready, z_resp_valid;
+  wire [31:0] z_din;
+  wire z_ready, z_resp_valid;
   wire zc_valid, zc_inta, zc_ready, zc_resp_valid;
   wire [31:0] zc_din;
   wire z_intr;
@@ -302,28 +344,34 @@ module pc9821_system (
   localparam int R_DOT    = 23;
   localparam int R_GVLINE = 24;
   localparam int R_DBG    = 25;
-  localparam int R_N      = 26;
+  localparam int R_IDE9   = 26;
+  localparam int R_LEGACY = 27;
+  localparam int R_N      = 28;
   /* verilator lint_off UNUSEDSIGNAL */
   wire [R_N-1:0] rst_q;
   /* verilator lint_on UNUSEDSIGNAL */
   pc9821_reset_tree #(.N(R_N)) u_reset_tree (.clk(clk_sys), .reset(reset), .q(rst_q));
   wire rst_glue = rst_q[R_GLUE];
+
+  // synthesis translate_off
+  wire [4:0] sys_slot_ack = {cd_ack, hdd1_ack, fdd1_ack, fdd_ack, img_ack};
+  always @(posedge clk_sys) begin
+    if (!rst_glue && img_mounted && hdd1_mounted)
+      $fatal(1, "pc9821_system: img_mounted and hdd1_mounted asserted simultaneously");
+    if (!rst_glue && ((sys_slot_ack & (sys_slot_ack - 5'd1)) != 5'd0))
+      $fatal(1, "pc9821_system: multiple HPS block-slot *_ack lines asserted simultaneously (0x%02x)",
+             sys_slot_ack);
+  end
+  // synthesis translate_on
   /* verilator lint_off UNUSEDSIGNAL */
   wire rst_dbg  = rst_q[R_DBG];
   /* verilator lint_on UNUSEDSIGNAL */
 
-  reg  [7:0] inta_count;
-  reg        z_inta_d;
-
-  always @(posedge clk_sys) begin
-    if (rst_glue) begin
-      z_inta_d  <= 1'b0;
-      inta_count <= 8'd0;
-    end else begin
-      z_inta_d <= z_inta;
-      if (z_inta && !z_inta_d && inta_count != 8'hFF) inta_count <= inta_count + 8'd1;
-    end
-  end
+  wire [7:0]  inta_count;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        z_inta_d;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        inta_pulse;
   wire [31:0] inta_din;
   wire inta_ready;
   wire triple_fault_reset;
@@ -342,13 +390,14 @@ module pc9821_system (
   wire io_cpu_ready, io_cpu_resp_valid;
   wire device_io_wr, device_io_rd;
   wire [15:0] device_io_addr;
-  wire [7:0] device_io_din, device_io_dout, gdc_io_dout;
+  wire [7:0] device_io_din, device_io_dout;
   wire gdc_vsync_irq, gdc_disp, gdc_de;
   wire gdc_egc_gate;
   wire gdc_egc_gate_nx;
   wire crt31k;
-  // NP2kai gdc_i9a0.
+  // NP2kai gdc_i9a0 + real Xe10 extended 0x09A0 query/disable bits.
   wire [10:0] gdc_ff2_state;
+  wire [4:0]  gdc_ff2_ext;
   // The EGC registers need only the mode bit (NP2kai io/egc.c:24); a GVRAM store also needs GRCG bit 7
   // (i386c/cpumem.c:482-498).
   wire mem_grcg_expand;
@@ -357,9 +406,8 @@ module pc9821_system (
   wire [15:0] egc_access, egc_fgbg, egc_ope, egc_fg, egc_mask, egc_bg,
                egc_sft, egc_leng;
   wire        egc_shift_we;
-  // Port 0x64 arms one VSYNC interrupt (NP2kai gdc_o64).
   wire gdc_cs;
-  wire gdc_vsync_arm = device_io_wr && gdc_cs && (device_io_addr == 16'h0064);
+  wire gdc_vsync_arm;
   wire [3:0] top_bank;
   wire [1:0] ems_state;
   wire sound_extend;
@@ -387,12 +435,11 @@ module pc9821_system (
   wire cache_flush_busy;
   wire cache_flush_done;
 
-  wire dma_snoop_valid = dma_mem_req && dma_mem_we && dma_mem_ready;
-  wire [31:0] dma_snoop_addr;
-
   wire dma_snoop_busy;
   wire dma_write_hold   = dma_mem_we && dma_snoop_busy;
   wire dma_mem_req_pres = dma_mem_req && !dma_write_hold;
+  wire dma_snoop_valid  = dma_mem_req_pres && dma_mem_we && dma_mem_ready;
+  wire [31:0] dma_snoop_addr;
   wire dma_mem_ack      = dma_mem_ready && !dma_write_hold;
   wire [7:0] io_itf_stage;
   wire [15:0] dbg_last_io_addr;
@@ -406,33 +453,19 @@ module pc9821_system (
   wire [31:0] dbg_fdc_chrn;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  function automatic [31:0] size_code_bytes(input [2:0] code);
-    case (code)
-      3'd0:    size_code_bytes = 32'h0010_0000;
-      3'd1:    size_code_bytes = 32'h0020_0000;
-      3'd2:    size_code_bytes = 32'h0040_0000;
-      3'd3:    size_code_bytes = 32'h0080_0000;
-      3'd4:    size_code_bytes = 32'h0100_0000;
-      3'd5:    size_code_bytes = 32'h0200_0000;
-      3'd6:    size_code_bytes = 32'h0400_0000;
-      3'd7:    size_code_bytes = 32'h0600_0000;
-      default: size_code_bytes = 32'h0600_0000;
-    endcase
-  endfunction
-  /* verilator lint_off PROCASSINIT */
-  reg [2:0] ram_size_sel = 3'd5;
-  reg [2:0] pack_size_sel = 3'd5;
-  /* verilator lint_on PROCASSINIT */
-  always @(posedge clk_sys) begin
-    if (rst_glue || !rom_ready) ram_size_sel <= ram_size;
-  end
-  always @(posedge clk_sys) begin
-    if (!rom_ready) pack_size_sel <= ram_size_max;
-  end
-  wire [31:0] guest_ram_bytes = size_code_bytes(ram_size_sel);
-  wire [31:0] pack_base       = size_code_bytes(pack_size_sel);
+  wire [2:0]  ram_size_sel;
+  wire [31:0] guest_ram_bytes;
+  wire [31:0] pack_base;
+  wire [6:0]  cfg_ram_mib;
 
-  wire [6:0] cfg_ram_mib = guest_ram_bytes[26:20];
+  pc9821_ram_cfg u_ram_cfg (
+      .clk(clk_sys), .reset(rst_glue), .rom_ready(rom_ready),
+      .ram_size(ram_size), .ram_size_max(ram_size_max),
+      .ram_size_sel_out(ram_size_sel),
+      .guest_ram_bytes(guest_ram_bytes),
+      .pack_base(pack_base),
+      .cfg_ram_mib(cfg_ram_mib)
+  );
 
   wire [7:0] io_debug_status = {
       ram_size_sel, load_error, ext_mem_busy, cpu_run,
@@ -440,27 +473,26 @@ module pc9821_system (
   };
 
   wire cpu_reset_n;
+  wire cpu_mem_busy;
   pc9821_cpu_reset_gate cpu_reset_gate (
       .clk(clk_sys), .reset(rst_q[R_GATE]),
       .cpu_run(cpu_run), .hps_apply_reset(hps_apply_reset),
       .cpu_reset_req(cpu_reset_req), .mem_busy(ext_mem_busy),
+      .cpu_drain_busy(cpu_mem_busy),
       .cpu_reset_n(cpu_reset_n)
   );
 
-  always @* begin
-    z_din = mem_cpu_dout;
-    z_ready = mem_cpu_ready;
-    z_resp_valid = mem_cpu_resp_valid;
-    if (z_io) begin
-      z_din = io_cpu_dout;
-      z_ready = io_cpu_ready;
-      z_resp_valid = io_cpu_resp_valid;
-    end else if (zc_inta) begin
-      z_din = inta_din;
-      z_ready = inta_ready;
-      z_resp_valid = inta_ready;
-    end
-  end
+  pc9821_cpu_resp_mux u_cpu_resp_mux (
+      .clk(clk_sys), .reset(rst_glue),
+      .z_io(z_io), .z_inta(z_inta), .zc_inta(zc_inta),
+      .mem_cpu_dout(mem_cpu_dout), .mem_cpu_ready(mem_cpu_ready),
+      .mem_cpu_resp_valid(mem_cpu_resp_valid),
+      .io_cpu_dout(io_cpu_dout), .io_cpu_ready(io_cpu_ready),
+      .io_cpu_resp_valid(io_cpu_resp_valid),
+      .inta_din(inta_din), .inta_ready(inta_ready),
+      .z_din(z_din), .z_ready(z_ready), .z_resp_valid(z_resp_valid),
+      .inta_count(inta_count), .z_inta_d(z_inta_d), .inta_pulse(inta_pulse)
+  );
 
   wire cal_irq, cal_cdat;
   wire ide_unit0_present;
@@ -471,6 +503,17 @@ module pc9821_system (
   wire sdip_seed_pulse;
   wire [23:0] setup_cfg;
 
+  // Legacy peripheral sub-bus (DMAC, FDC, Mouse) between pc9821_iobus and pc9821_legacy_periph.
+  wire       dma_sel, dma_wr, dma_1m_mask;
+  wire [4:0] dma_idx;
+  wire [7:0] dma_wdata, dma_rdata;
+  wire       fdc_cs, fdc_wr, fdc_rd, fdc_win_2dd, fdc_fd_640k, fdc_fd_auto, fdc_strap_2hd;
+  wire [2:0] fdc_addr;
+  wire [7:0] fdc_wdata, fdc_rdata;
+  wire       mouse_cs, mouse_wr, mouse_rd;
+  wire [2:0] mouse_addr, mouse_dip_strap;
+  wire [7:0] mouse_wdata, mouse_rdata;
+
   pc9821_iobus #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ),
                  .MPU_EN(MPU_EN), .SDRAM_PHASE_DYN(SDRAM_PHASE_DYN),
                  .GAMEPORT_118(GAMEPORT_118), .DBG_STATUS_PORT(DBG_STATUS_PORT)) iobus (
@@ -479,7 +522,7 @@ module pc9821_system (
                      .io_timing_xe10(io_timing_xe10),
                      .gdc_clock_5m(gdc_clock_5m),
                      // The ITF's memory switch initialisation would reset a chosen 0xA3FF2 value (BANK4@0x5B9A).
-                     .msw_hold(msw_keep || ((cfg_fdd_mode != 3'd0) && (cfg_fdd_mode != 3'd7))),
+                     .msw_hold(msw_keep || ((boot_order_sel != 3'd0) && (boot_order_sel != 3'd7))),
                      .text_lines_20(text_lines_20),
                      .floppy_mode(floppy_mode),
                      .cpu_addr({z_addr, 2'b00}), .cpu_din(z_dout), .cpu_be(z_be),
@@ -505,23 +548,15 @@ module pc9821_system (
                      .sound_spb(board_spb),
                      .beep_mute(beep_mute),
                      .beep_vol(beep_vol),
-                     .fdc_irq(fdc_irq),
-                     .fdc_irq10(fdc_irq10),
-                     .fdd_present({2'b00, fdd_media_present}),
-                     .fdd_wp({2'b00, fdd_media_wp}),
-                     .fdd_chg({2'b00, fdd_media_chg}), .fdd_frame_tick(gdc_vsync_edge),
-                     .fdd_req(fdd_req), .fdd_req_hdr(fdd_req_hdr), .fdd_unit(fdd_unit),
-                     .fdd_c(fdd_c), .fdd_h(fdd_h), .fdd_tc(fdd_tc), .fdd_hd(fdd_hd), .fdd_mf(fdd_mf), .fdd_2hd(fdd_2hd), .fdd_rpm(fdd_rpm), .fdd_r(fdd_r), .fdd_n(fdd_n), .fdd_idx(fdd_idx),
-                     .fdd_ready(fdd_ready), .fdd_rdy(fdd_rdy), .fdd_hdrv(fdd_hdrv), .fdd_err(fdd_err),
-                     .fdd_dout(fdd_dout), .fdd_hr(fdd_hr), .fdd_hn(fdd_hn), .fdd_hs(fdd_hs),
-                     .fdd_sdel(fdd_sdel), .fdd_scrc(fdd_scrc), .fdd_sierr(fdd_sierr),
-                     .fdd_ord(fdd_ord), .fdd_del(fdd_del), .fdd_hc(fdd_hc), .fdd_hh(fdd_hh), .fdd_swc(fdd_swc),
-                     .fdd_adv(fdd_adv), .fdd_req_wr(fdd_req_wr), .fdd_din(fdd_din), .fdd_abort(fdd_abort),
-                     .dma_mem_addr(dma_mem_addr), .dma_mem_addr_nx(dma_mem_addr_nx), .dma_mem_load(dma_mem_load), .dma_mem_load_we(dma_mem_load_we), .dma_mem_din(dma_mem_din), .dma_mem_be(dma_mem_be),
-                     .dma_mem_req(dma_mem_req), .dma_mem_we(dma_mem_we),
-                     .dma_mem_ready(dma_mem_ack), .dma_mem_dout(dma_mem_dout),
-                     .dma_mem_resp_valid(dma_mem_resp_valid),
-                     .mouse_irq(mouse_irq), .ps2_mouse(remapped_mouse),
+                     .dma_sel(dma_sel), .dma_wr(dma_wr), .dma_idx(dma_idx),
+                     .dma_wdata(dma_wdata), .dma_1m_mask(dma_1m_mask), .dma_rdata(dma_rdata),
+                     .fdc_cs(fdc_cs), .fdc_wr(fdc_wr), .fdc_rd(fdc_rd), .fdc_addr(fdc_addr),
+                     .fdc_win_2dd(fdc_win_2dd), .fdc_wdata(fdc_wdata),
+                     .fdc_fd_640k(fdc_fd_640k), .fdc_fd_auto(fdc_fd_auto),
+                     .fdc_rdata(fdc_rdata), .fdc_strap_2hd(fdc_strap_2hd),
+                     .mouse_cs(mouse_cs), .mouse_wr(mouse_wr), .mouse_rd(mouse_rd),
+                     .mouse_addr(mouse_addr), .mouse_wdata(mouse_wdata),
+                     .mouse_dip_strap(mouse_dip_strap), .mouse_rdata(mouse_rdata),
                      .bios_ram_gate(bios_ram_gate),
                      .top_shadow_en(top_shadow_en),
                      .soft_reboot(soft_reboot),
@@ -536,18 +571,51 @@ module pc9821_system (
                      .dbg_last_io_addr(dbg_last_io_addr), .dbg_last_io_data(dbg_last_io_data),
                      .dbg_last_io_rd(dbg_last_io_rd), .dbg_last_io_wr(dbg_last_io_wr),
                      .dbg_last_io_stb(dbg_last_io_stb),
-                     .dbg_fdc_state(dbg_fdc_state), .dbg_fdc_cmd(dbg_fdc_cmd),
-                     .dbg_fdc_result(dbg_fdc_result), .dbg_fdc_chrn(dbg_fdc_chrn),
                      .post_write(io_post_write),
                      .cache_flush_req(cache_flush_req), .cache_flush_busy(cache_flush_busy),
                      .cache_flush_done(cache_flush_done), .crt31k(crt31k), .dbg_gate(io_dbg_gate),
                      .dbg_itf_stage(io_itf_stage),
                      .egc_gate(gdc_egc_gate),
                      .gdc_ff2_state(gdc_ff2_state),
+                     .gdc_ff2_ext(gdc_ff2_ext),
                      .egc_access(egc_access), .egc_fgbg(egc_fgbg), .egc_ope(egc_ope),
                      .egc_fg(egc_fg), .egc_mask(egc_mask), .egc_bg(egc_bg),
                      .egc_sft(egc_sft), .egc_leng(egc_leng), .egc_shift_we(egc_shift_we)
                  );
+
+  pc9821_legacy_periph #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_legacy (
+      .clk(clk_sys), .reset(rst_q[R_LEGACY] || !cpu_run),
+      .dma_sel(dma_sel), .dma_wr(dma_wr), .dma_idx(dma_idx),
+      .dma_wdata(dma_wdata), .dma_1m_mask(dma_1m_mask), .dma_rdata(dma_rdata),
+      .dma_mem_addr(dma_mem_addr), .dma_mem_addr_nx(dma_mem_addr_nx),
+      .dma_mem_load(dma_mem_load), .dma_mem_load_we(dma_mem_load_we),
+      .dma_mem_din(dma_mem_din), .dma_mem_be(dma_mem_be),
+      .dma_mem_req(dma_mem_req), .dma_mem_we(dma_mem_we),
+      .dma_mem_ready(dma_mem_ack), .dma_mem_dout(dma_mem_dout),
+      .dma_mem_resp_valid(dma_mem_resp_valid),
+      .fdc_cs(fdc_cs), .fdc_wr(fdc_wr), .fdc_rd(fdc_rd), .fdc_addr(fdc_addr),
+      .fdc_win_2dd(fdc_win_2dd), .fdc_wdata(fdc_wdata),
+      .fdc_fd_640k(fdc_fd_640k), .fdc_fd_auto(fdc_fd_auto),
+      .fdc_rdata(fdc_rdata), .fdc_strap_2hd(fdc_strap_2hd),
+      .fdc_irq(fdc_irq), .fdc_irq10(fdc_irq10),
+      .fdd_present({2'b00, fdd_media_present}),
+      .fdd_wp({2'b00, fdd_media_wp}),
+      .fdd_chg({2'b00, fdd_media_chg}), .fdd_frame_tick(gdc_vsync_edge),
+      .fdd_req(fdd_req), .fdd_req_hdr(fdd_req_hdr), .fdd_unit(fdd_unit),
+      .fdd_c(fdd_c), .fdd_h(fdd_h), .fdd_tc(fdd_tc), .fdd_hd(fdd_hd), .fdd_mf(fdd_mf),
+      .fdd_2hd(fdd_2hd), .fdd_rpm(fdd_rpm), .fdd_r(fdd_r), .fdd_n(fdd_n), .fdd_idx(fdd_idx),
+      .fdd_ready(fdd_ready), .fdd_rdy(fdd_rdy), .fdd_hdrv(fdd_hdrv), .fdd_err(fdd_err),
+      .fdd_dout(fdd_dout), .fdd_hr(fdd_hr), .fdd_hn(fdd_hn), .fdd_hs(fdd_hs),
+      .fdd_sdel(fdd_sdel), .fdd_scrc(fdd_scrc), .fdd_sierr(fdd_sierr),
+      .fdd_ord(fdd_ord), .fdd_del(fdd_del), .fdd_hc(fdd_hc), .fdd_hh(fdd_hh), .fdd_swc(fdd_swc),
+      .fdd_adv(fdd_adv), .fdd_req_wr(fdd_req_wr), .fdd_din(fdd_din), .fdd_abort(fdd_abort),
+      .dbg_fdc_state(dbg_fdc_state), .dbg_fdc_cmd(dbg_fdc_cmd),
+      .dbg_fdc_result(dbg_fdc_result), .dbg_fdc_chrn(dbg_fdc_chrn),
+      .mouse_cs(mouse_cs), .mouse_wr(mouse_wr), .mouse_rd(mouse_rd),
+      .mouse_addr(mouse_addr), .mouse_wdata(mouse_wdata),
+      .mouse_dip_strap(mouse_dip_strap), .mouse_rdata(mouse_rdata),
+      .ps2_mouse(remapped_mouse), .mouse_irq(mouse_irq)
+  );
 
   wire win0_unmapped = win0_sel_moved;
 
@@ -619,6 +687,16 @@ module pc9821_system (
       .x87_ignne(1'b0), .hw_dbg_sel(zc_hw_dbg_sel),
       .triple_fault_reset(zc_triple_fault)
   );
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        cpu_dbg_gate_read;
+  wire  [2:0] cpu_dbg_pf_code;
+  wire [31:0] cpu_dbg_pf_addr;
+  wire [31:0] cpu_dbg_eflags;
+  wire        cpu_dbg_page_fault;
+  wire [15:0] cpu_dbg_SP;
+  wire        cpu_dbg_issue;
+  wire [31:0] cpu_dbg_issue_eip;
+  /* verilator lint_on UNUSEDSIGNAL */
   pc9821_cpu_dbg_adapter u_cpu_dbg (
       .clk(cpu_clk), .reset_n(cpu_reset_n),
       .hw_dbg_sel(zc_hw_dbg_sel), .hw_dbg_data(zc_hw_dbg_data),
@@ -630,9 +708,6 @@ module pc9821_system (
       .eflags(cpu_dbg_eflags), .sp(cpu_dbg_SP),
       .pf_code(cpu_dbg_pf_code), .pf_addr(cpu_dbg_pf_addr)
   );
-  // The z486 hw_dbg port has no gate address, page walker or CR3.
-  assign cpu_dbg_gate_addr = 32'd0;
-  assign cpu_dbg_walk_pde = 32'd0; assign cpu_dbg_walk_pte = 32'd0; assign cpu_dbg_cr3 = 32'd0;
   /* verilator lint_on PINMISSING */
 
   wire [13:0] tram_addr;
@@ -655,29 +730,24 @@ module pc9821_system (
   wire [7:0]   sub_mem_burstcount;
   wire         sub_mem_valid, sub_mem_write;
   wire         sub_mem_gath;
-  wire [440:0] sub_mem_gath_extra;
+  wire [sdram_pkg::GATH_EXTRA_W-1:0] sub_mem_gath_extra;
   wire         sub_mem_ready, sub_mem_resp_valid;
 
-  wire grcg_port_we = device_io_wr && (device_io_addr == 16'h007C ||
-                                       device_io_addr == 16'h007E);
+  wire grcg_port_we;
 
   wire [15:0] gdc_gfx_line_addr;
   wire        gdc_gfx_walk_page;
   wire pixel_ce;
+  wire [9:0] crtc_o_hdot;
   wire [9:0] crtc_o_htot_m1;
-  reg [9:0] gvram_h_count;
-  reg       gvram_h_last;
-  wire      gvram_at_last = (gvram_h_count == crtc_o_htot_m1);
-  always @(posedge clk_sys) begin
-    if (rst_q[R_GVLINE] || !cpu_run) begin
-      gvram_h_count <= 10'd0;
-      gvram_h_last  <= 1'b0;
-    end else begin
-      gvram_h_last <= gvram_at_last;
-      if (pixel_ce) gvram_h_count <= gvram_at_last ? 10'd0 : gvram_h_count + 10'd1;
-    end
-  end
-  wire gvram_scan_line_tick = gvram_at_last & ~gvram_h_last;
+  wire       cpu_run_reseed;
+  wire       gvram_scan_line_tick;
+  pc9821_gvram_line_tick u_gvram_line_tick (
+      .clk(clk_sys), .reset(rst_q[R_GVLINE]),
+      .cpu_run(cpu_run), .cpu_run_reseed(cpu_run_reseed),
+      .hdot(crtc_o_hdot), .htot_m1(crtc_o_htot_m1),
+      .scan_line_tick(gvram_scan_line_tick)
+  );
   wire [6:0]  gvram_line_rd_addr;
   wire        gvram_line_rd_sel;
   wire [31:0] gvram_line_data;
@@ -704,7 +774,9 @@ module pc9821_system (
   wire         peg_line_sel, peg_line_ready;
 
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .GATHER_K(GATHER_K)) memory (
-      .clk(clk_sys), .reset(reset), .hps_apply_reset(hps_apply_reset), .top_bank(top_bank),
+      .clk(clk_sys), .reset(reset), .hps_apply_reset(hps_apply_reset),
+      .cpu_reset_n(cpu_reset_n), .cpu_mem_busy(cpu_mem_busy),
+      .top_bank(top_bank),
       .sound_spb(board_spb),
       .ems_state(ems_state),
       .ide_rom_enable(ide_rom_enable),
@@ -773,16 +845,12 @@ module pc9821_system (
       .cg_win_byte_hold(cg_win_byte_hold),
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
-      .fmem_addr(ext_mem1_addr), .fmem_din(ext_mem1_din),
-      .fmem_valid(ext_mem1_valid), .fmem_write(ext_mem1_write),
-      .fmem_be(ext_mem1_be), .fmem_burstcount(ext_mem1_burstcount),
-      .fmem_ready(ext_mem1_ready), .fmem_dout(ext_mem1_dout),
-      .fmem_resp_valid(ext_mem1_resp_valid),
-      .pmem_addr(ext_mem3_addr), .pmem_din(ext_mem3_din),
-      .pmem_valid(ext_mem3_valid), .pmem_write(ext_mem3_write),
-      .pmem_be(ext_mem3_be), .pmem_burstcount(ext_mem3_burstcount),
-      .pmem_ready(ext_mem3_ready), .pmem_dout(ext_mem3_dout),
-      .pmem_resp_valid(ext_mem3_resp_valid),
+      .fmem_addr(ext_mem1_addr), .fmem_valid(ext_mem1_valid),
+      .fmem_burst(ext_mem1_burst), .fmem_ready(ext_mem1_ready),
+      .fmem_dout(ext_mem1_dout), .fmem_resp_valid(ext_mem1_resp_valid),
+      .pmem_addr(ext_mem3_addr), .pmem_valid(ext_mem3_valid),
+      .pmem_burst(ext_mem3_burst), .pmem_ready(ext_mem3_ready),
+      .pmem_dout(ext_mem3_dout), .pmem_resp_valid(ext_mem3_resp_valid),
       .mem_addr(sub_mem_addr), .mem_din(sub_mem_din), .mem_din_hi(sub_mem_din_hi),
       .mem_gath(sub_mem_gath), .mem_gath_extra(sub_mem_gath_extra),
       .sdram_size(sdram_size),
@@ -800,30 +868,34 @@ module pc9821_system (
       .dbg_access_page(gvram_access_page), .dbg_scan_page_q(gvram_scan_page_q)
   );
 
-  assign ext_mem0_addr       = sub_mem_addr;
+  assign ext_mem0_addr       = sub_mem_addr[26:0];
   assign ext_mem0_din        = sub_mem_din;
   assign ext_mem0_din_hi     = sub_mem_din_hi;
   assign ext_mem0_gath       = sub_mem_gath;
   assign ext_mem0_gath_extra = sub_mem_gath_extra;
   assign ext_mem0_be         = sub_mem_be;
-  assign ext_mem0_burstcount = sub_mem_burstcount;
+  assign ext_mem0_burst      = sub_mem_burstcount[3:0];
   assign ext_mem0_valid      = sub_mem_valid;
   assign ext_mem0_write      = sub_mem_write;
   assign sub_mem_dout            = ext_mem0_dout;
   assign sub_mem_resp_valid      = ext_mem0_resp_valid;
   assign sub_mem_ready           = ext_mem0_ready;
 
+  // synthesis translate_off
+  always @(posedge clk_sys) begin
+    if (!rst_q[R_GLUE] && sub_mem_valid && (sub_mem_addr[31:27] != 5'd0))
+      $fatal(1, "pc9821_system: ext_mem0_addr=%h exceeds 27-bit SDRAM range", sub_mem_addr);
+    if (!rst_q[R_GLUE] && sub_mem_valid && (sub_mem_burstcount > 8'd15))
+      $fatal(1, "pc9821_system: ext_mem0_burst=%0d exceeds 4-bit SDRAM burst max", sub_mem_burstcount);
+  end
+  // synthesis translate_on
+
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs;
-  wire [7:0] cal_io_dout, cal_mode_dout, cal_tick_dout;
+  wire [7:0] cal_mode_dout, cal_tick_dout;
   wire opna_rd_wait, opna_irq, pcm86_irq;
-  assign device_rd_wait = gdc_cs || opna_rd_wait;
   wire opna_wr_wait, pcm86_wr_wait;
-  assign device_wr_wait = (opna_cs && opna_wr_wait) || pcm86_wr_wait;
   wire opna_rd_hold;
-  wire cg_port_rd    = gdc_cs && (device_io_addr[7:0] == 8'hA9);
-  assign device_rd_hold = (cg_port_rd && cg_rd_hold) ||
-                          (opna_cs && opna_rd_hold);
   wire [7:0] cd_io_dout;
   wire       cd_io_own, cd_irq;
   wire [7:0] cd_log_byte;
@@ -845,22 +917,40 @@ module pc9821_system (
   /* verilator lint_off UNUSEDSIGNAL */
   wire pit_out2;
   /* verilator lint_on UNUSEDSIGNAL */
-  assign cal_io_dout = (device_io_addr == 16'h0022) ? cal_mode_dout :
-                       (device_io_addr == 16'h0128) ? cal_tick_dout : 8'hFF;
-  // 0x0433 bit 1 is bank 1's INTRQ (qemu-pc98 hw/ide/pc98-ide.c:203 `ret = s->irq_levels & 0x03;`).
-  wire [7:0] ide_433_cd = {6'd0, cd_irq && (device_io_addr == 16'h0433), 1'b0};
-  assign device_io_dout = ({8{interrupt_cs}} & interrupt_io_dout) | ({8{kbd_cs}} & kbd_io_dout) |
-                          ({8{ata_cs}} & (cd_io_own ? cd_io_dout : (ata_io_dout | ide_433_cd))) |
-                          ({8{cal_cs}} & cal_io_dout) | ({8{opna_cs}} & opna_io_dout) |
-                          ({8{pcm_cs}} & pcm86_io_dout) | ({8{gameport_cs}} & gameport_io_dout) |
-                          ({8{mpu_cs}} & mpu_io_dout) | ({8{sdph_cs}} & sdph_io_dout) |
-                          ({8{gdc_cs}} & gdc_io_dout);
+  wire       ata_tf_sel, ata_ctl_sel, atapi_ctl_sel, atapi_ctl_addr, ata_aux_sel;
+  wire [3:0] ata_tf_reg;
+  wire [1:0] ata_ctl_addr, ata_aux_reg;
+  wire       ide_bank1_sel, ide_b2_sel;
+
+  pc9821_io_mux u_io_mux (
+      .device_io_addr(device_io_addr), .device_io_wr(device_io_wr),
+      .interrupt_cs(interrupt_cs), .kbd_cs(kbd_cs), .ata_cs(ata_cs),
+      .cal_cs(cal_cs), .opna_cs(opna_cs), .pcm_cs(pcm_cs),
+      .gameport_cs(gameport_cs), .mpu_cs(mpu_cs), .sdph_cs(sdph_cs), .gdc_cs(gdc_cs),
+      .interrupt_io_dout(interrupt_io_dout), .kbd_io_dout(kbd_io_dout),
+      .ata_io_dout(ata_io_dout), .cd_io_dout(cd_io_dout),
+      .cd_io_own(cd_io_own), .cd_irq(cd_irq),
+      .cal_mode_dout(cal_mode_dout), .cal_tick_dout(cal_tick_dout),
+      .opna_io_dout(opna_io_dout), .pcm86_io_dout(pcm86_io_dout),
+      .gameport_io_dout(gameport_io_dout), .mpu_io_dout(mpu_io_dout),
+      .sdph_io_dout(sdph_io_dout), .crtc_io_dout(crtc_io_dout),
+      .cg_io_dout(cg_io_dout), .gdc2_io_dout(gdc2_io_dout),
+      .opna_rd_wait(opna_rd_wait), .opna_rd_hold(opna_rd_hold),
+      .opna_wr_wait(opna_wr_wait), .pcm86_wr_wait(pcm86_wr_wait), .cg_rd_hold(cg_rd_hold),
+      .device_io_dout(device_io_dout), .device_rd_wait(device_rd_wait),
+      .device_rd_hold(device_rd_hold), .device_wr_wait(device_wr_wait),
+      .gdc_vsync_arm(gdc_vsync_arm), .grcg_port_we(grcg_port_we),
+      .ata_tf_sel(ata_tf_sel), .ata_tf_reg(ata_tf_reg),
+      .ata_ctl_sel(ata_ctl_sel), .ata_ctl_addr(ata_ctl_addr),
+      .atapi_ctl_sel(atapi_ctl_sel), .atapi_ctl_addr(atapi_ctl_addr),
+      .ata_aux_sel(ata_aux_sel), .ata_aux_reg(ata_aux_reg)
+  );
 
   generate
     if (SDRAM_PHASE_DYN) begin : g_sdph
       pc9821_sdram_phase_ctl #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_sdph (
           .clk(clk_sys), .reset(rst_q[R_SDPH]),
-          .cs(sdph_cs), .addr(device_io_addr), .wr(device_io_wr),
+          .cs(sdph_cs), .reg_sel(device_io_addr[1]), .wr(device_io_wr),
           .din(device_io_din), .dout(sdph_io_dout),
           .step_req(sdph_step_req), .step_up(sdph_step_up),
           .step_ack_async(sdph_step_ack), .fault_async(sdph_fault)
@@ -882,7 +972,7 @@ module pc9821_system (
       wire [7:0] mpu_card_dout;
       pc9821_mpu #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_mpu (
           .clk(clk_sys), .reset(rst_q[R_MPU] || !cpu_run || !mpu_present_r),
-          .cs(mpu_cs), .addr(device_io_addr),
+          .cs(mpu_cs), .reg_sel(device_io_addr[1]),
           .wr(device_io_wr), .rd(device_io_rd),
           .din(device_io_din), .dout(mpu_card_dout),
           .uart_tx(mpu_uart_tx_int), .irq(mpu_irq)
@@ -895,20 +985,15 @@ module pc9821_system (
     end
   endgenerate
 
-  // The uPD4990A is battery-backed, so a reset never reloads it: the host's time is taken only before the guest first
-  // runs.
   wire cal_rst = rst_q[R_CAL] || !cpu_run;
-  /* verilator lint_off PROCASSINIT */
-  reg  rtc_upd_q = 1'b0;
-  reg  rtc_set   = 1'b0;
-  reg  rtc_guest = 1'b0;
-  /* verilator lint_on PROCASSINIT */
-  wire rtc_load = ((rtc_upd ^ rtc_upd_q) && !rtc_guest) || (!cal_rst && !rtc_set);
-  always @(posedge clk_sys) begin
-    rtc_upd_q <= rtc_upd;
-    if (rtc_load) rtc_set <= 1'b1;
-    if (!cal_rst) rtc_guest <= 1'b1;
-  end
+  wire cal_timeset;
+  wire rtc_load;
+  pc9821_rtc_load u_rtc_load (
+      .clk(clk_sys), .cal_rst(cal_rst),
+      .rtc(rtc), .rtc_upd(rtc_upd),
+      .cal_timeset(cal_timeset),
+      .rtc_load(rtc_load)
+  );
 
   pc9821_calendar #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) calendar (
       .clk(clk_sys), .rst_n(!cal_rst),
@@ -923,7 +1008,8 @@ module pc9821_system (
       .tick_rd (device_io_rd && cal_cs && (device_io_addr == 16'h0128)),
       .tick_dout(cal_tick_dout),
       .cdat(cal_cdat),
-      .irq(cal_irq));
+      .irq(cal_irq),
+      .timeset_stb(cal_timeset));
 
   pc9821_rhythm_loader rhythm_loader (
       .clk(clk_sys), .reset(rst_q[R_RHY]),
@@ -946,7 +1032,7 @@ module pc9821_system (
   wire opna_cen;
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) sound (
       .clk(clk_sys), .reset(rst_q[R_OPNA] || !cpu_run || soft_reboot), .cen_out(opna_cen),
-      .io_addr(device_io_addr),
+      .reg_sel(device_io_addr[2:1]),
       .io_wr(device_io_wr && opna_cs),
       .io_rd(device_io_rd && opna_cs),
       .io_din(device_io_din),
@@ -989,15 +1075,18 @@ module pc9821_system (
   wire [15:0] remapped_joy_ana_1, remapped_joy_ana_2;
   wire [24:0] remapped_mouse;
 
-  assign input_info_req  = kmp_toast_stb || kbd_layer_toast_stb;
-  assign input_info_code = kmp_toast_stb ? (kmp_toast_reset ? 5'd18 : 5'd17) :
-                           shift_toast_mode ? (kbd_layer_toast_val ? 5'd15 : 5'd16) :
-                                              (kbd_layer_toast_val ? 5'd13 : 5'd14);
+  pc9821_input_toast u_input_toast (
+      .kmp_toast_stb(kmp_toast_stb), .kmp_toast_reset(kmp_toast_reset),
+      .kbd_layer_toast_stb(kbd_layer_toast_stb), .kbd_layer_toast_val(kbd_layer_toast_val),
+      .shift_toast_mode(shift_toast_mode),
+      .input_info_req(input_info_req), .input_info_code(input_info_code)
+  );
 
   pc9821_input_remap #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) input_remap (
       .clk               (clk_sys),
       .reset             (rst_q[R_KBD] || !cpu_run),
       .ctrl_mode         (input_ctrl_mode),
+      .osd_mouse_speed   (input_mouse_speed),
       .kmp_reset_req     (input_kmp_reset),
       .ioctl_download    (ioctl_download),
       .ioctl_index       (ioctl_index),
@@ -1058,47 +1147,60 @@ module pc9821_system (
 
   // 256 KiB above the pack: the -86's 32 KiB PCM buffer, or the Speak Board's ADPCM-B RAM (MAME speakboard.cpp
   // `0x000000, 0x03ffff`).
-  localparam [31:0] SND_BUF_OFFSET = 32'h0010_0000;
+  wire [26:0] snd_buf_base = pack_base[26:0] + sdram_pkg::SDRAM_SND_BUF_OFF;
 
   // One port: the board that is not fitted is held in reset.
   wire        pcm_sd_valid, pcm_sd_write, spb_sd_valid, spb_sd_write;
-  wire [31:0] pcm_sd_addr, pcm_sd_din, spb_sd_addr, spb_sd_din;
+  wire [26:0] pcm_sd_addr;
+  wire [15:0] spb_mem_word_addr;
+  wire [26:0] spb_sd_addr = {snd_buf_base[26:18], spb_mem_word_addr, 2'b00};
+  wire [31:0] pcm_sd_din, spb_sd_din;
   wire  [3:0] pcm_sd_be, spb_sd_be;
-  wire  [7:0] pcm_sd_burstcount, spb_sd_burstcount;
-  assign ext_mem2_valid      = board_spb ? spb_sd_valid      : pcm_sd_valid;
-  assign ext_mem2_write      = board_spb ? spb_sd_write      : pcm_sd_write;
-  assign ext_mem2_addr       = board_spb ? spb_sd_addr       : pcm_sd_addr;
-  assign ext_mem2_din        = board_spb ? spb_sd_din        : pcm_sd_din;
-  assign ext_mem2_be         = board_spb ? spb_sd_be         : pcm_sd_be;
-  assign ext_mem2_burstcount = board_spb ? spb_sd_burstcount : pcm_sd_burstcount;
+  assign ext_mem2_valid      = board_spb ? spb_sd_valid : pcm_sd_valid;
+  assign ext_mem2_write      = board_spb ? spb_sd_write : pcm_sd_write;
+  assign ext_mem2_addr       = board_spb ? spb_sd_addr  : pcm_sd_addr;
+  assign ext_mem2_din        = board_spb ? spb_sd_din   : pcm_sd_din;
+  assign ext_mem2_be         = board_spb ? spb_sd_be    : pcm_sd_be;
 
   pc9821_adpcmb_ram spb_ram (
       .clk(clk_sys), .reset(rst_q[R_OPNA] || !cpu_run || !board_spb),
-      .buf_base(pack_base + SND_BUF_OFFSET),
       .ram_addr(spb_ram_addr), .ram_oe(spb_ram_oe), .ram_wr(spb_ram_wr),
       .ram_wdata(spb_ram_wdata), .ram_din(spb_ram_rdata), .ram_rdy(spb_ram_rdy),
       .wr_room(spb_ram_wr_room),
       .s_cur(spb_ram_s_cur), .s_nxt(spb_ram_s_nxt),
       .ready_next(spb_ram_ready_next), .ready_start(spb_ram_ready_start),
-      .sdram_valid(spb_sd_valid), .sdram_ready(ext_mem2_ready && board_spb),
-      .sdram_write(spb_sd_write), .sdram_addr(spb_sd_addr),
-      .sdram_din(spb_sd_din), .sdram_dout(ext_mem2_dout),
-      .sdram_resp_valid(ext_mem2_resp_valid && board_spb), .sdram_be(spb_sd_be),
-      .sdram_burstcount(spb_sd_burstcount)
+      .mem_valid(spb_sd_valid), .mem_ready(ext_mem2_ready && board_spb),
+      .mem_write(spb_sd_write), .mem_word_addr(spb_mem_word_addr),
+      .mem_din(spb_sd_din), .mem_dout(ext_mem2_dout),
+      .mem_resp_valid(ext_mem2_resp_valid && board_spb), .mem_be(spb_sd_be)
+  );
+
+  wire        pcm_mem_valid, pcm_mem_ready, pcm_mem_write, pcm_mem_resp_valid;
+  wire [14:0] pcm_mem_addr;
+  wire  [7:0] pcm_mem_wdata, pcm_mem_rdata;
+
+  mem_byte_port #(.AW(15)) u_pcm_mem (
+      .clk(clk_sys), .reset(rst_q[R_PCM] || !cpu_run || board_spb),
+      .base_addr(snd_buf_base),
+      .req_valid(pcm_mem_valid), .req_ready(pcm_mem_ready), .req_write(pcm_mem_write),
+      .req_addr(pcm_mem_addr), .req_wdata(pcm_mem_wdata),
+      .resp_rdata(pcm_mem_rdata), .resp_valid(pcm_mem_resp_valid),
+      .sdram_valid(pcm_sd_valid), .sdram_ready(ext_mem2_ready && !board_spb),
+      .sdram_write(pcm_sd_write), .sdram_addr(pcm_sd_addr),
+      .sdram_din(pcm_sd_din), .sdram_dout(ext_mem2_dout),
+      .sdram_resp_valid(ext_mem2_resp_valid && !board_spb), .sdram_be(pcm_sd_be)
   );
 
   // A reboot resets the -86's PCM too (docs/probes/XAUD-XE10-decode.txt FRESH2 `PAF db=-90.258`;
-  // PCMVOL-steps-XE10.txt AF -89.941).
+  // PCMVOL-steps-XE10.txt AF -89.941). Port 2's SDRAM FSM stays out of soft_reboot so in-flight
+  // transactions finish cleanly on sdram_backend.
   pc9821_pcm86 #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) pcm86 (
-      .clk(clk_sys), .reset(rst_q[R_PCM] || !cpu_run || board_spb || soft_reboot),
-      .io_addr(device_io_addr),
+      .clk(clk_sys), .reset(rst_q[R_PCM] || !cpu_run || board_spb),
+      .soft_reset(soft_reboot),
+      .reg_sel(device_io_addr[3:1]),
       .io_wr(device_io_wr && pcm_cs),
-      .io_rd(device_io_rd && pcm_cs),
       .io_din(device_io_din),
       .io_dout(pcm86_io_dout),
-      /* verilator lint_off PINCONNECTEMPTY */
-      .io_rd_wait(),
-      /* verilator lint_on PINCONNECTEMPTY */
       .io_wr_wait(pcm86_wr_wait),
       .snd_l(pcm86_snd_l), .snd_r(pcm86_snd_r), .snd_att(pcm86_snd_att),
       .snd_att_opna(pcm86_snd_att_opna), .snd_phase(pcm86_snd_phase),
@@ -1106,12 +1208,9 @@ module pc9821_system (
       /* verilator lint_off PINCONNECTEMPTY */
       .dbg_count(),
       /* verilator lint_on PINCONNECTEMPTY */
-      .buf_base(pack_base + SND_BUF_OFFSET),
-      .sdram_valid(pcm_sd_valid), .sdram_ready(ext_mem2_ready && !board_spb),
-      .sdram_write(pcm_sd_write), .sdram_addr(pcm_sd_addr),
-      .sdram_din(pcm_sd_din), .sdram_dout(ext_mem2_dout),
-      .sdram_resp_valid(ext_mem2_resp_valid && !board_spb), .sdram_be(pcm_sd_be),
-      .sdram_burstcount(pcm_sd_burstcount)
+      .mem_valid(pcm_mem_valid), .mem_ready(pcm_mem_ready), .mem_write(pcm_mem_write),
+      .mem_addr(pcm_mem_addr), .mem_wdata(pcm_mem_wdata),
+      .mem_rdata(pcm_mem_rdata), .mem_resp_valid(pcm_mem_resp_valid)
   );
   // INT5 = IRQ12, the factory setting. PMD reads it back from PSG register 0x0E bits 7:6.
   wire int5_irq;
@@ -1119,6 +1218,13 @@ module pc9821_system (
       .clk(clk_sys), .reset(rst_q[R_INT5] || !cpu_run),
       .irq_a(opna_irq), .irq_b(pcm86_irq),
       .irq(int5_irq)
+  );
+  // IRQ9 (slave IR1) is shared between the ATA (HDD) and ATAPI (CD-ROM) controllers.
+  wire ide_irq;
+  pc9821_irq_share ide_irq_share (
+      .clk(clk_sys), .reset(rst_q[R_IDE9] || !cpu_run),
+      .irq_a(ata_irq), .irq_b(cd_irq),
+      .irq(ide_irq)
   );
 
   /* verilator lint_off UNUSEDSIGNAL */
@@ -1140,7 +1246,7 @@ module pc9821_system (
       .vsync_irq(gdc_vsync_irq), .master_aux_irq({mpu_irq, 3'b000}),
       // NP2kai io/mouseif.c:135, qemu-pc98 hw/i386/pc98.c:422-423.
       .slave_irq({cal_irq, 1'b0, mouse_irq, int5_irq, fdc_irq,
-                  fdc_irq10, ata_irq | cd_irq, 1'b0}),
+                  fdc_irq10, ide_irq, 1'b0}),
       .cpu_intr(z_intr), .cpu_inta(zc_inta), .cpu_inta_din(inta_din),
       .cpu_inta_ready(inta_ready), .pit_out0(pit_out0), .pit_out1(pit_out1),
       .pit_out2(pit_out2)
@@ -1201,7 +1307,7 @@ module pc9821_system (
   wire [15:0] ata_dbg_sec;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // Hard disk at unit 0, CD at unit 2, NP2kai's default. docs/dev/pc9821-port-status.md, "IDE layout".
+  // Hard disk at unit 0, CD at unit 2 (NP2kai's default IDE layout).
   /* verilator lint_off PROCASSINIT */
   reg ide_bank1_hdd_eff = 1'b0;
   /* verilator lint_on PROCASSINIT */
@@ -1224,7 +1330,11 @@ module pc9821_system (
   pc9821_ata ata (
       .clk(clk_sys), .rst_n(ata_rst_n),
       .io_rd(device_io_rd && ata_cs), .io_wr(device_io_wr && ata_cs),
-      .io_addr(device_io_addr), .io_din(device_io_din), .io_dout(ata_io_dout),
+      .tf_sel(ata_tf_sel), .tf_reg(ata_tf_reg),
+      .ctl_sel(ata_ctl_sel), .ctl_addr(ata_ctl_addr),
+      .aux_sel(ata_aux_sel), .aux_reg(ata_aux_reg),
+      .io_din(device_io_din), .io_dout(ata_io_dout),
+      .ide_bank1_sel(ide_bank1_sel), .ide_b2_sel(ide_b2_sel),
       .mounted(hdd_mounted), .readonly(hdd_readonly), .capacity(hdd_capacity),
       .mounted1(ata_mounted1), .readonly1(hdd2_readonly), .capacity1(hdd2_capacity),
       .block_read(ata_block_read), .block_write(ata_block_write),
@@ -1272,7 +1382,11 @@ module pc9821_system (
                        .clk(clk_sys), .rst_n(atapi_rst_n),
                        .io_rd(device_io_rd && ata_cs),
                        .io_wr(device_io_wr && ata_cs && !ide_bank1_hdd_eff),
-                       .io_addr(device_io_addr), .io_din(device_io_din), .io_dout(cd_io_dout),
+                       .tf_sel(ata_tf_sel), .tf_reg(ata_tf_reg),
+                       .ctl_sel(atapi_ctl_sel), .ctl_addr(atapi_ctl_addr),
+                       .bank1_in(ide_bank1_sel && !ide_bank1_hdd_eff),
+                       .bank_b2_in(ide_b2_sel),
+                       .io_din(device_io_din), .io_dout(cd_io_dout),
                        .io_own(cd_io_own), .irq(cd_irq), .xfer(cd_xfer),
                        .img_mounted(cd_mounted), .img_size(cd_size),
                        .sd_lba(cd_lba), .sd_blk_cnt(cd_blk_cnt), .sd_rd(cd_rd), .sd_ack(cd_ack),
@@ -1295,7 +1409,9 @@ module pc9821_system (
     assign cdda_flush = 1'b0;
     assign cdda_data  = 32'd0;
     /* verilator lint_off UNUSEDSIGNAL */
-    wire cd_unused = cd_mounted | (|cd_size) | cd_ack | cdda_req | cdda_req4 | cdda_played | cd_buff_wr | (|cd_buff_addr) | (|cd_buff_dout);
+    wire cd_unused = cd_mounted | (|cd_size) | cd_ack | cdda_req | cdda_req4 | cdda_played |
+                     cd_buff_wr | (|cd_buff_addr) | (|cd_buff_dout) |
+                     ide_bank1_sel | ide_b2_sel | atapi_ctl_sel | atapi_ctl_addr;
   /* verilator lint_on UNUSEDSIGNAL */
   end endgenerate
 
@@ -1423,7 +1539,7 @@ module pc9821_system (
   /* verilator lint_off UNUSEDSIGNAL */
   wire rst_n_sys_dbg  = !(rst_q[R_DBG]  || !cpu_run);
   /* verilator lint_on UNUSEDSIGNAL */
-  wire cpu_run_reseed, dot_reseed;
+  wire dot_reseed;
   wire crtc_o_frame_end;
   pc9821_raster_reseed u_raster_reseed (
       .clk(clk_sys), .reset(reset), .rst_q(rst_q[R_DOT]), .cpu_run_ld(cpu_run_ld),
@@ -1486,8 +1602,7 @@ module pc9821_system (
   wire [9:0]  crtc_o_vline;
   wire [9:0]  crtc_o_vtotal;
   wire [5:0]  crtc_o_vbp;
-  wire [9:0]  crtc_o_hdot;
-  wire        crtc_o_cfg_snap, crtc_o_cfg_pending, crtc_o_display_page;
+  wire        crtc_o_display_page;
   wire        crtc_o_stat_blank, crtc_o_stat_vsync;
   wire [7:0]  crtc_io_dout, cg_io_dout, gdc2_io_dout;
 
@@ -1499,7 +1614,7 @@ module pc9821_system (
       .io_wr(device_io_wr && gdc_cs), .io_rd(device_io_rd && gdc_cs),
       .io_addr(device_io_addr[7:0]),
       .io_din(device_io_din), .io_dout(crtc_io_dout),
-      .cfg_fdd_mode(cfg_fdd_mode),
+      .boot_order_sel(boot_order_sel),
       .tram_cpu_addr(tram_addr), .tram_cpu_din(tram_din),
       .tram_cpu_we(tram_we), .tram_cpu_dout(tram_dout),
       .wk_tr_read(cg_wk_tr_read), .wk_tr_addr(cg_wk_tr_addr),
@@ -1516,8 +1631,10 @@ module pc9821_system (
       .o_wk_k(crtc_o_wk_k), .o_wk_bank(crtc_o_wk_bank),
       .o_vline(crtc_o_vline), .o_hdot(crtc_o_hdot),
       .o_htot_m1(crtc_o_htot_m1), .o_vtotal(crtc_o_vtotal), .o_vbp(crtc_o_vbp),
-      .o_frame_end(crtc_o_frame_end), .o_cfg_snap(crtc_o_cfg_snap),
-      .o_cfg_pending(crtc_o_cfg_pending),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .o_frame_end(crtc_o_frame_end), .o_cfg_snap(),
+      .o_cfg_pending(),
+      /* verilator lint_on PINCONNECTEMPTY */
       .o_display_page(crtc_o_display_page), .o_stat_blank(crtc_o_stat_blank),
       .o_stat_vsync(crtc_o_stat_vsync),
       /* verilator lint_off PINCONNECTEMPTY */
@@ -1528,6 +1645,7 @@ module pc9821_system (
       .gfx_egc_gate(gdc_egc_gate),
       .gfx_egc_gate_nx(gdc_egc_gate_nx),
       .gdc_ff2_state(gdc_ff2_state),
+      .gdc_ff2_ext(gdc_ff2_ext),
       .dbg_sad(gdc_dbg_sad), .dbg_pitch(gdc_dbg_pitch),
       .dbg_col40(gdc_dbg_col40), .dbg_disp(gdc_dbg_disp),
       .text_opaque(gdc_text_opaque), .text_cell(gdc_text_cell),
@@ -1554,8 +1672,6 @@ module pc9821_system (
       .io_wr(device_io_wr && gdc_cs), .io_rd(device_io_rd && gdc_cs),
       .io_addr(device_io_addr[7:0]),
       .io_din(device_io_din), .io_dout(gdc2_io_dout),
-      .frame_end(crtc_o_frame_end), .cfg_snap(crtc_o_cfg_snap),
-      .cfg_pending(crtc_o_cfg_pending),
       .vline(crtc_o_vline), .vtotal(crtc_o_vtotal), .m_vbp(crtc_o_vbp),
       .display_page(crtc_o_display_page),
       .stat_blank(crtc_o_stat_blank), .stat_vsync(crtc_o_stat_vsync),
@@ -1608,12 +1724,6 @@ module pc9821_system (
       .dbg_wk_skips(gdc_dbg_wk_skips)
   );
 
-  assign gdc_io_dout =
-      ((device_io_addr[7:0] == 8'hA0) || (device_io_addr[7:0] == 8'hA2)) ? gdc2_io_dout :
-      ((device_io_addr[7:0] == 8'hA1) || (device_io_addr[7:0] == 8'hA3) ||
-       (device_io_addr[7:0] == 8'hA5) || (device_io_addr[7:0] == 8'hA9)) ? cg_io_dout :
-      crtc_io_dout;
-
   // NP2kai's p_2 rule.
   localparam [1:0] COMP_RULE = 2'b00;
 
@@ -1632,7 +1742,7 @@ module pc9821_system (
       .pal_wr_en(gdc_pal_wr_en), .pal_wr_idx(gdc_pal_wr_idx),
       .pal_wr_chan(gdc_pal_wr_chan), .pal_wr_data(gdc_pal_wr_data),
       .pegc_256(gdc_pegc_256),
-      .fold_bypass(gdc_pegc_256), .packed_idx(peg_packed_idx),
+      .packed_idx(peg_packed_idx),
       .pal256_wr_en(gdc_pal256_wr_en), .pal256_wr_idx(gdc_pal256_wr_idx),
       .pal256_wr_chan(gdc_pal256_wr_chan), .pal256_wr_data(gdc_pal256_wr_data),
       .pal256_rd_q(gdc_pal256_rd_q),
@@ -1649,261 +1759,98 @@ module pc9821_system (
   assign video_frame_end = crtc_o_frame_end;
   assign video_blank_n = gdc_de;
 
-  assign ps2_kbclk_out = 1'b1;
-  assign ps2_kbdat_out = 1'b1;
-  generate
-    if (PERF_LOG_EN) begin : g_telemetry
-      assign cd_log_accept = dbg_uart_accept;
-
-      localparam [31:0] WDG_STALL = 32'(SYS_CLOCK_HZ) / 32'd5;
-      localparam [31:0] WDG_PERIOD = 32'(SYS_CLOCK_HZ) * 32'd2;
-      wire [7:0]  wdg_char;
-      wire [7:0]  prf_char;
-      wire [7:0]  gfx_char;
-      wire [7:0]  wdg_path;
-      wire        wdg_start;
-      wire  [8:0] wdg_idx;
-      wire  [8:0] prf_idx;
-      wire  [6:0] gfx_idx;
-      wire        dbg_report_active;
-      pc9821_wdg_trigger #(
-          .WDG_STALL (WDG_STALL),
-          .WDG_PERIOD(WDG_PERIOD)
-      ) u_wdg_trigger (
-          .clk(clk_sys), .reset(rst_dbg), .cpu_run(cpu_run),
-          .hold(dbg_report_active), .z_valid(z_valid), .z_ready(z_ready),
-          .path(wdg_path), .start(wdg_start)
-      );
-      reg [7:0] hdd_req_cnt, hdd_err_cnt;
-      reg mounted_at_run;
-      reg [7:0] vid_frame_cnt, vid_lit_cnt;
-      reg       vid_lit_seen;
-
-      pc9821_watchdog_msg u_wdg_msg (
-          .clk(clk_sys), .snap(wdg_start),
-          .idx(wdg_idx), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .io_debug_status(io_debug_status),
-          .triple_fault_reset(triple_fault_reset), .hdd_mounted(hdd_mounted),
-          .hdd_capacity(hdd_capacity), .gdc_disp(gdc_disp), .vid_frame_cnt(vid_frame_cnt),
-          .hdd_req_cnt(hdd_req_cnt), .hdd_err_cnt(hdd_err_cnt), .hdd_busy(hdd_busy),
-          .hdd_hps_cycles(hdd_hps_cycles),
-          .vid_lit_seen(vid_lit_seen), .vid_lit_cnt(vid_lit_cnt), .ata_dbg_state(ata_dbg_state),
-          .ata_dbg_cmd(ata_dbg_cmd), .io_dbg_gate(io_dbg_gate), .mounted_at_run(mounted_at_run),
-          .gdc_dbg_sad(gdc_dbg_sad), .gdc_dbg_pitch(gdc_dbg_pitch), .gdc_dbg_col40(gdc_dbg_col40),
-          .gdc_dbg_disp(gdc_dbg_disp), .kbd_dbg_events(kbd_dbg_events),
-          .kbd_dbg_delivered(kbd_dbg_delivered), .kbd_dbg_rd_data(kbd_dbg_rd_data),
-          .kbd_dbg_wr_ctrl(kbd_dbg_wr_ctrl), .kbd_dbg_rts(kbd_dbg_rts),
-          .kbd_dbg_rx_en(kbd_dbg_rx_en), .kbd_irq(kbd_irq), .kbd_dbg_last_del(kbd_dbg_last_del),
-          .kbd_dbg_ctrl0(kbd_dbg_ctrl0), .kbd_dbg_ctrl1(kbd_dbg_ctrl1), .irq_dbg_imr(irq_dbg_imr),
-          /* verilator lint_off WIDTHTRUNC */
-          .irq_dbg_irr(irq_dbg_irr), .irq_dbg_isr(irq_dbg_isr), .inta_din(inta_din),
-          /* verilator lint_on WIDTHTRUNC */
-          .cpu_irq_state({cpu_dbg_eflags[9], 5'd0, z_intr, 1'b0}), .inta_count(inta_count),
-          .artic_hi(artic_hi), .io_itf_stage(io_itf_stage),
-          .last_io_addr(dbg_last_io_addr), .last_io_data(dbg_last_io_data),
-          .last_io_rd(dbg_last_io_rd), .last_io_wr(dbg_last_io_wr),
-          .ata_dbg_lba(ata_dbg_lba), .ata_dbg_sec(ata_dbg_sec),
-          .fdc_dbg_state(dbg_fdc_state), .fdc_dbg_cmd(dbg_fdc_cmd),
-          .fdc_dbg_result(dbg_fdc_result), .fdc_dbg_chrn(dbg_fdc_chrn),
-          .ch(wdg_char)
-      );
-
-      reg cpu_run_d;
-      always @(posedge clk_sys) begin
-        if (rst_dbg) begin
-          mounted_at_run <= 1'b0;
-          cpu_run_d     <= 1'b0;
-        end else begin
-          cpu_run_d <= cpu_run;
-          if (cpu_run && !cpu_run_d) mounted_at_run <= hdd_mounted;
-        end
-      end
-      always @(posedge clk_sys) begin
-        if (rst_dbg) begin
-          hdd_req_cnt  <= 8'd0;
-          hdd_err_cnt  <= 8'd0;
-        end else begin
-          if (ata_block_read) hdd_req_cnt <= hdd_req_cnt + 8'd1;
-          if (ata_block_error) hdd_err_cnt <= hdd_err_cnt + 8'd1;
-        end
-      end
-
-      reg [7:0] vid_frame_cnt_v;
-      reg       vid_vs_d_v;
-      reg [7:0] vid_lit_cnt_v;
-      reg       vid_lit_seen_v;
-      always @(posedge clk_sys) begin
-        if (!rst_n_sys_dbg) begin
-          vid_frame_cnt_v <= 8'd0;
-          vid_vs_d_v      <= 1'b0;
-          vid_lit_cnt_v   <= 8'd0;
-          vid_lit_seen_v  <= 1'b0;
-        end else if (pixel_ce) begin
-          vid_vs_d_v <= video_vsync;
-          if (video_vsync && !vid_vs_d_v) vid_frame_cnt_v <= vid_frame_cnt_v + 8'd1;
-          if (video_r != 8'h00 || video_g != 8'h00 || video_b != 8'h00) begin
-            vid_lit_cnt_v  <= vid_lit_cnt_v + 8'd1;
-            vid_lit_seen_v <= 1'b1;
-          end
-        end
-      end
-
-      reg [7:0] vid_frame_cnt_s1, vid_lit_cnt_s1;
-      reg       vid_lit_seen_s1;
-      always @(posedge clk_sys) begin
-        if (rst_dbg) begin
-          vid_frame_cnt_s1 <= 8'd0;
-          vid_frame_cnt    <= 8'd0;
-          vid_lit_cnt_s1   <= 8'd0;
-          vid_lit_cnt      <= 8'd0;
-          vid_lit_seen_s1  <= 1'b0;
-          vid_lit_seen     <= 1'b0;
-        end else begin
-          vid_frame_cnt_s1 <= vid_frame_cnt_v;
-          vid_frame_cnt    <= vid_frame_cnt_s1;
-          vid_lit_cnt_s1   <= vid_lit_cnt_v;
-          vid_lit_cnt      <= vid_lit_cnt_s1;
-          vid_lit_seen_s1  <= vid_lit_seen_v;
-          vid_lit_seen     <= vid_lit_seen_s1;
-        end
-      end
-      pc9821_perf_msg u_perf_msg (
-          .clk(clk_sys), .reset(rst_dbg),
-          .cpu_req(z_valid), .cpu_ack(z_ready),
-          .sd_valid(ext_mem0_valid), .sd_ready(ext_mem0_ready), .sd_write(ext_mem0_write),
-          .sd1_valid(ext_mem1_valid), .sd1_ready(ext_mem1_ready),
-          .sd2_valid(ext_mem2_valid), .sd2_ready(ext_mem2_ready),
-          .sd3_valid(ext_mem3_valid), .sd3_ready(ext_mem3_ready),
-          .dbg_walk_start(gvram_walk_start), .dbg_walk_cycle(gvram_walk_cycle),
-          .dbg_egc_txn(gvram_egc_txn), .dbg_egc_unit(gvram_egc_unit),
-          .dbg_grcg_store(gvram_grcg_store),
-          .dbg_gr_owned(gvram_gr_owned), .dbg_eg_owned(gvram_eg_owned),
-          .dbg_pw_owned(gvram_pw_owned),
-          .v_active(gdc_pix_v_active), .vsync_edge(gdc_vsync_edge),
-          .dbg_access_page(gvram_access_page), .dbg_scan_page_q(gvram_scan_page_q),
-          .dbg_pf_code(cpu_dbg_pf_code), .dbg_pf_addr(cpu_dbg_pf_addr),
-          .snap(wdg_start),
-          .idx(prf_idx), .ch(prf_char)
-      );
-      wire gfx_vsync_pulse = pixel_ce && video_vsync && !vid_vs_d_v;
-      wire gfx_irq_pulse   = z_inta && !z_inta_d;
-      pc9821_gfx_msg u_gfx_msg (
-          .clk(clk_sys), .reset(rst_dbg),
-          .gvram_gr(gfx_stats[127:96]), .gvram_gt(gfx_stats[95:64]),
-          .gvram_eg(gfx_stats[63:32]),  .gvram_pw(gfx_stats[31:0]),
-          .cpu_req(z_valid), .cpu_ack(z_ready), .cpu_io(z_io),
-          .vsync(gfx_vsync_pulse), .irq(gfx_irq_pulse),
-          .wk_skips(gdc_dbg_wk_skips),
-          .snap(wdg_start),
-          .idx(gfx_idx), .ch(gfx_char)
-      );
-
-      pc9821_trace_trig #(.QUIET(32'(SYS_CLOCK_HZ))) u_trace_trig (
-          .clk(clk_sys), .reset(rst_dbg),
-          .grcg_store(gvram_grcg_store), .pw_owned(gvram_pw_owned),
-          .display_page(crtc_o_display_page), .access_page(gdc_access_page),
-          .trig(trace_trig)
-      );
-      pc9821_dbg_record u_dbg_record (
-          .clk_sys(clk_sys), .reset(rst_dbg),
-          .dbg_uart_accept(dbg_uart_accept),
-          .wdg_start(wdg_start), .wdg_path(wdg_path), .wdg_char(wdg_char),
-          .prf_char(prf_char), .gfx_char(gfx_char),
-          .dbg_byte(dbg_uart_byte), .dbg_we(dbg_uart_we), .report_active(dbg_report_active),
-          .wdg_idx(wdg_idx), .prf_idx(prf_idx), .gfx_idx(gfx_idx)
-      );
-    end else begin : g_no_telemetry
-      localparam DBG_CPU_ANY = DBG_CPU_EN || DBG_SNOOP_EN || (DBG_TRIG_KIND != 0);
-      localparam DBG_ANY = CDROM_LOG_EN || DBG_GDC_EN || DBG_FDC_EN || DBG_CPU_ANY;
-      if (DBG_ANY) begin : g_dbg
-        wire [7:0] gdc_log_byte, cpu_log_byte, fdc_log_byte;
-        wire       gdc_log_we, cpu_log_we, gdc_log_accept, cpu_log_accept;
-        wire       fdc_log_we, fdc_log_accept;
-        if (DBG_GDC_EN) begin : g_gdc_log
-          pc9821_gdc_log #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_gdc_log (
-              .clk(clk_sys), .rst_n(!rst_dbg),
-              .io_wr(device_io_wr), .io_addr(device_io_addr), .io_din(device_io_din),
-              .vline(crtc_o_vline),
-              .tram_we(tram_we), .tram_addr(tram_addr), .tram_din(tram_din),
-              .log_byte(gdc_log_byte), .log_we(gdc_log_we), .log_accept(gdc_log_accept)
-          );
-        end else begin : g_no_gdc_log
-          assign gdc_log_byte = 8'h00;
-          assign gdc_log_we   = 1'b0;
-        end
-        if (DBG_FDC_EN) begin : g_fdc_log
-          pc9821_fdc_log #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_fdc_log (
-              .clk(clk_sys), .rst_n(!rst_dbg),
-              .io_stb(dbg_last_io_stb), .io_wr(dbg_last_io_wr), .io_addr(dbg_last_io_addr),
-              .io_data(dbg_last_io_data),
-              .fdc_irq(fdc_irq | fdc_irq10), .fdc_state(dbg_fdc_state),
-              .log_byte(fdc_log_byte), .log_we(fdc_log_we), .log_accept(fdc_log_accept)
-          );
-        end else begin : g_no_fdc_log
-          assign fdc_log_byte = 8'h00;
-          assign fdc_log_we   = 1'b0;
-        end
-        if (DBG_CPU_ANY) begin : g_cpu_log
-          reg gdc_vsync_irq_d = 1'b0;
-          always @(posedge clk_sys) gdc_vsync_irq_d <= gdc_vsync_irq;
-          wire gdc_vsync_irq_rise = gdc_vsync_irq & ~gdc_vsync_irq_d;
-          pc9821_dbg_cpu #(
-              .SYS_CLOCK_HZ(SYS_CLOCK_HZ), .SAMPLER_EN(DBG_CPU_EN ? 1 : 0), .SAMPLE_MS(DBG_SAMPLE_MS),
-              .SNOOP_EN(DBG_SNOOP_EN ? 1 : 0), .SNOOP_LO(DBG_SNOOP_LO), .SNOOP_HI(DBG_SNOOP_HI),
-              .TRIG_KIND(DBG_TRIG_KIND), .TRIG_ADDR(DBG_TRIG_ADDR), .TRIG_CS(DBG_TRIG_CS),
-              .TRIG2_LO(DBG_TRIG2_LO), .TRIG2_HI(DBG_TRIG2_HI), .ARM_S(DBG_ARM_S), .POST(DBG_POST),
-              .LAST_MS(DBG_LAST_MS), .TRACE_AW(DBG_TRACE_AW)
-          ) u_dbg_cpu (
-              .clk(clk_sys), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm),
-              .cpu_if(cpu_dbg_eflags[9]), .cpu_intr(z_intr), .cpu_sp(cpu_dbg_SP),
-              .cpu_flags(cpu_dbg_eflags[15:0]),
-              .inta_ready(inta_ready), .inta_vec(inta_din[7:0]), .vsync_irq(gdc_vsync_irq_rise),
-              .io_wr(device_io_wr), .io_rd(device_io_rd), .io_addr(device_io_addr),
-              .imr(irq_dbg_imr), .irr(irq_dbg_irr), .isr(irq_dbg_isr),
-              .s_imr(irq_dbg_s_imr), .s_isr(irq_dbg_s_isr),
-              .ata_block_read(ata_block_read),
-              .ud_gate(cpu_dbg_gate_read),
-              .issue(cpu_dbg_issue), .issue_eip(cpu_dbg_issue_eip),
-              .lio_stb(dbg_last_io_stb), .lio_wr(dbg_last_io_wr), .lio_addr(dbg_last_io_addr),
-              .lio_data(dbg_last_io_data),
-              .m_valid(cpu_mem_valid), .m_ready(mem_cpu_ready), .m_write(z_write), .m_addr({z_addr, 2'b00}),
-              .m_be(z_be), .m_burst(z_burstcount), .m_line(z_line_read), .m_wdata(z_dout),
-              .m_resp_valid(mem_cpu_resp_valid), .m_rdata(mem_cpu_dout),
-              .log_byte(cpu_log_byte), .log_we(cpu_log_we), .log_accept(cpu_log_accept)
-          );
-        end else begin : g_no_cpu_log
-          assign cpu_log_byte = 8'h00;
-          assign cpu_log_we   = 1'b0;
-        end
-        wire [3:0] mux_acc;
-        pc9821_dbg_mux #(.N(4)) u_dbg_mux (
-            .clk(clk_sys),
-            .in_byte({fdc_log_byte, cpu_log_byte, gdc_log_byte, cd_log_byte}),
-            .in_we({fdc_log_we, cpu_log_we, gdc_log_we, cd_log_we}), .in_accept(mux_acc),
-            .out_byte(dbg_uart_byte), .out_we(dbg_uart_we), .out_accept(dbg_uart_accept)
-        );
-        assign cd_log_accept  = mux_acc[0];
-        assign gdc_log_accept = mux_acc[1];
-        assign cpu_log_accept = mux_acc[2];
-        assign fdc_log_accept = mux_acc[3];
-      end else begin : g_no_dbg
-        assign dbg_uart_byte = cd_log_byte;
-        assign dbg_uart_we   = cd_log_we;
-        assign cd_log_accept = dbg_uart_accept;
-      end
-      assign trace_trig    = 1'b0;
-    end
-  endgenerate
+  pc9821_dbg_telemetry #(
+      .SYS_CLOCK_HZ(SYS_CLOCK_HZ),
+      .PERF_LOG_EN(PERF_LOG_EN),
+      .CDROM_LOG_EN(CDROM_LOG_EN),
+      .DBG_GDC_EN(DBG_GDC_EN),
+      .DBG_FDC_EN(DBG_FDC_EN),
+      .DBG_CPU_EN(DBG_CPU_EN),
+      .DBG_SAMPLE_MS(DBG_SAMPLE_MS),
+      .DBG_SNOOP_EN(DBG_SNOOP_EN),
+      .DBG_SNOOP_LO(DBG_SNOOP_LO),
+      .DBG_SNOOP_HI(DBG_SNOOP_HI),
+      .DBG_TRIG_KIND(DBG_TRIG_KIND),
+      .DBG_TRIG_ADDR(DBG_TRIG_ADDR),
+      .DBG_TRIG_CS(DBG_TRIG_CS),
+      .DBG_TRIG2_LO(DBG_TRIG2_LO),
+      .DBG_TRIG2_HI(DBG_TRIG2_HI),
+      .DBG_ARM_S(DBG_ARM_S),
+      .DBG_POST(DBG_POST),
+      .DBG_LAST_MS(DBG_LAST_MS),
+      .DBG_TRACE_AW(DBG_TRACE_AW)
+  ) u_dbg_telemetry (
+      .clk_sys(clk_sys), .rst_dbg(rst_dbg), .rst_n_sys_dbg(rst_n_sys_dbg), .cpu_run(cpu_run),
+      .z_valid(z_valid), .z_ready(z_ready), .z_write(z_write), .z_io(z_io),
+      .z_addr(z_addr), .z_be(z_be), .z_burstcount(z_burstcount), .z_line_read(z_line_read),
+      .z_dout(z_dout), .z_intr(z_intr),
+      .cpu_mem_valid(cpu_mem_valid), .mem_cpu_ready(mem_cpu_ready),
+      .mem_cpu_resp_valid(mem_cpu_resp_valid), .mem_cpu_dout(mem_cpu_dout),
+      .triple_fault_reset(triple_fault_reset),
+      .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm),
+      .cpu_dbg_eflags(cpu_dbg_eflags), .cpu_dbg_SP(cpu_dbg_SP),
+      .cpu_dbg_pf_code(cpu_dbg_pf_code), .cpu_dbg_pf_addr(cpu_dbg_pf_addr),
+      .cpu_dbg_gate_read(cpu_dbg_gate_read),
+      .cpu_dbg_issue(cpu_dbg_issue), .cpu_dbg_issue_eip(cpu_dbg_issue_eip),
+      .inta_ready(inta_ready), .inta_din(inta_din),
+      .inta_count(inta_count), .inta_pulse(inta_pulse),
+      .irq_dbg_imr(irq_dbg_imr), .irq_dbg_irr(irq_dbg_irr), .irq_dbg_isr(irq_dbg_isr),
+      .irq_dbg_s_imr(irq_dbg_s_imr), .irq_dbg_s_isr(irq_dbg_s_isr),
+      .ext_mem0_valid(ext_mem0_valid), .ext_mem0_ready(ext_mem0_ready), .ext_mem0_write(ext_mem0_write),
+      .ext_mem1_valid(ext_mem1_valid), .ext_mem1_ready(ext_mem1_ready),
+      .ext_mem2_valid(ext_mem2_valid), .ext_mem2_ready(ext_mem2_ready),
+      .ext_mem3_valid(ext_mem3_valid), .ext_mem3_ready(ext_mem3_ready),
+      .io_debug_status(io_debug_status), .io_dbg_gate(io_dbg_gate),
+      .io_itf_stage(io_itf_stage), .artic_hi(artic_hi),
+      .device_io_wr(device_io_wr), .device_io_rd(device_io_rd),
+      .device_io_addr(device_io_addr), .device_io_din(device_io_din),
+      .dbg_last_io_addr(dbg_last_io_addr), .dbg_last_io_data(dbg_last_io_data),
+      .dbg_last_io_rd(dbg_last_io_rd), .dbg_last_io_wr(dbg_last_io_wr),
+      .dbg_last_io_stb(dbg_last_io_stb),
+      .kbd_dbg_events(kbd_dbg_events), .kbd_dbg_delivered(kbd_dbg_delivered),
+      .kbd_dbg_rd_data(kbd_dbg_rd_data), .kbd_dbg_wr_ctrl(kbd_dbg_wr_ctrl),
+      .kbd_dbg_rts(kbd_dbg_rts), .kbd_dbg_rx_en(kbd_dbg_rx_en), .kbd_irq(kbd_irq),
+      .kbd_dbg_last_del(kbd_dbg_last_del), .kbd_dbg_ctrl0(kbd_dbg_ctrl0),
+      .kbd_dbg_ctrl1(kbd_dbg_ctrl1),
+      .hdd_mounted(hdd_mounted), .hdd_capacity(hdd_capacity), .hdd_busy(hdd_busy),
+      .hdd_hps_cycles(hdd_hps_cycles), .ata_block_read(ata_block_read),
+      .ata_block_error(ata_block_error), .ata_dbg_state(ata_dbg_state),
+      .ata_dbg_cmd(ata_dbg_cmd), .ata_dbg_lba(ata_dbg_lba), .ata_dbg_sec(ata_dbg_sec),
+      .fdc_irq(fdc_irq), .fdc_irq10(fdc_irq10),
+      .dbg_fdc_state(dbg_fdc_state), .dbg_fdc_cmd(dbg_fdc_cmd),
+      .dbg_fdc_result(dbg_fdc_result), .dbg_fdc_chrn(dbg_fdc_chrn),
+      .pixel_ce(pixel_ce), .video_vsync(video_vsync),
+      .video_r(video_r), .video_g(video_g), .video_b(video_b),
+      .gdc_disp(gdc_disp), .gdc_vsync_irq(gdc_vsync_irq), .gdc_vsync_edge(gdc_vsync_edge),
+      .gdc_pix_v_active(gdc_pix_v_active), .gdc_access_page(gdc_access_page),
+      .crtc_o_display_page(crtc_o_display_page), .crtc_o_vline(crtc_o_vline),
+      .tram_we(tram_we), .tram_addr(tram_addr), .tram_din(tram_din),
+      .gdc_dbg_sad(gdc_dbg_sad), .gdc_dbg_pitch(gdc_dbg_pitch),
+      .gdc_dbg_col40(gdc_dbg_col40), .gdc_dbg_disp(gdc_dbg_disp),
+      .gdc_dbg_wk_skips(gdc_dbg_wk_skips), .gfx_stats(gfx_stats),
+      .gvram_walk_start(gvram_walk_start), .gvram_walk_cycle(gvram_walk_cycle),
+      .gvram_egc_txn(gvram_egc_txn), .gvram_egc_unit(gvram_egc_unit),
+      .gvram_grcg_store(gvram_grcg_store), .gvram_gr_owned(gvram_gr_owned),
+      .gvram_eg_owned(gvram_eg_owned), .gvram_pw_owned(gvram_pw_owned),
+      .gvram_access_page(gvram_access_page), .gvram_scan_page_q(gvram_scan_page_q),
+      .cd_log_byte(cd_log_byte), .cd_log_we(cd_log_we), .cd_log_accept(cd_log_accept),
+      .dbg_uart_byte(dbg_uart_byte), .dbg_uart_we(dbg_uart_we),
+      .dbg_uart_accept(dbg_uart_accept), .trace_trig(trace_trig)
+  );
   assign mpu_uart_tx = mpu_uart_tx_int;
   assign software_reset = triple_fault_reset;
 
-  wire signed [17:0] pcm86_dac_a_l, pcm86_dac_a_r, pcm86_dac_b_l, pcm86_dac_b_r;
+  wire signed [17:0] pcm86_dac_prev_l, pcm86_dac_prev_r, pcm86_dac_curr_l, pcm86_dac_curr_r;
   pc9821_pcm86_dac u_pcm86_dac (
-      .clk(clk_sys), .x_l(pcm86_snd_l), .x_r(pcm86_snd_r), .phase(pcm86_snd_phase[14:12]),
-      .a_l(pcm86_dac_a_l), .a_r(pcm86_dac_a_r), .b_l(pcm86_dac_b_l), .b_r(pcm86_dac_b_r)
+      .clk(clk_sys),
+      .pcm_in_l(pcm86_snd_l), .pcm_in_r(pcm86_snd_r), .sub_phase(pcm86_snd_phase[14:12]),
+      .prev_l(pcm86_dac_prev_l), .prev_r(pcm86_dac_prev_r),
+      .curr_l(pcm86_dac_curr_l), .curr_r(pcm86_dac_curr_r)
   );
   pc9821_snd86_analog u_snd86_analog (
       .clk(clk_sys), .cen(opna_cen),
-      .pcm_a_l(pcm86_dac_a_l), .pcm_a_r(pcm86_dac_a_r), .pcm_b_l(pcm86_dac_b_l), .pcm_b_r(pcm86_dac_b_r),
+      .pcm_a_l(pcm86_dac_prev_l), .pcm_a_r(pcm86_dac_prev_r),
+      .pcm_b_l(pcm86_dac_curr_l), .pcm_b_r(pcm86_dac_curr_r),
       .pcm_phase(pcm86_snd_phase[11:0]),
       .opna_l(opna_snd_l), .opna_r(opna_snd_r), .opna_att(pcm86_snd_att_opna), .pcm_att(pcm86_snd_att),
       .out_l(sample_86_l), .out_r(sample_86_r)
@@ -1922,12 +1869,10 @@ module pc9821_system (
       assign vol_cd_r = 5'd0;
     end
   endgenerate
-  assign vol_line_l = 5'd0;
-  assign vol_line_r = 5'd0;
   // 0 dB (ao486_MiSTer rtl/soc/sound/sound.v:320 `PC Speaker volume control at 4 levels from -18dB to 0dB`).
   assign vol_spk = 2'd3;
-  // The output mixer switches all on (ao486_MiSTer rtl/soc/sound/sound.v:321 `<= 5'b11111;`).
-  assign vol_en = 5'b11111;
+  // CD-DA L/R enable (ao486_MiSTer rtl/soc/sound/sound.v:321 `<= 5'b11111;`).
+  assign vol_en_cd = 2'b11;
 
   always @* begin
     debug_boot_stage = rom_ready ? 3'd2 : (load_error ? 3'd7 : 3'd1);
@@ -1938,8 +1883,7 @@ module pc9821_system (
   assign debug_bios_loaded = rom_ready;
   assign debug_first_instruction = cpu_run && z_valid;
 
-  wire _unused_ok = &{1'b0, unmapped_writes, unmapped_reads, last_unmapped_port,
-                      ps2_kbclk_in, ps2_kbdat_in};
+  wire _unused_ok = &{1'b0, unmapped_writes, unmapped_reads, last_unmapped_port};
 
 endmodule
 

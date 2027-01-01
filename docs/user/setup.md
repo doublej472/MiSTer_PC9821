@@ -78,6 +78,29 @@ them the build prints `WARNING: no rhythm image`, and every drum plays as a loud
 Supply them as `OPNA_ADPCM.ROM`, or name another file with `--rhythm FILE`. Each byte holds two
 4-bit samples, the first in the high half. A Quartus `.mif` file of 8,192 8-bit words also works.
 
+### Pack layout
+
+`boot0.rom` is exactly 1 MiB (1,048,576 bytes). Each ROM goes to a fixed offset, and every unused
+byte is `0xFF`:
+
+| pack address | ROM file | contents |
+|---|---|---|
+| `0x00000`-`0x07FFF` | `BANK4.BIN` | power-on test and startup code (ITF) |
+| `0x10000`-`0x1FFFF` | `BIOS.ROM`, first 64 KiB | main BIOS, lower part |
+| `0x20000`-`0x27FFF` | `BANK7.BIN` | main BIOS, top 32 KiB |
+| `0x30000`-`0x30FFF` | `FONT.ROM`, bytes `0x0800`-`0x17FF` | 8x16 text font |
+| `0x31000`-`0x38FFF` | `BANK0.BIN` | extended ROM |
+| `0x39000`-`0x40FFF` | `BANK1.BIN` | extended ROM |
+| `0x41000`-`0x48FFF` | `BANK2.BIN` | extended ROM |
+| `0x49000`-`0x4AFFF` | `OPNA_ADPCM.ROM` | YM2608 rhythm (drum) samples |
+| `0x70000`-`0x77FFF` | `BANK3.BIN` | IDE BIOS |
+| `0x80000`-`0xC67FF` | `FONT.ROM`, whole file | text and kanji font |
+| `0xC6800`-`0xCA7FF` | `SOUND.ROM` (optional) | PC-9801-86 sound BIOS |
+| `0xCC000`-`0xCFFFF` | `SPEAKBOARD.ROM` (optional) | Speak Board sound BIOS |
+
+The build tool also asks for `BANK5.BIN` and `BANK6.BIN`, which repeat the first 64 KiB of
+`BIOS.ROM`.
+
 ## Files on the SD card
 
 | file | where |

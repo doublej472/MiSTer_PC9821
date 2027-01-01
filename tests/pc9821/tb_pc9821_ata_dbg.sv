@@ -1,3 +1,4 @@
+`include "pc9821_ide_addr_decode.svh"
 // tb_pc9821_ata_dbg - the ATA's two diagnostic bytes, which the stall watchdog prints.
 
 `default_nettype none
@@ -29,10 +30,11 @@ module tb_pc9821_ata_dbg;
   wire [31:0] dbg_cmd;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .block_read(block_read), .block_write(block_write), .block_lba(block_lba),
@@ -129,6 +131,16 @@ module tb_pc9821_ata_dbg;
                "a rejected command counts an abort and records reason 8");
 
     write_byte(16'h064E, 8'hEC);
+    begin : wait_ident_ready
+      integer g;
+      reg [7:0] st;
+      g = 0;
+      read_byte(16'h074C, st);
+      while (st[7] && g < 100) begin
+        read_byte(16'h074C, st);
+        g = g + 1;
+      end
+    end
     expect_state(1'b1, 1'b1, 1'b0, 3'd2, 1'b0, 1'b1,
                  "IDENTIFY: xfer_state=2 with DRQ set and BSY clear");
     expect_cmd(8'd1, 8'hEC, 8'd3, 4'd8, "IDENTIFY counts a command and no abort");

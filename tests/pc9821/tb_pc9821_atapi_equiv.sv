@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATAPI_EQUIV:
@@ -56,9 +57,15 @@ module eq_side #(parameter REF = 0) (
           .log_byte(log_byte), .log_we(log_we), .log_accept(1'b1)
       );
     end else begin : g_new
+      `PC9821_ATAPI_ADDR_DECODE(cd_dec, io_addr)
+      `PC9821_ATAPI_BANK_LATCH(cd_dec, clk, rst_n, io_wr, io_addr, io_din)
       pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b1), .LOG_EN(1'b0)) cd (
           .clk(clk), .rst_n(rst_n),
-          .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
+          .io_rd(io_rd), .io_wr(io_wr),
+          .tf_sel(cd_dec_tf_sel), .tf_reg(cd_dec_tf_reg),
+          .ctl_sel(cd_dec_ctl_sel), .ctl_addr(cd_dec_ctl_addr),
+          .bank1_in(cd_dec_bank1), .bank_b2_in(cd_dec_bank_b2),
+          .io_din(io_din), .io_dout(cd_dout),
           .io_own(cd_own), .irq(cd_irq),
           .img_mounted(img_mounted), .img_size(img_size),
           .sd_lba(sd_lba), .sd_blk_cnt(sd_blk_cnt), .sd_rd(sd_rd), .sd_ack(sd_ack),
@@ -417,7 +424,7 @@ module tb_pc9821_atapi_equiv;
              case (pick(6)) 0: t = 0; 1: t = 1; 2: t = 2; 3: t = 3; 4: t = 8'hAA; default: t = 4; endcase
              pk(8'h43, 8'(pick(2) << 1), 0, 0, 0, 0, 8'(t), 8'(al >> 8), 8'(al), 8'(pick(3) << 6), "READ TOC");
            end
-        12: pk(8'h46, 0, 0, 0, 0, 0, 0, 8'(pick(2) ? 0 : al), 8'(pick(2) ? 0 : al), 0, "GET CONFIGURATION");
+        12: pk(8'h46, 0, 0, 0, 0, 0, 0, 8'(pick(2) ? 0 : (al >> 8)), 8'(pick(2) ? 0 : al), 0, "GET CONFIGURATION");
         13: pk(8'h1B, 0, 0, 0, 8'(pick(8) == 0 ? 8'h02 : pick(3)), 0, 0, 0, 0, 0, "START/STOP");
         14: begin
              t = rlba(0);

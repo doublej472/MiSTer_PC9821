@@ -1,5 +1,5 @@
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_HDD_SWAP_WINDOW: once a hard disk's image is swapped (mounted, remounted or ejected in the OSD) nothing the running guest issues can reach the new image before the machine reset that swap triggers has been asserted and released: with the reset path wired as the top wires it (pc9821_disk_change_reset, pc9821_reset_align on a frame-end strobe, the three-stage synchroniser and a reset-copy stage) in front of the real pc9821_hdd_image, pc9821_block_share and pc9821_block_io under an hps_io host model, every guest request is judged against the window the requirement defines - from a mount made with the firmware pack loaded until the release of a machine reset taken in or after the mount's clock - and every read or write issued inside it is answered with req_error while every one issued outside it to a drive holding an image is served; the old guest's reads and writes to the swapped unit between the mount and the reset - before and after the new image's own probe has marked the drive mounted again - are refused and the host takes no guest sd_rd or sd_wr on that slot from any guest that was running at the mount, while the other unit's writes keep landing without an error until the reset; a write issued on the guest's first clock out of that reset, or 1 or 2 clocks later, lands on the new image without an error; a second mount of the same unit in the middle of the frame, or 3 clocks before to 8 clocks after the first mount's reset is taken (through the take, the held reset and its release), keeps the window open until a reset taken after the second mount has been released, after which the next guest writes to the last image; an eject is refused the same way and leaves the drive empty after its reset, and an image inserted into the empty slot is refused the same way until its reset; a slot-3 mount while the IDE bank 1 field puts the CD-ROM on bank 1 (no reset) refuses that unit until the next machine reset while unit 0 keeps working; and mounts made before the firmware pack is loaded (the MGL's boot order, no guest running) open no window and raise no reset. The old guest's write issued 40 clocks before to 3 clocks after a mount, on either unit, never reaches the new image: one the host took before the mount stays on the old image, one still queued or waiting for the host is withdrawn, and one issued from the mount's clock on is refused. Expected values come from the requirement that a swap's reset leaves nothing of the previous guest able to reach the new image, and from the eject contract (a request with no image is answered with an error). FAIL-FIRST: without the window (pc9821_hdd_image accepting a request once the new image's probe has marked the drive mounted, and queueing one issued during the probe) the old guest's writes and reads land on the new image with no error.
+// TB_PC9821_HDD_SWAP_WINDOW: once a hard disk's image is swapped (mounted, remounted or ejected in the OSD) nothing the running guest issues can reach the new image before the machine reset that swap triggers has been asserted and released: with the reset path wired as the top wires it (pc9821_disk_change_reset, pc9821_reset_align on a frame-end strobe, the three-stage synchroniser and a reset-copy stage) in front of the real pc9821_hdd_image, pc9821_block_share and pc9821_block_io under an hps_io host model, every guest request is judged against the window the requirement defines - from a mount made with the firmware pack loaded (or an IDE bank 1 switch to HDD2) until the release of a machine reset taken in or after the swap's clock - and every read or write issued inside it is answered with req_error while every one issued outside it to a drive holding an image is served; the old guest's reads and writes to the swapped unit between the mount and the reset - before and after the new image's own probe has marked the drive mounted again - are refused and the host takes no guest sd_rd or sd_wr on that slot from any guest that was running at the mount, while the other unit's writes keep landing without an error until the reset; a write issued on the guest's first clock out of that reset, or 1 or 2 clocks later, lands on the new image without an error; a second mount of the same unit in the middle of the frame, or 3 clocks before to 8 clocks after the first mount's reset is taken (through the take, the held reset and its release), keeps the window open until a reset taken after the second mount has been released, after which the next guest writes to the last image; an eject is refused the same way and leaves the drive empty after its reset, and an image inserted into the empty slot is refused the same way until its reset; a slot-3 mount while the IDE bank 1 field puts the CD-ROM on bank 1 raises no reset and opens no window (unit 1 is not on the IDE bus; switching bank 1 to HDD2 then raises a reset and refuses unit 1 until that reset releases while unit 0 keeps working); and mounts made before the firmware pack is loaded (the MGL's boot order, no guest running) open no window and raise no reset. The old guest's write issued 40 clocks before to 3 clocks after a mount, on either unit, never reaches the new image: one the host took before the mount stays on the old image, one still queued or waiting for the host is withdrawn, and one issued from the mount's clock on is refused. Expected values come from the requirement that a swap's reset leaves nothing of the previous guest able to reach the new image, and from the eject contract (a request with no image is answered with an error). FAIL-FIRST: without the window (pc9821_hdd_image accepting a request once the new image's probe has marked the drive mounted, and queueing one issued during the probe) the old guest's writes and reads land on the new image with no error.
 
 `timescale 1ns / 1ps
 
@@ -28,7 +28,7 @@ module tb_pc9821_hdd_swap_window;
   wire       reset_req = osd_reset | disk_reset_req;
 
   pc9821_disk_change_reset dcr (
-      .clk(clk), .reset_async(reset_async), .img_mounted({1'b0, img_m0}),
+      .clk(clk), .reset(reset_async), .img_mounted({1'b0, img_m0}),
       .pack_loaded(pack_loaded), .hdd1_mounted(img_m3), .ide_bank1_hdd(bank1_hdd),
       .reset_go(reset_go), .reset_out(reset_sync_r[2]),
       .reset_req(disk_reset_req), .hdd_quiet(hdd_quiet));
@@ -123,10 +123,12 @@ module tb_pc9821_hdd_swap_window;
     if (!rs2_d && reset_sync_r[2]) resets_taken <= resets_taken + 1;
   end
 
-  // The requirement's window, per unit: from a mount made with the pack loaded (a running guest) until the
-  // release of a machine reset taken (reset_go) in or after the mount's cycle. Slot 3 opens it whatever the bank.
+  // The requirement's window, per unit: from a mount made with the pack loaded (unit 1 only while IDE bank 1
+  // selects HDD2, or on a bank-1 switch) until the release of a machine reset taken (reset_go) in or after that clock.
   reg  [1:0] bw_open = 2'b00, bw_take = 2'b00;
-  wire [1:0] bw_s = {img_m3, img_m0} & {2{pack_loaded}};
+  reg        bank1_hdd_q = 1'b1;
+  always @(posedge clk) bank1_hdd_q <= bank1_hdd;
+  wire [1:0] bw_s = {(img_m3 && bank1_hdd) || (bank1_hdd ^ bank1_hdd_q), img_m0} & {2{pack_loaded}};
   always @(posedge clk) begin : bw
     integer u;
     for (u = 0; u < 2; u = u + 1) begin
@@ -515,24 +517,30 @@ module tb_pc9821_hdd_swap_window;
     if (fails != f0) $display("  (S6)");
 
     $display("  t=%0d S7", cyc);
-    // S7: slot 3 mounted while bank 1 is the CD-ROM: no reset; unit 1 refused until the next reset, unit 0 served.
+    // S7: slot 3 mounted while bank 1 is the CD-ROM: no reset and hdd_quiet[1] stays low (unit 1 is not on the IDE
+    // bus, matching pc9821_disk_change_reset C5); switching bank 1 back to HDD2 then raises a reset and holds unit 1
+    // quiet until that reset releases while unit 0 keeps working.
     f0 = fails;
     bank1_hdd = 0;
     wait_release;
     rt0 = resets_taken;
     mount(1, 64'd65536);
+    first_new[1] = epoch;
     wait_mounted(1);
     settle(2 * FRAME);
     expect_i(resets_taken - rt0, 0, "S7 resets raised by a slot-3 mount on the CD bank");
-    guest(1, 1'b1, r); expect_i(r, 1, "S7 unit 1 write before the next reset");
+    expect_i(hdd_quiet[1], 0, "S7 hdd_quiet[1] stays low on a slot-3 mount in CD-ROM mode");
     guest(0, 1'b1, r); expect_i(r, 0, "S7 unit 0 write");
-    osd_reset = 1; @(negedge clk); osd_reset = 0;
+    frame_pos(100);
     g = gen[1];
+    first_new[1] = epoch + 1;
+    bank1_hdd = 1;
+    @(negedge clk);
+    guest(1, 1'b1, r); expect_i(r, 1, "S7 unit 1 write after CD->HDD2 switch before reset");
+    guest(0, 1'b1, r); expect_i(r, 0, "S7 unit 0 write before reset");
     wait_release;
     guest(1, 1'b1, r); expect_i(r, 0, "S7 unit 1 write after the reset");
     expect_i(wr_gen1[g], 1, "S7 it lands on unit 1's image");
-    bank1_hdd = 1;
-    wait_release;
     if (fails != f0) $display("  (S7)");
 
     $display("  t=%0d S8", cyc);

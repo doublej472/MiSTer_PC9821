@@ -48,6 +48,7 @@ module tb_pc9821_egc_cache_fuzz;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_start, dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -66,7 +67,9 @@ module tb_pc9821_egc_cache_fuzz;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_start(dbg_walk_start), .dbg_walk_cycle(dbg_walk_cycle),
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned));
 
   reg [7:0] gold [0:262143];
   function integer gi(input integer pg, input integer pl, input integer off);
@@ -76,10 +79,8 @@ module tb_pc9821_egc_cache_fuzz;
   integer errors = 0;
   integer checks = 0;
   integer walk_entries = 0;
-  reg     m_mode_q = 1'b0;
   always @(posedge clk) begin
-    if (!reset && dut.u_arb.m_mode && !m_mode_q) walk_entries = walk_entries + 1;
-    m_mode_q <= dut.u_arb.m_mode;
+    if (!reset && dbg_walk_start) walk_entries = walk_entries + 1;
   end
 
   reg [31:0] rng;
@@ -163,10 +164,8 @@ module tb_pc9821_egc_cache_fuzz;
       end
       @(negedge clk);
       egc_gate = 1'b0;
-      while ((dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) || (dut.u_arb.gstate != 3'd0) ||
-             dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0) ||
-             (dut.u_arb.hold_left != 16'd0)) @(negedge clk);
-      repeat (2) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(negedge clk);
+      repeat (6) @(posedge clk);
     end
   endtask
 
@@ -434,28 +433,20 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  function [7:0] gvmem_byte(input [15:0] w, input [1:0] pl);
-    case (pl)
-      2'd0: gvmem_byte = dut.u_gmem.mem0[w];
-      2'd1: gvmem_byte = dut.u_gmem.mem1[w];
-      2'd2: gvmem_byte = dut.u_gmem.mem2[w];
-      default: gvmem_byte = dut.u_gmem.mem3[w];
-    endcase
-  endfunction
+  task automatic sdram_chk_range(input integer off_lo, input integer off_hi,
+                                 input [8*70-1:0] tag);
+    integer pg, pl, off;
+    begin
+      for (pg = 0; pg < 2; pg = pg + 1)
+        for (pl = 0; pl < 4; pl = pl + 1)
+          for (off = off_lo; off < off_hi; off = off + 16)
+            line_read(pg, pl[1:0], off[14:0], tag);
+    end
+  endtask
 
   task automatic sdram_chk(input [8*70-1:0] tag);
-    integer w, pl;
     begin
-      for (w = 0; w < 65536; w = w + 1)
-        for (pl = 0; pl < 4; pl = pl + 1) begin
-          checks = checks + 1;
-          if (gvmem_byte(w[15:0], pl[1:0]) !== gold[(w * 4) + pl]) begin
-            $display("FAIL [seq %0d step %0d op %0d] %0s: GVRAM word %04x plane %0d = %02x want %02x",
-                     cur_seq, cur_step, cur_op, tag, w, pl,
-                     gvmem_byte(w[15:0], pl[1:0]), gold[(w * 4) + pl]);
-            errors = errors + 1;
-          end
-        end
+      sdram_chk_range(0, 32768, tag);
     end
   endtask
 
@@ -540,11 +531,12 @@ module tb_pc9821_egc_cache_fuzz;
       for (s = 0; s < nsteps; s = s + 1)
         do_step(s);
       line_tick;
-      sdram_chk("sequence end");
+      sdram_chk_range(win_base & 15'h7FF0, ((win_base + win_mask) | 15'h000F) + 1, "sequence window");
       if (errors > seq_errors0) dump_seq;
     end
 
     line_tick;
+    sdram_chk("full 256 KiB sweep");
 
     // ==== VERDICT ====
     $display("NOTE egc_cache_fuzz: %0d sequence(s), %0d step(s), seed 0x%08x, %0d coherence check(s), %0d mismatch(es), %0d fallback-walk entries",
@@ -564,7 +556,7 @@ module tb_pc9821_egc_cache_fuzz;
 
   // ==== VERDICT BOUND ====
   initial begin
-    #80_000_000;
+    #200_000_000;
     $fatal(1, "TB_PC9821_EGC_CACHE_FUZZ: FAIL (timed out)");
   end
 

@@ -27,19 +27,16 @@ module tb_pc9821_audio_levels;
 
   // ==== DUT ====
   reg  [2:0] pos86 = 3'd0, posbp = 3'd0, poscd = 3'd0;
+  wire [127:0] status = {49'd0, posbp, pos86, 6'd0, poscd, 64'd0};
   wire [4:0] code86, codebp, codecd;
+  /* verilator lint_off PINCONNECTEMPTY */
   pc9821_osd #(.CD_AUDIO_EN(1'b1)) u_osd (
-    .osd_ram_size    (3'd0),
-    .osd_gdc_clock   (1'b0),
-    .osd_snd86_level (pos86),
-    .osd_beep_level  (posbp),
-    .osd_cd_volume   (poscd),
-    .ram_size_code   (),
-    .gdc_clock_5m    (),
+    .status          (status),
     .snd86_level_code(code86),
     .beep_level_code (codebp),
-    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (codecd)
+    .cd_volume_code  (codecd)
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   reg  [4:0] vol_voice  = 5'd31;
   wire [19:0] mix_l, mix_r;

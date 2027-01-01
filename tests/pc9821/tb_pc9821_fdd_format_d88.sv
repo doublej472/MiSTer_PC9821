@@ -142,7 +142,7 @@ module tb_pc9821_fdd_format_d88;
   pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
-      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq), .res_done(),
+      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
@@ -406,14 +406,16 @@ module tb_pc9821_fdd_format_d88;
     end
   endtask
 
+  reg [7:0] cur_cyl [0:3];
   task automatic seek_to(input [1:0] u, input [7:0] c);
   // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88), and a data command does not move the head (docs/probes/XE10FD-XE10-F2A.TXT RCCSEL_A), so a data command for another cylinder follows a SEEK, as the BIOS does.
     begin
-      if (fdd_present[u[0]] && (u[1] == 1'b0) && (fdc.treg[u] != c)) begin
+      if (fdd_present[u[0]] && (u[1] == 1'b0) && (cur_cyl[u] != c)) begin
         wr8(3'd1, 8'h0F); wr8(3'd1, {6'd0, u}); wr8(3'd1, c);
         wait_irq(200000, "seek before a data command");
         wr8(3'd1, 8'h08);
         get_result;
+        cur_cyl[u] = c;
       end
     end
   endtask
@@ -542,6 +544,7 @@ module tb_pc9821_fdd_format_d88;
 
   // ==== STIMULUS ====
   initial begin
+    for (i = 0; i < 4; i = i + 1) cur_cyl[i] = 8'h00;
     build_d88;
     reset = 1; repeat (6) @(negedge clk);
     reset = 0; repeat (4) @(negedge clk);

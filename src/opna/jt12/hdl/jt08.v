@@ -76,7 +76,7 @@ jt12_top #(
     .use_lfo(1),.use_ssg(1), .num_ch(6), .use_pcm(0), .use_adpcm(2),
     .JT49_COMP(3'd5),   // LOCAL CHANGE (PC-98 core, YM2608 SSG law): jt49_exp.v table 5, the die's DAC
     .JT49_DIV(3),.use_chipid(1),
-    // LOCAL CHANGE (prescaler, PC-98 core; docs/dev/opna-vendoring.md): the YM2608 decodes the
+    // LOCAL CHANGE (prescaler, PC-98 core; NOTICE part 3): the YM2608 decodes the
     // 0x2D-0x2F selects (YM2608-LLE fmopna_impl.c:395-409 prescaler_sel). On the Xe10 Timer A at
     // 256 counts runs at /6 as found and after 2D, /3 after 2D 2E and /2 after 2D 2F
     // (docs/probes/XAUD-XE10-PRESC.TXT, rows AF, P2D, P2E, P2F).

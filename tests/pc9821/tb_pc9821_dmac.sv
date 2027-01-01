@@ -29,9 +29,11 @@ module tb_pc9821_dmac;
   reg         mem_resp_valid = 0;
   reg  [31:0] mem_dout = 0;
 
+  reg         dma_1m_mask = 0;
+
   pc9821_dmac dut (
     .clk(clk), .reset(reset),
-    .sel(sel), .write(write), .idx(idx), .din(din), .dout_comb(dout_comb),
+    .sel(sel), .write(write), .idx(idx), .din(din), .dma_1m_mask(dma_1m_mask), .dout_comb(dout_comb),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(dev_din),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -120,6 +122,28 @@ module tb_pc9821_dmac;
     end
   endtask
 
+  // Raise TC status bits for channels selected in `ch_mask` via 1-byte verify-mode transfers.
+  task automatic trigger_tc_bits(input [3:0] ch_mask);
+    integer c;
+    begin
+      reg_wr(5'd15, 8'h0F);  // mask all channels
+      reg_wr(5'd8, 8'h40);   // active-low DREQ sense
+      reg_wr(5'd12, 8'h00);  // clear byte flip-flop
+      for (c = 0; c < 4; c = c + 1) begin
+        if (ch_mask[c]) begin
+          reg_wr(5'd11, {6'b000000, c[1:0]});   // verify mode, single, no autoinit
+          reg_wr({2'b00, c[1:0], 1'b1}, 8'h00); // count = 0 (1 byte)
+          reg_wr({2'b00, c[1:0], 1'b1}, 8'h00);
+          reg_wr(5'd10, {6'b000000, c[1:0]});   // unmask channel c
+          @(negedge clk); drq = (4'b0001 << c);
+          settle(12);
+          @(negedge clk); drq = 4'b0000;
+          settle(4);
+        end
+      end
+    end
+  endtask
+
   initial begin
     errors     = 0;
     pull_count = 0;
@@ -166,13 +190,21 @@ module tb_pc9821_dmac;
     reg_rd(5'd8);  expect8(8'h00, "0x11 status with command 40");
     reg_rd(5'd13); expect8(8'h00, "0x1B master clear reads 0x00 on the machine");
     reg_rd(5'd20); expect8(8'h00, "0x29 bound reads 0x00 on the machine");
-    // Bank port read: RDBACK wrote 0xA5 at 0x21 and read 0x05 on all four (docs/probes/RDBACK.TXT:153-156); NP2kai has no read handler (io/dmac.c:354), qemu returns the whole byte (hw/dma/pc98-dma.c:296-298).
+    // Bank port read: port 0x0439 bit 2 gates bits 7:4 on write (docs/probes/LNX-XE10-DMABK_439.TXT:
+    // bit 2 clear stores/reads all 8 bits; bit 2 set stores low nibble only, matching DOS RDBACK.TXT:153-156).
+    dma_1m_mask = 1'b0;
     reg_wr(5'd16, 8'hA5);
-    reg_rd(5'd16); expect8(8'h05, "0x21 bank with 0xA5 written reads the capture's low nibble");
-    reg_rd(5'd16); expect8(8'h05, "...and the read does not consume it (RDBACK's after/back)");
+    reg_rd(5'd16); expect8(8'hA5, "0x21 bank with 0xA5 written and dma_1m_mask=0 reads all 8 bits");
+    reg_rd(5'd16); expect8(8'hA5, "...and the read does not consume it");
     reg_rd(5'd17); expect8(8'h00, "0x23 is another channel's bank: untouched at 0x00");
+    dma_1m_mask = 1'b1;
+    reg_rd(5'd16); expect8(8'hA5, "raising dma_1m_mask does not mask existing 0x21 latch on read");
+    reg_wr(5'd16, 8'hA5);
+    reg_rd(5'd16); expect8(8'h05, "0x21 bank with 0xA5 written and dma_1m_mask=1 stores/reads low nibble (RDBACK)");
     reg_wr(5'd17, 8'h3C);
-    reg_rd(5'd17); expect8(8'h0C, "0x23 bank masks to the low nibble too");
+    reg_rd(5'd17); expect8(8'h0C, "0x23 bank with dma_1m_mask=1 masks to the low nibble too");
+    dma_1m_mask = 1'b0;
+    reg_rd(5'd17); expect8(8'h0C, "clearing dma_1m_mask keeps the masked 0x23 value");
     // 0x29: NP2kai io/dmac.c:260-263, qemu hw/dma/pc98-dma.c:269-272; the Xe10 sequence is docs/probes/XE10Z-XE10.TXT:205
     // (`D29 asfound w0D w02 w0B w08 w05 again final = 00 0C 0C 8C 8E 86 86 50`; tools/hwprobe/xe10z/xe10z.s sec_d29).
     reg_rd(5'd20); expect8(8'h00, "0x29 as found (XE10Z D29 asfound)");
@@ -269,12 +301,83 @@ module tb_pc9821_dmac;
 
     // NP2kai dmac_i11: `dmac.stat &= 0xf0` after the read (io/dmac.c:290-294).
     repeat (2) @(negedge clk);
-    dut.stat = 4'h5;
+    reg_rd(5'd8);          // clear any prior TC bits
+    trigger_tc_bits(4'h5); // ch0 & ch2 reach TC via verify mode -> stat = 4'h5
     reg_wr(5'd8, 8'h00);
     reg_rd(5'd8); expect8(8'hF5, "S7 0x11 returns the request lines and the TC bits");
     reg_rd(5'd8); expect8(8'hF0, "S7 0x11 clears only the TC bits");
     reg_rd(5'd8); expect8(8'hF0, "S7 bits 7:4 survive every read");
     reg_wr(5'd8, 8'h40);
+
+    // S8: Port 0x11 status read reports sw_req in bits [7:4] (8237A/uPD71071 datasheet),
+    // survives status read, and 0x1B Master Clear clears both TC status bits and sw_req.
+    repeat (2) @(negedge clk);
+    reg_wr(5'd15, 8'h0F);  // mask all channels so sw_req stays pending
+    reg_wr(5'd8, 8'h40);   // active-low DREQ sense -> line_req = 4'h0
+    reg_wr(5'd9, 8'h05);   // set sw_req[1]
+    reg_rd(5'd8); expect8(8'h20, "S8 0x11 reports pending sw_req[1] in bit 5");
+    reg_rd(5'd8); expect8(8'h20, "S8 0x11 status read leaves sw_req[1] standing");
+    reg_wr(5'd9, 8'h01);   // clear sw_req[1]
+    reg_rd(5'd8); expect8(8'h00, "S8 0x11 clears bit 5 after sw_req[1] reset");
+    trigger_tc_bits(4'hA); // ch1 & ch3 reach TC via verify mode -> stat = 4'hA
+    reg_wr(5'd15, 8'h0F);  // mask all channels so sw_req stays pending
+    reg_wr(5'd9, 8'h05);   // set sw_req[1]
+    reg_rd(5'd8); expect8(8'h2A, "S8 0x11 combines sw_req[1] and TC bits");
+    reg_wr(5'd13, 8'h00);  // Master Clear (0x1B)
+    reg_wr(5'd8, 8'h40);   // restore active-low DREQ sense
+    reg_rd(5'd8); expect8(8'h00, "S8 0x1B master clear clears TC bits and sw_req");
+    // Unmasking all channels with drq=0 must trigger no transfer if sw_req was truly cleared.
+    begin : s8_no_spurious
+      integer p0, u0;
+      p0 = push_count; u0 = pull_count;
+      reg_wr(5'd14, 8'h00);
+      settle(16);
+      reg_wr(5'd15, 8'h0F);
+      if (push_count != p0 || pull_count != u0) begin
+        $display("FAIL S8: 0x1B master clear left a pending sw_req that triggered a transfer");
+        errors = errors + 1;
+      end
+    end
+
+    // S9: docs/probes/LNX-XE10-DMAMC3.TXT — 0x1B Master Clear with live unread TC bits and pending sw_req:
+    //   - TC_CONTROL (:198 `O 0x01`, :200 `O 0x00`): unread TC bit reads 0x01 then clears to 0x00.
+    //   - TC_THEN_MC (:219 `O 0xf0`, :222 `O 0x00`): Master Clear 0x1B before reading 0x11 clears
+    //     the live latched TC bit (and resets command to 0x00 so idle DREQ reads 0xF0, then 0x00 after 0x11<-0x40).
+    //   - SWREQ_THEN_MC (:267 `O 0x00`, :270-272 count still 0x0003): Master Clear drops pending sw_req[1].
+    begin : s9_dmamc3
+      repeat (2) @(negedge clk);
+      reg_rd(5'd8);          // drain any prior TC bits
+      // TC_CONTROL
+      trigger_tc_bits(4'h1); // ch0 reaches TC (stat = 4'h1), unread
+      reg_rd(5'd8); expect8(8'h01, "S9 DMAMC3 TC_CONTROL: live TC bit 0 reads 01");
+      reg_rd(5'd8); expect8(8'h00, "S9 DMAMC3 TC_CONTROL: second read clears to 00");
+
+      // TC_THEN_MC: live unread TC bits cleared directly by 0x1B Master Clear (no prior 0x11 read!)
+      trigger_tc_bits(4'h1); // ch0 reaches TC (stat = 4'h1), NOT read before Master Clear
+      reg_wr(5'd13, 8'h00);  // outb 0x1B 0x00 (Master Clear)
+      reg_rd(5'd8); expect8(8'hF0, "S9 DMAMC3 TC_THEN_MC: 0x11 reads F0 (TC cleared by 0x1B)");
+      reg_wr(5'd8, 8'h40);   // outb 0x11 0x40
+      reg_rd(5'd8); expect8(8'h00, "S9 DMAMC3 TC_THEN_MC: 0x11 reads 00 after 0x11<-40");
+
+      // SWREQ_THEN_MC: pending sw_req on ch1 (count 0x0003) dropped by 0x1B Master Clear
+      reg_wr(5'd15, 8'h0F);  // mask all channels so sw_req stays pending
+      reg_wr(5'd8, 8'h40);   // active-low DREQ sense
+      reg_wr(5'd11, 8'h81);  // ch1 block verify
+      reg_wr(5'd12, 8'h00);  // clear flip-flop
+      reg_wr(5'd3, 8'h03);   // ch1 count = 0x0003
+      reg_wr(5'd3, 8'h00);
+      reg_wr(5'd9, 8'h05);   // outb 0x13 0x05 (set sw_req[1])
+      reg_wr(5'd13, 8'h00);  // outb 0x1B 0x00 (Master Clear)
+      reg_wr(5'd8, 8'h40);   // outb 0x11 0x40
+      reg_rd(5'd8); expect8(8'h00, "S9 DMAMC3 SWREQ_THEN_MC: 0x11 reads 00");
+      reg_wr(5'd10, 8'h01);  // unmask ch1: must not run if sw_req[1] was dropped
+      settle(16);
+      reg_wr(5'd12, 8'h00);
+      reg_rd(5'd3); expect8(8'h03, "S9 DMAMC3 SWREQ_THEN_MC: ch1 count low remains 03");
+      reg_rd(5'd3); expect8(8'h00, "S9 DMAMC3 SWREQ_THEN_MC: ch1 count high remains 00");
+      reg_rd(5'd8); expect8(8'h00, "S9 DMAMC3 SWREQ_THEN_MC: 0x11 stays 00");
+      reg_wr(5'd15, 8'h0F);
+    end
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "%0d DMAC case(s) failed", errors);

@@ -67,10 +67,9 @@ module tb_pc9821_font_fetch;
   wire [18:0] font_req_addr;
   wire        font_req, font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire        fmem_valid, fmem_write;
-  wire  [3:0] fmem_be;
-  wire  [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   wire        fmem_ready;
   reg  [31:0] fmem_dout;
   reg         fmem_resp_valid;
@@ -102,7 +101,7 @@ module tb_pc9821_font_fetch;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut_mem (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
-      .clk(clk_sys), .reset(reset),
+      .clk(clk_sys), .reset(reset), .cpu_reset_n(1'b1), .cpu_mem_busy(),
       .top_bank(top_bank), .ems_state(ems_state), .ide_rom_enable(ide_rom_enable), .d8_bank(2'b00), .ide_ram_gate(1'b1),
       .bios_ram_gate(bios_ram_gate), .top_shadow_en(top_shadow_en), .soft_reboot(soft_reboot),
       .win0_sel(win0_sel), .win0_sel_moved(win0_sel != 8'h08), .sys16m_en(sys16m_en),
@@ -123,11 +122,10 @@ module tb_pc9821_font_fetch;
       .cg_win_dout(cg_win_dout), .cg_win_din(cg_win_din), .cg_win_we(cg_win_we),
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
-      .fmem_addr(fmem_addr), .fmem_din(fmem_din),
-      .fmem_valid(fmem_valid), .fmem_write(fmem_write),
-      .fmem_be(fmem_be), .fmem_burstcount(fmem_burstcount),
-      .fmem_ready(fmem_ready), .fmem_dout(fmem_dout),
-      .fmem_resp_valid(fmem_resp_valid),
+      .fmem_addr(fmem_addr),
+      .fmem_valid(fmem_valid), .fmem_burst(fmem_burst),
+      .fmem_ready(fmem_ready && !ref_run), .fmem_dout(fmem_dout),
+      .fmem_resp_valid(fmem_resp_valid && !ref_run),
       .mem_addr(mem_addr), .mem_din(mem_din), .mem_din_hi(mem_din_hi),
       .mem_dout(mem_dout),
       .mem_be(mem_be),
@@ -169,7 +167,7 @@ module tb_pc9821_font_fetch;
 
   pc9821_gdc_text_dut dut_gdc (
       .clk_sys(clk_sys), .rst_n_sys(!reset),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .pixel_ce(1'b1), .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -219,8 +217,8 @@ module tb_pc9821_font_fetch;
                         + {27'd0, ref_idx, 2'b00};
 
   wire        mdl_valid = ref_run ? ref_valid       : fmem_valid;
-  wire  [7:0] mdl_burst = ref_run ? 8'd1            : fmem_burstcount;
-  wire [31:0] mdl_addr  = ref_run ? ref_addr        : fmem_addr;
+  wire  [7:0] mdl_burst = ref_run ? 8'd1            : {4'd0, fmem_burst};
+  wire [31:0] mdl_addr  = ref_run ? ref_addr        : {5'd0, fmem_addr};
   wire [31:0] mdl_font  = mdl_addr - (PACK_BASE + FONT_PACK_OFFSET);
   wire [18:0] mdl_off   = mdl_font[18:0];
 
@@ -228,8 +226,9 @@ module tb_pc9821_font_fetch;
   reg  [7:0]  mdl_left   = 0;
   reg  [7:0]  mdl_lat    = 0;
   reg  [18:0] mdl_off_q  = 0;
+  reg         fmem_stall = 0;
   wire        mdl_rv = fmem_resp_valid;
-  assign fmem_ready = ~mdl_stream;
+  assign fmem_ready = ~mdl_stream && ~fmem_stall;
   function automatic [31:0] mdl_word(input [18:0] off);
     mdl_word = {font_byte(off + 3), font_byte(off + 2), font_byte(off + 1), font_byte(off)};
   endfunction
@@ -281,7 +280,16 @@ module tb_pc9821_font_fetch;
   integer     s_first = -1, s_last = -1, b_first = -1, b_last = -1;
   integer     s_reqs = 0, b_reqs = 0;
   reg  [3:0]  s_beats = 0;
+  reg  [2:0]  font_beat_cnt = 3'd0;
   always @(posedge clk_sys) begin
+    if (reset) begin
+      font_beat_cnt <= 3'd0;
+    end else if (font_req && font_word_valid) begin
+      font_beat_cnt <= font_beat_cnt + 3'd1;
+    end else if (!font_req) begin
+      font_beat_cnt <= 3'd0;
+    end
+
     if (ref_run) begin
       if (ref_valid && s_first < 0) s_first <= cyc;
       if (ref_valid && fmem_ready)  s_reqs  <= s_reqs + 1;
@@ -293,7 +301,7 @@ module tb_pc9821_font_fetch;
     if (burst_phase) begin
       if (font_req && b_first < 0)          b_first <= cyc;
       if (fmem_valid && fmem_ready)         b_reqs  <= b_reqs + 1;
-      if (font_word_valid && (dut_gdc.u_cg.fnt_step == 4'd7)) b_last <= cyc;
+      if (font_req && font_word_valid && (font_beat_cnt == 3'd7)) b_last <= cyc;
     end
   end
 
@@ -335,7 +343,7 @@ module tb_pc9821_font_fetch;
       while (!beat_seen && guard2 < 16'd400) begin
         @(negedge clk_sys);
         guard2 = guard2 + 1;
-        if (font_word_valid && (dut_gdc.u_cg.fnt_step == 4'd7)) beat_seen = 1'b1;
+        if (font_req && font_word_valid && (font_beat_cnt == 3'd7)) beat_seen = 1'b1;
       end
       if (!beat_seen) fail("a burst's last beat was never seen");
       open_cyc = -1;
@@ -355,12 +363,46 @@ module tb_pc9821_font_fetch;
     end
   endtask
 
+  // Direct unit instance of pc9821_font_fetch for backpressure stability, mid-burst reset,
+  // and 0-idle back-to-back glyph requests at the module's public port boundary.
+  reg         ff_reset          = 1'b1;
+  reg  [26:0] ff_pack_base      = PACK_BASE[26:0];
+  reg  [18:0] ff_req_addr       = 19'd0;
+  reg         ff_req            = 1'b0;
+  wire        ff_word_valid;
+  wire [31:0] ff_word_data;
+  wire [26:0] ff_fmem_addr;
+  wire        ff_fmem_valid;
+  wire  [3:0] ff_fmem_burst;
+  reg         ff_fmem_ready     = 1'b0;
+  reg  [31:0] ff_fmem_dout      = 32'd0;
+  reg         ff_fmem_resp_valid = 1'b0;
+
+  pc9821_font_fetch #(.FONT_BURST_WORDS(4'd8)) dut_ff_unit (
+      .clk(clk_sys),
+      .reset(ff_reset),
+      .pack_base(ff_pack_base),
+      .font_req_addr(ff_req_addr),
+      .font_req(ff_req),
+      .font_word_valid(ff_word_valid),
+      .font_word_data(ff_word_data),
+      .fmem_addr(ff_fmem_addr),
+      .fmem_valid(ff_fmem_valid),
+      .fmem_burst(ff_fmem_burst),
+      .fmem_ready(ff_fmem_ready),
+      .fmem_dout(ff_fmem_dout),
+      .fmem_resp_valid(ff_fmem_resp_valid)
+  );
+
   // ==== CHECKS ====
   integer serial_cycles, burst_cycles;
-  integer k, wrong;
-  reg  [7:0] value, a5v;
+  integer k, wrong, st_cyc;
+  reg  [7:0]  value, a5v;
   reg  [18:0] off;
   reg  [15:0] guard;
+  reg  [26:0] hold_addr;
+  reg  [3:0]  hold_burst;
+  reg  [31:0] exp_w;
 
   initial begin
     repeat (4) @(posedge clk_sys);
@@ -424,6 +466,190 @@ module tb_pc9821_font_fetch;
       else
         check_burst_open(HZ_CODE_LO_A, a5v, gbyte(k));
     end
+
+    // ---- Integrated backpressure check: stall fmem_ready=0 while dut_gdc requests a glyph ----
+    write_io(8'hA3, HZ_CODE_LO_B);
+    repeat (40) @(posedge clk_sys);
+    @(negedge clk_sys);
+    fmem_stall = 1'b1;
+    write_io(8'hA3, HZ_CODE_LO_A);
+    guard = 0;
+    while (!fmem_valid && guard < 16'd100) begin
+      @(posedge clk_sys); #1;
+      guard = guard + 1;
+    end
+    if (!fmem_valid) fail("integrated backpressure: fmem_valid never asserted");
+    hold_addr  = fmem_addr;
+    hold_burst = fmem_burst;
+    if (hold_addr !== (PACK_BASE[26:0] + FONT_PACK_OFFSET[26:0] + {8'd0, GLYPH_BASE}))
+      fail("integrated backpressure: unexpected initial fmem_addr");
+    if (hold_burst !== 4'd8)
+      fail("integrated backpressure: fmem_burst != 8");
+    for (st_cyc = 0; st_cyc < 6; st_cyc = st_cyc + 1) begin
+      @(posedge clk_sys); #1;
+      if (!fmem_valid || fmem_addr !== hold_addr || fmem_burst !== hold_burst)
+        fail("integrated backpressure: fmem_valid/addr/burst moved while fmem_ready=0");
+    end
+    @(negedge clk_sys);
+    fmem_stall = 1'b0;
+    guard = 0;
+    while ((cg_rd_hold || mdl_stream) && guard < 16'd200) begin
+      @(posedge clk_sys); #1;
+      guard = guard + 1;
+    end
+    repeat (4) @(posedge clk_sys);
+    for (k = 0; k < 32; k = k + 1) begin
+      write_io(8'hA5, (k < 16 ? 8'h20 : 8'h00) | {4'b0, k[3:0]});
+      read_io(8'hA9, value);
+      if (value !== gbyte(k))
+        fail("integrated backpressure: post-stall glyph byte mismatch");
+    end
+
+    // ---- Direct unit check A: fmem_ready=0 backpressure stability on pc9821_font_fetch ----
+    @(negedge clk_sys);
+    ff_reset = 1'b1; ff_req = 1'b0; ff_fmem_ready = 1'b0; ff_fmem_resp_valid = 1'b0;
+    repeat (2) @(posedge clk_sys);
+    @(negedge clk_sys);
+    ff_reset    = 1'b0;
+    ff_req_addr = GLYPH_BASE;
+    ff_req      = 1'b1;
+    #1;
+    hold_addr = PACK_BASE[26:0] + sdram_pkg::SDRAM_FONT_OFF + {8'd0, GLYPH_BASE};
+    if (!ff_fmem_valid || ff_fmem_addr !== hold_addr || ff_fmem_burst !== 4'd8)
+      fail("unit backpressure: initial fmem_valid/addr/burst mismatch");
+    for (st_cyc = 0; st_cyc < 6; st_cyc = st_cyc + 1) begin
+      @(posedge clk_sys); #1;
+      if (!ff_fmem_valid || ff_fmem_addr !== hold_addr || ff_fmem_burst !== 4'd8)
+        fail("unit backpressure: payload or valid moved while fmem_ready=0");
+    end
+    // Accept on next posedge, then verify fmem_valid drops while 8 beats stream.
+    @(negedge clk_sys);
+    ff_fmem_ready = 1'b1;
+    @(posedge clk_sys); #1;
+    if (ff_fmem_valid !== 1'b0)
+      fail("unit backpressure: fmem_valid stayed high after fmem_ready accept");
+    @(negedge clk_sys);
+    ff_fmem_ready = 1'b0;
+    ff_req        = 1'b0;
+    for (k = 0; k < 8; k = k + 1) begin
+      @(negedge clk_sys);
+      exp_w              = mdl_word(GLYPH_BASE + 19'(k * 4));
+      ff_fmem_dout       = exp_w;
+      ff_fmem_resp_valid = 1'b1;
+      #1;
+      if (!ff_word_valid || ff_word_data !== exp_w)
+        fail("unit backpressure: beat forwarding mismatch");
+      @(posedge clk_sys);
+    end
+    @(negedge clk_sys);
+    ff_fmem_resp_valid = 1'b0;
+
+    // ---- Direct unit check B: mid-burst synchronous reset & clean post-reset restart ----
+    @(negedge clk_sys);
+    ff_req_addr   = GLYPH_BASE;
+    ff_req        = 1'b1;
+    ff_fmem_ready = 1'b1;
+    @(posedge clk_sys); #1;
+    if (ff_fmem_valid !== 1'b0) fail("unit mid-burst reset: accept did not latch font_left");
+    @(negedge clk_sys);
+    ff_fmem_ready = 1'b0;
+    // Deliver only 3 of 8 beats, then assert synchronous reset mid-burst.
+    for (k = 0; k < 3; k = k + 1) begin
+      @(negedge clk_sys);
+      ff_fmem_dout       = mdl_word(GLYPH_BASE + 19'(k * 4));
+      ff_fmem_resp_valid = 1'b1;
+      @(posedge clk_sys);
+    end
+    @(negedge clk_sys);
+    ff_fmem_resp_valid = 1'b0;
+    ff_reset           = 1'b1;
+    ff_req             = 1'b0;
+    @(posedge clk_sys); #1;
+    if (ff_fmem_valid !== 1'b0) fail("unit mid-burst reset: fmem_valid high during reset");
+    // Release reset and immediately issue a fresh burst (font_left must have reset to 0).
+    @(negedge clk_sys);
+    ff_reset      = 1'b0;
+    ff_req_addr   = GLYPH_BASE_B;
+    ff_req        = 1'b1;
+    ff_fmem_ready = 1'b1;
+    #1;
+    hold_addr = PACK_BASE[26:0] + sdram_pkg::SDRAM_FONT_OFF + {8'd0, GLYPH_BASE_B};
+    if (!ff_fmem_valid || ff_fmem_addr !== hold_addr)
+      fail("unit mid-burst reset: fresh post-reset request not immediately issued");
+    @(posedge clk_sys); #1;
+    if (ff_fmem_valid !== 1'b0) fail("unit mid-burst reset: post-reset burst not accepted");
+    @(negedge clk_sys);
+    ff_fmem_ready = 1'b0;
+    ff_req        = 1'b0;
+    for (k = 0; k < 8; k = k + 1) begin
+      @(negedge clk_sys);
+      exp_w              = mdl_word(GLYPH_BASE_B + 19'(k * 4));
+      ff_fmem_dout       = exp_w;
+      ff_fmem_resp_valid = 1'b1;
+      #1;
+      if (!ff_word_valid || ff_word_data !== exp_w)
+        fail("unit mid-burst reset: post-reset beat mismatch");
+      @(posedge clk_sys);
+    end
+    @(negedge clk_sys);
+    ff_fmem_resp_valid = 1'b0;
+
+    // ---- Direct unit check C: 0-idle back-to-back glyph requests ----
+    @(negedge clk_sys);
+    ff_req_addr   = GLYPH_BASE;
+    ff_req        = 1'b1;
+    ff_fmem_ready = 1'b1;
+    #1;
+    hold_addr = PACK_BASE[26:0] + sdram_pkg::SDRAM_FONT_OFF + {8'd0, GLYPH_BASE};
+    if (!ff_fmem_valid || ff_fmem_addr !== hold_addr)
+      fail("unit back-to-back: burst 1 not issued");
+    @(posedge clk_sys); #1;
+    if (ff_fmem_valid !== 1'b0) fail("unit back-to-back: burst 1 not accepted");
+    // Keep ff_req=1 with next glyph address prepared while burst 1 beats stream;
+    // fmem_valid MUST stay 0 on beats 0..7, then rise immediately on the very next cycle
+    // (0 idle cycles after beat 7) and accept immediately with ff_fmem_ready=1.
+    @(negedge clk_sys);
+    ff_req_addr   = GLYPH_BASE_B;
+    ff_req        = 1'b1;
+    ff_fmem_ready = 1'b1;
+    for (k = 0; k < 8; k = k + 1) begin
+      @(negedge clk_sys);
+      exp_w              = mdl_word(GLYPH_BASE + 19'(k * 4));
+      ff_fmem_dout       = exp_w;
+      ff_fmem_resp_valid = 1'b1;
+      #1;
+      if (ff_fmem_valid !== 1'b0)
+        fail("unit back-to-back: burst 2 issued prematurely before beat 7 completed");
+      if (!ff_word_valid || ff_word_data !== exp_w)
+        fail("unit back-to-back: burst 1 beat mismatch");
+      @(posedge clk_sys);
+    end
+    // Immediately after beat 7 posedge (0 idle cycles): font_left==0 and ff_req==1 -> fmem_valid==1!
+    #1;
+    hold_addr = PACK_BASE[26:0] + sdram_pkg::SDRAM_FONT_OFF + {8'd0, GLYPH_BASE_B};
+    if (!ff_fmem_valid || ff_fmem_addr !== hold_addr || ff_fmem_burst !== 4'd8)
+      fail("unit back-to-back: burst 2 did not assert immediately with 0 idle cycles after beat 7");
+    @(negedge clk_sys);
+    ff_fmem_resp_valid = 1'b0;
+    // Burst 2 accepts on this posedge (ff_fmem_ready is still 1).
+    @(posedge clk_sys); #1;
+    if (ff_fmem_valid !== 1'b0)
+      fail("unit back-to-back: burst 2 was not accepted on the 0-idle cycle");
+    @(negedge clk_sys);
+    ff_req        = 1'b0;
+    ff_fmem_ready = 1'b0;
+    for (k = 0; k < 8; k = k + 1) begin
+      @(negedge clk_sys);
+      exp_w              = mdl_word(GLYPH_BASE_B + 19'(k * 4));
+      ff_fmem_dout       = exp_w;
+      ff_fmem_resp_valid = 1'b1;
+      #1;
+      if (!ff_word_valid || ff_word_data !== exp_w)
+        fail("unit back-to-back: burst 2 beat mismatch");
+      @(posedge clk_sys);
+    end
+    @(negedge clk_sys);
+    ff_fmem_resp_valid = 1'b0;
 
   // ==== VERDICT ====
     $display("NOTE font_fetch: %0d clk_sys serialized -> %0d clk_sys burst (%0d.%01dx)",

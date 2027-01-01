@@ -34,16 +34,16 @@ module tb_pc9821_ide_layout;
   integer errors = 0;
 
   // ==== DUT ====
-  reg [31:2] cpu_addr = 30'd0;
-  reg [3:0]  cpu_be = 4'd0;
-  reg        cpu_write = 1'b0;
-  reg [31:0] cpu_din = 32'd0;
-  reg        valid_hd = 1'b0, valid_cd = 1'b0;
-  reg        hdd_mount_hd = 1'b0, hdd_mount_cd = 1'b0;
-  reg        cd_mount = 1'b0;
-  reg [63:0] cd_size = 64'd0;
+  reg         ioctl_download = 1'b0;
+  reg         ioctl_wr = 1'b0;
+  reg  [26:0] ioctl_addr = 27'd0;
+  reg  [15:0] ioctl_dout = 16'd0;
+  wire        ioctl_wait_hd, ioctl_wait_cd;
+  reg         hdd_mount_hd = 1'b0, hdd_mount_cd = 1'b0;
+  reg         cd_mount = 1'b0;
+  reg  [63:0] cd_size = 64'd0;
   localparam [63:0] HDD_BYTES = 64'd4_194_304;
-  wire        img_lba_hd_u, img_rd_hd, img_wr_hd, img_lba_cd_u, img_rd_cd, img_wr_cd;
+  wire        img_rd_hd, img_wr_hd, img_rd_cd, img_wr_cd;
   wire [31:0] img_lba_hd, img_lba_cd;
   wire [5:0]  img_blk_hd, img_blk_cd;
   reg         img_ack_hd = 1'b0, img_ack_cd = 1'b0;
@@ -59,13 +59,14 @@ module tb_pc9821_ide_layout;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait_hd),
       .img_mounted(hdd_mount_hd), .img_readonly(1'b0), .img_size(HDD_BYTES),
       .img_lba(img_lba_hd), .img_blk_cnt(img_blk_hd), .img_rd(img_rd_hd), .img_wr(img_wr_hd),
       .img_ack(img_ack_hd),
       .img_buff_addr(hd_buff_addr), .img_buff_din(16'd0), .img_buff_wr(hd_buff_wr),
       .cd_mounted(1'b0), .cd_size(64'd0), .cd_ack(1'b0), .cdda_req(1'b0), .cdda_req4(1'b0), .cdda_played(1'b0), .cdda_flush(),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7));
 
@@ -83,14 +84,15 @@ module tb_pc9821_ide_layout;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait_cd),
       .img_mounted(hdd_mount_cd), .img_readonly(1'b0), .img_size(HDD_BYTES),
       .img_lba(img_lba_cd), .img_blk_cnt(img_blk_cd), .img_rd(img_rd_cd), .img_wr(img_wr_cd),
       .img_ack(img_ack_cd),
       .img_buff_addr(cd_buff_addr), .img_buff_din(16'd0), .img_buff_wr(cd_buff_wr),
       .cd_mounted(cd_mount), .cd_size(cd_size), .cd_ack(cd_ack), .cdda_req(1'b0), .cdda_req4(1'b0), .cdda_played(1'b0), .cdda_flush(),
       .cd_rd(cd_rd), .cd_lba(cd_lba), .cd_blk_cnt(cd_blk_cnt),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7));
 
@@ -137,17 +139,7 @@ module tb_pc9821_ide_layout;
     end
   end
 
-  // ==== THE CPU SIDE ====
-  initial begin
-    force dut_hd.memory.loader.cpu_run = 1'b1;  force dut_cd.memory.loader.cpu_run = 1'b1;
-    force dut_hd.z_inta = 1'b0;   force dut_cd.z_inta = 1'b0;
-    force dut_hd.z_io = 1'b1;     force dut_cd.z_io = 1'b1;
-    force dut_hd.z_valid = valid_hd;  force dut_cd.z_valid = valid_cd;
-    force dut_hd.z_addr = cpu_addr;   force dut_cd.z_addr = cpu_addr;
-    force dut_hd.z_be = cpu_be;       force dut_cd.z_be = cpu_be;
-    force dut_hd.z_write = cpu_write; force dut_cd.z_write = cpu_write;
-    force dut_hd.z_dout = cpu_din;    force dut_cd.z_dout = cpu_din;
-  end
+  int id_hd, id_cd;
 
   task automatic fail(input string message);
     begin
@@ -156,28 +148,60 @@ module tb_pc9821_ide_layout;
     end
   endtask
 
-  task automatic io_byte(input bit cd, input [15:0] port, input bit wr, input [7:0] wdata,
-                         output [7:0] rdata);
+  task automatic load_packs_and_wait_cpus();
     integer waited;
-    reg [31:0] got;
     begin
       @(negedge clk_sys);
-      cpu_addr = {16'd0, port[15:2]};
-      cpu_be = 4'b0001 << port[1:0];
-      cpu_write = wr;
-      cpu_din = 32'd0;
-      cpu_din[{port[1:0], 3'b000} +: 8] = wdata;
-      if (cd) valid_cd = 1'b1; else valid_hd = 1'b1;
+      ioctl_download = 1'b1;
+      repeat (4) @(negedge clk_sys);
+      while (ioctl_wait_hd || ioctl_wait_cd) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait_hd || ioctl_wait_cd) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      ioctl_download = 1'b0;
       waited = 0;
-      while (!(cd ? dut_cd.io_cpu_ready : dut_hd.io_cpu_ready)) begin
+      while (z486_bfm_pkg::obs_reset_n[id_hd] !== 1'b1 ||
+             z486_bfm_pkg::obs_reset_n[id_cd] !== 1'b1) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_IDE_LAYOUT: FAIL - CPUs never left reset after pack load");
+      end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
+  task automatic io_byte(input bit cd, input [15:0] port, input bit wr, input [7:0] wdata,
+                         output [7:0] rdata);
+    int id;
+    logic prev_rsp;
+    integer waited;
+    reg [31:0] got, din_w;
+    begin
+      id = cd ? id_cd : id_hd;
+      din_w = 32'd0;
+      din_w[{port[1:0], 3'b000} +: 8] = wdata;
+      @(negedge clk_sys);
+      prev_rsp = z486_bfm_pkg::rsp_tog[id];
+      z486_bfm_pkg::req_io[id]    = 1'b1;
+      z486_bfm_pkg::req_write[id] = wr;
+      z486_bfm_pkg::req_line[id]  = 1'b0;
+      z486_bfm_pkg::req_addr[id]  = {16'd0, port[15:2]};
+      z486_bfm_pkg::req_be[id]    = 4'b0001 << port[1:0];
+      z486_bfm_pkg::req_burst[id] = 8'd1;
+      z486_bfm_pkg::req_wdata[id] = din_w;
+      z486_bfm_pkg::req_tog[id]   = ~z486_bfm_pkg::req_tog[id];
+      waited = 0;
+      while (z486_bfm_pkg::rsp_tog[id] === prev_rsp) begin
         @(negedge clk_sys);
         waited = waited + 1;
         if (waited > 5000) $fatal(1, "TB_PC9821_IDE_LAYOUT: FAIL - an I/O access to %04x never completed", port);
       end
-      got = cd ? dut_cd.io_cpu_dout : dut_hd.io_cpu_dout;
+      got = z486_bfm_pkg::rsp_rdata[id];
       rdata = got[{port[1:0], 3'b000} +: 8];
-      @(negedge clk_sys);
-      valid_hd = 1'b0; valid_cd = 1'b0; cpu_be = 4'd0; cpu_write = 1'b0;
       repeat (4) @(negedge clk_sys);
     end
   endtask
@@ -228,8 +252,10 @@ module tb_pc9821_ide_layout;
   // ==== CHECKS ====
   initial begin
     repeat (8) @(negedge clk_sys);
+    id_hd = z486_bfm_pkg::find_inst("dut_hd");
+    id_cd = z486_bfm_pkg::find_inst("dut_cd");
     reset = 0;
-    repeat (200) @(negedge clk_sys);
+    load_packs_and_wait_cpus();
 
     expect8(0, 16'h00F0, 8'hE9, "(a) port 0xF0 with no hard disk and no CD drive");
     expect8(1, 16'h00F0, 8'hA9, "(a) port 0xF0 with no hard disk, the CD drive built");
@@ -273,6 +299,17 @@ module tb_pc9821_ide_layout;
       wr(b, 16'h0037, 8'h0B); wr(b, 16'h0037, 8'h0F);
       // Software reboot resets the drives: NP2kai pccore.c ideio_basereset, ideio.c devinit error = IDEERR_AMNF; Xe10 IDE ROM presence check BANK3 D800:0D7B wants ERROR 0x01.
       wr(b, 16'h0534, 8'h7F);
+      begin : wait_soft_rst
+        integer w_rst;
+        int id_b;
+        id_b = b ? id_cd : id_hd;
+        w_rst = 0;
+        repeat (4) @(negedge clk_sys);
+        while (z486_bfm_pkg::obs_reset_n[id_b] !== 1'b1 && w_rst < 5000) begin
+          @(negedge clk_sys);
+          w_rst = w_rst + 1;
+        end
+      end
       repeat (200) @(negedge clk_sys);
       expect_hdd_on_bank0(b, "(d) after the 0x534 software reboot");
     end
@@ -284,7 +321,7 @@ module tb_pc9821_ide_layout;
   end
 
   initial begin
-    #20_000_000;
+    #100_000_000;
     $fatal(1, "TB_PC9821_IDE_LAYOUT: TIMEOUT");
   end
 endmodule

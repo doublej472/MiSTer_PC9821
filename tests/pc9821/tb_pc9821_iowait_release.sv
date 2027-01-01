@@ -114,7 +114,7 @@ module tb_pc9821_iowait_release;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) bus (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) bus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire ata_cs, pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
@@ -170,7 +170,7 @@ module tb_pc9821_iowait_release;
       cpu_valid = 1'b0;
       cpu_be = 4'b0;
       cpu_write = 1'b0;
-      while (bus.state != 0) @(negedge clk);
+      @(negedge clk);
       repeat (2) @(negedge clk);
     end
   endtask
@@ -248,7 +248,7 @@ module tb_pc9821_iowait_release;
       if (w2 >= 6000) fail("a flood write never completed");
       @(negedge clk);
       cpu_valid = 1'b0; cpu_be = 4'b0; cpu_write = 1'b0;
-      while (bus.state != 0) @(negedge clk);
+      @(negedge clk);
     end
     flood_active = 0;
     device_wr_wait = 1'b0;

@@ -110,7 +110,7 @@ module tb_pc9821_gameport;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(0), .GAMEPORT_118(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(0), .GAMEPORT_118(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
@@ -173,7 +173,7 @@ module tb_pc9821_gameport;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -192,7 +192,7 @@ module tb_pc9821_gameport;
       cpu_valid = 0;
       cpu_be = 0;
       cpu_write = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 

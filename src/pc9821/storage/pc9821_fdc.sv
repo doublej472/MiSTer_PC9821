@@ -1,9 +1,96 @@
-// The floppy controller (uPD765A class) behind its two PC-98 port windows. The reference is NP2kai io/fdc.c; where
-// the machine differs, the capture is cited. Windows, strap and case table: docs/dev/fdc.md. 0x00BE bit 2 (fd_auto)
-// with bit 0 set makes POST skip the 640 KB window (BANK7@0x7CAE) and INT 1Bh answer AH=0x40 (BANK7@0x74D3;
+// Floppy disk controller (uPD765A class) behind its two PC-98 port windows. Reference: NP2kai io/fdc.c;
+// Xe10 hardware captures are cited where the machine differs. 0x00BE bit 2 (`fd_auto`) with bit 0 set makes
+// POST skip the 640 KB window (BANK7@0x7CAE) and INT 1Bh answer AH=0x40 (BANK7@0x74D3;
 // docs/probes/FDMODE-XE10.TXT `SENSE DA=70 AH=40 CF=1`). Clear, the IPL retry toggles the interface
 // (BANK7@0x7E2E-0x7E5E; docs/probes/FDMODE-XE10-FDMF3.TXT).
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Single synchronous `clk` domain; `SYS_CLOCK_HZ >= 200_000` (default `0`, enforced at elaboration so all
+//      derived cycle counts >= 2 and `REV_W >= 8`). `RECAL_CYCLES` overrides recalibrate/seek execution delay
+//      (default `SYS_CLOCK_HZ / 50_000`, 20 us).
+//    - Active-high synchronous `reset` resets controller FSM, timers, track registers, `ctrlreg`, `rpm`,
+//      `chgreg = 8'h03`, and pending interrupts, while `chg_q` is NOT reset so media mounts during reset do
+//      not generate spurious ready-change interrupts.
+// 2. Handshake:
+//    - Host I/O (`cs`, `addr[2:0]`, `wr`, `rd`, `din[7:0]`, `dout[7:0]`, `win_2dd`, `fd_640k`, `fd_auto`,
+//      `strap_2hd`, `irq`): 1-cycle `wr`/`rd` strobes gated by `cs`; `dout` is 0-cycle combinational (`8'hFF`
+//      when `!cs` or unmapped `addr`). `win_2dd` selects 640 KB window readback on `A_DOR`; `strap_2hd` exposes
+//      `chgreg[0]`; `fd_640k`/`fd_auto` reflect inverted into `A_CHGREG[3:2]`. `irq` is level-high.
+//    - Media status (`media_present[3:0]`, `writeprotect[3:0]`, `media_chg[3:0]`, `frame_tick`): `FDD_DRIVES = 2`
+//      equipped drives (`media_present[3:2]` must be `2'b00`, sim-only `$fatal`; units 2..3 report unequipped).
+//      `media_chg[1:0]` is a per-drive toggle input (each edge arms a 20-`frame_tick` insert delay and queues
+//      `ST0 = C8|u`). `frame_tick` is a 1-cycle per-frame pulse stepping the insert delay.
+//    - Media backend (`media_req`, `media_req_hdr`, `media_unit[1:0]`, `media_c/h/tc/r/n/idx[7:0]`, `media_hd`,
+//      `media_mf`, `media_2hd`, `media_rpm`, `media_wr`, `media_ord`, `media_del`, `media_din[7:0]`,
+//      `media_adv`, `media_abort`, `media_ready`, `media_rdy`, `media_hdrv`, `media_err`, `media_dout[7:0]`,
+//      `media_hc/hh/hr/hn/hs[7:0]`, `media_sdel`, `media_scrc`, `media_sierr[1:0]`, `media_swc[1:0]`):
+//      `media_ready` = backend idle and able to accept `media_req` (and write-back done in `X_WEND`);
+//      `media_rdy` = current byte valid/writable; `media_hdrv` = `READ ID` header outputs valid (or format-ID
+//      mode indicator on FORMAT). `media_req` asserts in `X_REQ` until `media_ready`; `media_adv` and
+//      `media_abort` are registered 1-cycle pulses (`media_din` registered with `media_adv`); `media_req &&
+//      media_abort` is sim-only `$fatal`.
+//    - DMA (`dma_drq`, `dma_dack`, `dma_stb`, `dma_tc`, `dma_we`, `dma_dout[7:0]`, `dma_din[7:0]`): `dma_drq`
+//      is level-high; `dma_stb && dma_dack` transfers one byte (`dma_tc` = terminal count). `dma_we` polarity:
+//      `1` = memory-to-device (write/format consumes `dma_din`), `0` = device-to-memory (read drives `dma_dout`;
+//      SCAN consumes `dma_din` regardless of `dma_we`).
+//    - Minimum 2-cycle byte-strobe spacing precondition: because `media_adv` is registered (1-cycle handoff to
+//      `media_rdy`), no DMA or PIO byte strobe may arrive on the cycle immediately after a taken byte
+//      (`adv_q == 1`, sim-only `$fatal`).
+// 3. Latency & Mode Asymmetry:
+//    - `dout` is 0-cycle combinational; `media_adv`/`media_abort`/`media_din` are 1-cycle registered, giving a
+//      1-cycle `media_adv` -> `media_rdy` blanking window (`m_rdy = media_rdy && !adv_q`).
+//    - DMA (`nd = 0`) vs PIO (`nd = 1`): in DMA mode, MSR reads `0x10` (CB alone, no drive-busy bit for data
+//      commands; `docs/probes/XE10T-XE10-FDC2A.TXT`, `docs/probes/XE10T-XE10-FDC2C.TXT`,
+//      `docs/probes/XAUTO2-XE10-FDW.TXT`) during data phase and CPU `A_DATA` reads peek `media_dout` without
+//      advancing (`docs/probes/XE10FD-XE10-F2A.TXT`); in PIO mode, `A_DATA` accesses advance bytes and MSR sets
+//      `NDM (0x20)`.
+//    - Timers & Xe10 command quirks:
+//      - `RECALIBRATE`/`SEEK`: show `MSR = 0x10` during seek (`RECAL_CYCLES`, faster than Xe10's measured
+//        `(16 - SRT) ms + ~1 ms` in `docs/probes/XAUTO-XE10-FDW.TXT`), then `RQM|CB|drv_busy` for `cb_tail`
+//        (6 ARTIC ticks; `docs/probes/XE10FD-XE10-F2A.TXT`) before raising IRQ. Data commands do not move the
+//        head cylinder (`treg`; `docs/probes/XE10FD-XE10-F2A.TXT`).
+//      - Not-ready abort latency: 6 ARTIC ticks (`READ DATA`), 9 ARTIC ticks (`READ ID`), reporting `ST0 = 0x48|hd|u`
+//        (`docs/probes/XE10T-XE10-FDC2A.TXT`, `docs/probes/XE10T-XE10-FDC2B.TXT`, `docs/probes/XE10T-XE10-FDC2C.TXT`).
+//      - `READ ID` waits 1 sector period (+ 7.26% index gap after index; `docs/probes/XE10FD-XE10-F2A.TXT`);
+//        missing ID/sector ends after 2 spindle revolutions (`360 rpm` 2HD, `300 rpm` 2DD/rpm-bit; `ST1 MA` on
+//        `READ ID` per `docs/probes/XAUTO2-XE10-FDW.TXT`).
+//      - Reset drive poll runs 1.024 ms after reset release without needing the motor bit
+//        (`docs/probes/XE10T-XE10-FDC2A.TXT`, `docs/probes/XE10T-XE10-FDC2B.TXT`). VFO timer expires at 90.6 ms
+//        and holds its expiry while `TMSK` (`ctrlreg[2]`) is clear (`docs/probes/XE10T-XE10-FDC2A.TXT`,
+//        `docs/probes/XE10T-XE10-FDC2C.TXT`, `docs/probes/KIT2-XE10-FD0.TXT`).
+//      - `SENSE DRIVE STATUS` reports `WP=1` on empty drive 1 (`docs/probes/XE10T-XE10-FDC2A.TXT`); commands
+//        without variable upper bits (`0x03/0x04/0x07/0x08/0x0F`) decode all 8 bits and invalid opcodes return
+//        1-byte `ST0 = 0x80` (`docs/probes/XE10FD-XE10-F2A.TXT`).
+//      - End-of-sector C/H/R result advancement applies at `TC` (at or below `EOT`) while reaching `EOT` without
+//        `TC` ends with `IC=01, ST1 EN` and unstepped C/H/R (`docs/probes/XE10T-XE10-FDC.TXT`,
+//        `docs/probes/XE10T-XE10-FDC2A.TXT`, `docs/probes/XAUTO2-XE10-FDW.TXT`, `docs/probes/XE10FD-XE10-FDW.TXT`);
+//        writes cut short by `TC` pad the remainder with `0x00` (`docs/probes/XAUTO2-XE10-FDW.TXT`).
+//      - `FORMAT TRACK` consumes all `4*SC` ID bytes over DMA and returns `C=cyl, H=1<<N, R=SC`
+//        (`docs/probes/XAUTO2-XE10-FDW.TXT`, `docs/probes/XE10FD-XE10-FDW.TXT`).
+//      - `READ DIAGNOSTIC` sets `ST1 ND` on header mismatch, sets `ST1 DE + ST2 DD` on `N` mismatch, reads past
+//        track end up to `EOT`, and honors `SK` on deleted sectors (`docs/probes/XAUTO2-XE10-FDW.TXT`,
+//        `docs/probes/XE10FD-XE10-FDW.TXT`).
+//      - `SCAN` (`0x11`/`0x19`/`0x1D`) sets `ST2 SH (0x08)` or `ST2 SN (0x04)` without stepping C/H/R
+//        (`docs/probes/XE10FD-XE10-F2A.TXT`).
+// 4. Packing & Valid Ranges:
+//    - `addr[2:0]`: `0` = `A_MSR` (0x90/0xC8), `1` = `A_DATA` (0x92/0xCA), `2` = `A_DOR` (0x94 reads `0x44`,
+//      0xCC reads `{3'b011, sel_rdy, 4'b0100}` = `0x64` idle; `docs/probes/FDMODE-XE10.TXT`,
+//      `docs/probes/FDMODE-XE10-FDMF0.TXT`, `docs/probes/FDMODE-XE10-FDMF1.TXT`), `3` = `A_REG144` (0x04BE reads
+//      `{3'b111, chgreg[0], 3'b111, rpm[reg144_sel]}`, `0xEE` strap 0 / `0xFE` strap 1 when `rpm=0`;
+//      `docs/probes/FDMODE-XE10-FDMF0.TXT`, `docs/probes/FDMODE-XE10-FDMF1.TXT`), `4` = `A_CHGREG` (0x00BE reads
+//      `{4'b1111, ~fd_640k, ~fd_auto, chgreg[1:0]}` = `F4/F0/FD/FB`; `docs/probes/XE10CFG-XE10-CFGF0.TXT`);
+//      `5..7` read `8'hFF`, writes ignored.
+//    - `FDD_DRIVES = 2`: `media_present[3:2]` must be `2'b00`.
+//    - `media_idx[7:0]` overload: ordinal `x_idx` for reads / READ ID / READ DIAGNOSTIC (`media_wr = 0`);
+//      `EOT` / `SC` (`x_eot`) for writes / FORMAT (`media_wr = 1`).
+//    - `media_sierr[1:0]`: `0` ok, `1` ID CRC (`ST1 DE`), `2` missing ID mark (`ST1 MA`), `3` missing data mark
+//      (`ST1 MA + ST2 MD`). `media_swc[1:0]`: `[0]` wrong cylinder (`ST2 WC`), `[1]` bad cylinder `0xFF` (`ST2 BC`).
+//    - Debug encodings: `dbg_state[7:0] = {irq, dma_drq, 1'b0, st[1:0], x_st[2:0]}`,
+//      `dbg_cmd[7:0] = {cmd_mt, 2'b00, cmd[4:0]}`, `dbg_result[31:0] = {res0, res1, 8'h00, exec_st0}`,
+//      `dbg_chrn[31:0] = {x_c, x_h, x_r, x_n}`.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_fdc #(
@@ -24,13 +111,13 @@ module pc9821_fdc #(
     input  wire [7:0] din,
     output reg  [7:0] dout,
     output reg        irq,
-    output wire       res_done,
     input  wire       win_2dd,
     // NP2kai fdc_intwait io/fdc.c:43-56, fdc_dmaready :85-92.
     output wire       strap_2hd,
 
+    // Equipped drive count is FDD_DRIVES = 2 (units 0..1; media_present[3:2] must be 0).
     input  wire [3:0] media_present,
-    // NP2kai FDC_DriveCheck(TRUE), io/fdc.c:175-193.
+    // Per-drive write-protect flags (units 0..FDD_DRIVES-1); NP2kai FDC_DriveCheck(TRUE), io/fdc.c:175-193.
     input  wire [3:0] writeprotect,
     // A mount during reset is not a change: NP2kai fdc_reset (io/fdc.c:1236).
     /* verilator lint_off UNUSEDSIGNAL */
@@ -68,12 +155,12 @@ module pc9821_fdc #(
     input  wire [7:0] media_hr,
     input  wire [7:0] media_hn,
     input  wire [7:0] media_hs,
-    // The sector's recorded status, see pc9821_fdd_media sec_del, sec_crc and sec_ierr.
+    // Recorded sector status from the media backend: deleted mark, data CRC, and ID/data mark error code.
     input  wire       media_sdel,
     input  wire       media_scrc,
     input  wire [1:0] media_sierr,
-    // See pc9821_fdd_media req_ord, req_del, hdr_c, hdr_h and sec_wc. READ DIAGNOSTIC reads the track from the index
-    // (MAME upd765.cpp read_track_continue WAIT_INDEX), where NP2kai runs READ DATA (io/fdc.c FDC_ReadDiagnostic).
+    // Media backend ordinal/deleted-write/header-echo/wrong-cylinder seam. READ DIAGNOSTIC reads the track from
+    // the index (MAME upd765.cpp read_track_continue WAIT_INDEX), where NP2kai runs READ DATA (io/fdc.c FDC_ReadDiagnostic).
     output wire       media_ord,
     output wire       media_del,
     input  wire [7:0] media_hc,
@@ -93,15 +180,30 @@ module pc9821_fdc #(
     output wire [31:0] dbg_result,
     output wire [31:0] dbg_chrn
 );
+  // Equipped drives: units 0..FDD_DRIVES-1 (media_present[3:2] must be 0).
+  // The BIOS recalibrates four units and takes one as present when ST0 has no IC bit (BANK7 0xFF6CC, 0xFF22B,
+  // 0xFF716). SENSE DRIVE STATUS on units 2 and 3 answers the fault bit (NP2kai fdc.c:374-376, qemu pc98-fdc.c:2234).
+  localparam [1:0] FDD_DRIVES = 2'd2;
+
+  // Minimum SYS_CLOCK_HZ = 200_000 keeps all derived counts >= 2 (NR_DATA_CYCLES >= 2) and REV_W >= 8.
+  localparam integer SYS_CLOCK_MIN_HZ = 200_000;
+  localparam bit     BAD_SYSCLK       = (SYS_CLOCK_HZ < SYS_CLOCK_MIN_HZ);
+  generate
+    if (BAD_SYSCLK) begin : g_bad_sys_clock_hz
+      pc9821_fdc_requires_sys_clock_hz_ge_200khz u_err ();
+    end
+  endgenerate
+  localparam integer CLK_SAFE = BAD_SYSCLK ? SYS_CLOCK_MIN_HZ : SYS_CLOCK_HZ;
+
   localparam [2:0] A_MSR  = 3'd0, A_DATA = 3'd1, A_DOR = 3'd2, A_REG144 = 3'd3,
                    A_CHGREG = 3'd4;
 
-  localparam [2:0] ST_IDLE   = 3'd0,
-                   ST_PARAM  = 3'd1,
-                   ST_EXEC   = 3'd2,
-                   ST_RESULT = 3'd3;
+  localparam [1:0] ST_IDLE   = 2'd0,
+                   ST_PARAM  = 2'd1,
+                   ST_EXEC   = 2'd2,
+                   ST_RESULT = 2'd3;
 
-  reg [2:0]  st;
+  reg [1:0]  st;
   reg [4:0]  cmd;
   reg        cmd_mt;
   reg        cmd_mf;
@@ -110,8 +212,8 @@ module pc9821_fdc #(
   reg [2:0]  p_idx;
   reg [7:0]  cmds [0:7];
   reg [1:0]  drv;
-  localparam [15:0] NR_DATA_CYCLES = 16'(SYS_CLOCK_HZ / 100_000);
-  localparam [15:0] NR_RID_CYCLES  = 16'(SYS_CLOCK_HZ / 40_000);
+  localparam [15:0] NR_DATA_CYCLES = 16'(CLK_SAFE / 100_000);
+  localparam [15:0] NR_RID_CYCLES  = 16'(CLK_SAFE / 40_000);
   localparam integer DELAY_W = $clog2(((RECAL_CYCLES > NR_RID_CYCLES) ? RECAL_CYCLES : NR_RID_CYCLES) + 2);
   reg [DELAY_W-1:0] delay;
   // Carry-out timer, loaded outside ST_EXEC: carries delay_k clocks into it.
@@ -125,7 +227,7 @@ module pc9821_fdc #(
   // (docs/probes/XE10FD-XE10-F2A.TXT `MSRSK40 da=90 msr0=10 log=091@6,081@13,181@50426`, `MSRRCL da=90 msr0=10
   // log=010@6,091@13,081@18,181@50699`): 6 ticks of the 307.2 kHz ARTIC.
   // The move's interrupt comes at its end.
-  localparam integer CB_TAIL_C = int'((64'(SYS_CLOCK_HZ) * 64'd6) / 64'd307200);
+  localparam integer CB_TAIL_C = int'((64'(CLK_SAFE) * 64'd6) / 64'd307200);
   localparam integer CB_TAIL_N = (CB_TAIL_C > 2) ? CB_TAIL_C : 2;
   localparam integer CB_TAIL_W = $clog2(CB_TAIL_N + 1);
   reg [CB_TAIL_W-1:0] cb_tail;
@@ -178,7 +280,7 @@ module pc9821_fdc #(
   // ST1_DE` on an ID CRC; SECTOR_READ `st1 |= ST1_DE; st2 |= ST2_DD` on a data CRC; ST2_CM from
   // SEARCH_ADDRESS_MARK_DATA; ST1_MA and ST2_MD from SEARCH_ADDRESS_MARK_DATA_FAILED). Cleared by each command.
   reg        x_de, x_dd, x_cm, x_md, x_ma;
-  // ST2 WC and BC of a failed search (see pc9821_fdd_media sec_wc); READ DIAGNOSTIC's ST1 ND, kept once a sector's ID
+  // ST2 WC and BC of a failed search (media_swc); READ DIAGNOSTIC's ST1 ND, kept once a sector's ID
   // differs from the expected C, H, R, N (docs/probes/XAUTO2-XE10-FDW.TXT:132 `XRTRACK ... st0=00 st1=04 st2=40
   // c=49 h=00 r=01`: the eight sectors read and R stepped through IDs R1 R2 R1 (C80 H1 R4) R5-R8).
   reg        x_wc, x_bc, x_nd;
@@ -237,8 +339,8 @@ module pc9821_fdc #(
   reg        nd_idx;
 
   // 360 rpm for 1.2 MB media; 300 rpm with the unit's 0x04BE bit or on the 640 KB interface.
-  localparam integer REV_360 = SYS_CLOCK_HZ / 6;
-  localparam integer REV_300 = SYS_CLOCK_HZ / 5;
+  localparam integer REV_360 = CLK_SAFE / 6;
+  localparam integer REV_300 = CLK_SAFE / 5;
   localparam integer REV_W   = $clog2(REV_300);
   reg  [REV_W-1:0] spin;
   wire [REV_W:0]   spin_dec  = {1'b0, spin} - 1'b1;
@@ -267,9 +369,6 @@ module pc9821_fdc #(
   wire             idw_done = (idw_next >= idw_lim);
   wire             idw_gend = ((idw + 1'b1) >= idw_glen);
 
-  // The BIOS recalibrates four units and takes one as present when ST0 has no IC bit (BANK7 0xFF6CC, 0xFF22B,
-  // 0xFF716). SENSE DRIVE STATUS on units 2 and 3 answers the fault bit (NP2kai fdc.c:374-376, qemu pc98-fdc.c:2234).
-  localparam [1:0] FDD_DRIVES = 2'd2;
   function automatic bit drive_equipped(input [1:0] u);
     drive_equipped = (u < FDD_DRIVES);
   endfunction
@@ -352,7 +451,7 @@ module pc9821_fdc #(
   // waits 6 frames. Windows 95's HSFLOP.PDR sleeps on this interrupt.
   localparam integer FDC_CLOCK_HZ  = 8_000_000;   // MAME pc9801.cpp UPD765A at 8'000'000
   localparam integer POLL_FDC_CLKS = 8192;        // 1.024 ms (uPD765A datasheet)
-  localparam integer POLL_CYCLES   = int'((64'(SYS_CLOCK_HZ) * 64'(POLL_FDC_CLKS)) / 64'(FDC_CLOCK_HZ));
+  localparam integer POLL_CYCLES   = int'((64'(CLK_SAFE) * 64'(POLL_FDC_CLKS)) / 64'(FDC_CLOCK_HZ));
   localparam integer POLL_W        = $clog2(POLL_CYCLES);
   reg  [POLL_W-1:0] poll_cnt;
   reg               poll_arm;
@@ -377,7 +476,7 @@ module pc9821_fdc #(
   // 09, 0C (docs/probes/XE10T-XE10-FDC2A.TXT `VFO ... t_irq_art=28018`, -FDC2C.TXT `t_irq_art=27649`). An expiry is
   // held while TMSK is clear, which fits docs/probes/KIT2-XE10-FD0.TXT:4 `rise=00000003`; a line that idles high
   // would fit it too. The BIOS re-triggers with 0D, 0C (BANK7@0x7AAB-0x7AD1).
-  localparam integer VFO_CYCLES = int'((64'(SYS_CLOCK_HZ) * 64'd906) / 64'd10000);
+  localparam integer VFO_CYCLES = int'((64'(CLK_SAFE) * 64'd906) / 64'd10000);
   localparam integer VFO_W      = $clog2(VFO_CYCLES + 1);
   wire              vfo_trig = dor_wr && din[0];
   reg  [VFO_W-1:0]  vfo_cnt;
@@ -524,7 +623,7 @@ module pc9821_fdc #(
   // sec=1024.4.4,1024.726.1`); NP2kai writes stale bytes.
   wire wx_ok     = m_rdy;
   wire wx_dma    = xfer_dma && dma_we;
-  wire wx_pio    = cs && wr && (addr == A_DATA);
+  wire wx_pio    = cs && wr && (addr == A_DATA) && nd;
   wire wx_go     = (x_st == X_XFER) && x_wr && wx_ok && (x_pad || wx_dma || wx_pio);
   wire wx_tcnow  = !x_pad && wx_dma && dma_tc;
   wire [7:0] din_go  = (x_fmt && x_pad) ? cmds[4] : x_pad ? 8'h00 : (wx_dma ? dma_din : din);
@@ -560,12 +659,25 @@ module pc9821_fdc #(
 
   integer k;
 
+  // Explicit set-wins next-state signals for pend / pend_b* / res_renewed (R2/R3).
+  wire       sis_pop_end = cs && (st == ST_RESULT) && rd && (addr == A_DATA) &&
+                           (res_idx + 3'd1 >= res_len) && res_pop && !res_renewed;
+  wire       sis_acc_now = cs && wr && (addr == A_DATA) && (st == ST_IDLE) && (x_st == X_IDLE) &&
+                           !op_bad && (din[4:0] == 5'h08) && (|pend);
+  wire [3:0] pend_chg_w  = {2'b00, chg_ev};
+  wire [3:0] pend_rdy_w  = {2'b00, rdy_ai & ~chg_ev};
+  wire [3:0] pend_mv_w   = cb_tail_end ? (4'd1 << mv_drv) : 4'd0;
+  wire [3:0] pend_clr_w  = sis_pop_end ? (4'd1 << res_drv) : 4'd0;
+  wire       res_ren_ev  = (!res_drv[1] && (chg_ev[res_drv[0]] || rdy_ai[res_drv[0]])) ||
+                           (cb_tail_end && (mv_drv == res_drv));
+
   always @(posedge clk) begin
     delay <= delay_next[DELAY_W-1:0];
     if (reset) begin
       st <= ST_IDLE;
       cmd <= 5'd0;
       cmd_mt <= 1'b0;
+      cmd_mf <= 1'b0;
       cmd_sk <= 1'b0;
       x_de <= 1'b0;
       x_dd <= 1'b0;
@@ -611,6 +723,7 @@ module pc9821_fdc #(
       x_n <= 8'h00;
       x_eot <= 8'h00;
       x_mt <= 1'b0;
+      x_mf <= 1'b0;
       x_idx <= 8'h00;
       x_left <= 16'd0;
       x_req_sent <= 1'b0;
@@ -643,6 +756,39 @@ module pc9821_fdc #(
     end else begin
       int_q   <= (int_q & ~(int_acc | int_rst)) | int_set;
       int_def <= (int_def & ~(poll_idle | int_rst)) | ((int_rdy & ~poll_idle) | done_def);
+
+      // Single next-state update for pend, pend_b* and res_renewed (set wins over SIS pop; change > ready > move).
+      res_renewed <= sis_acc_now ? ((!pend_drv[1] && fdd_ev[pend_drv[0]]) || (cb_tail_end && (mv_drv == pend_drv))) :
+                     ((st == ST_RESULT) && res_pop && res_ren_ev) ? 1'b1 :
+                     res_renewed;
+      for (k = 0; k < 4; k = k + 1) begin
+        pend[k] <= (pend[k] && !pend_clr_w[k]) || pend_chg_w[k] || pend_rdy_w[k] || pend_mv_w[k];
+        if (pend_chg_w[k]) begin
+          if (k < 2) pend_b7[k[0]] <= 1'b1;        // C8|k: AI | NR | drive (NP2kai diskdrv.c:264)
+          pend_b6[k] <= 1'b1;
+          pend_b3[k] <= 1'b1;
+        end else if (pend_rdy_w[k]) begin
+          if (k < 2) pend_b7[k[0]] <= 1'b1;        // C0|k
+          pend_b6[k] <= 1'b1;
+          pend_b3[k] <= 1'b0;
+        end else if (pend_mv_w[k]) begin
+          if (k < 2) pend_b7[k[0]] <= 1'b0;
+          pend_b6[k] <= mv_b6;
+          pend_b3[k] <= mv_b3;
+        end
+      end
+
+      // A DOR software reset keeps the pending statuses (NP2kai fdcstatusreset, io/fdc.c:936-943); the BIOS writes
+      // 0x98 (BANK7@0x7467). Explicitly gate the main FSM branches against dor_reset (R2).
+      if (dor_reset) begin
+        st         <= ST_IDLE;
+        x_st       <= X_IDLE;
+        busy       <= 4'd0;
+        res_irq    <= 1'b0;
+        res_pop    <= 1'b0;
+        res_rel    <= 1'b0;
+        x_req_sent <= 1'b0;
+      end else begin
       // A result phase left standing would hold MSR at 0xD0 and block the BIOS ISR's SENSE INTERRUPT STATUS.
       if (executing && delay_end) begin
         if (exec_res) begin
@@ -663,21 +809,12 @@ module pc9821_fdc #(
         res_idx <= res_idx + 3'd1;
         if (res_idx + 3'd1 >= res_len) begin
           st <= ST_IDLE;
-          if (res_pop && !res_renewed) pend[res_drv] <= 1'b0;
           if (res_rel) busy[res_drv] <= 1'b0;
           if (res_irq) begin
             res_irq <= 1'b0;
             res_rel <= 1'b0;
           end
         end
-      end
-      // The move's completion is set after a SENSE INTERRUPT STATUS pop, which cannot take it.
-      if (cb_tail_end) begin
-        pend[mv_drv] <= 1'b1;
-        if (!mv_drv[1]) pend_b7[mv_drv[0]] <= 1'b0;
-        pend_b6[mv_drv] <= mv_b6;
-        pend_b3[mv_drv] <= mv_b3;
-        if ((st == ST_RESULT) && res_pop && (res_drv == mv_drv)) res_renewed <= 1'b1;
       end
 
       if (cs && wr && (addr == A_DATA) && (st == ST_IDLE) && (x_st == X_IDLE)) begin
@@ -708,7 +845,6 @@ module pc9821_fdc #(
         end else if (din[4:0] == 5'h08) begin
           if (|pend) begin
             res_drv <= pend_drv;
-            res_renewed <= (!pend_drv[1] && fdd_ev[pend_drv[0]]) || (cb_tail_end && (mv_drv == pend_drv));
             res0 <= pend_st0;
             res1 <= treg[pend_drv];
             res_len <= 3'd2;
@@ -1139,27 +1275,16 @@ module pc9821_fdc #(
 
         default: x_st <= X_IDLE;
       endcase
+      end
 
-      // A change overwrites a queued completion (NP2kai diskdrv).
+      // Change/ready arming timers (pend/pend_b*/res_renewed updated in the single-writer block above).
       for (k = 0; k < 2; k = k + 1) begin
-        if ((chg_ev[k] || rdy_ai[k]) && (st == ST_RESULT) && res_pop && (res_drv == k[1:0]))
-          res_renewed <= 1'b1;
         if (chg_ev[k]) begin
-          pend[k]     <= 1'b1;
-          pend_b7[k]  <= 1'b1;                    // C8|k: AI | NR | drive (NP2kai diskdrv.c:264)
-          pend_b6[k]  <= 1'b1;
-          pend_b3[k]  <= 1'b1;
           armed[k]    <= 1'b1;
           ins_dly[k]  <= DISK_DELAY;
         end else begin
           if (frame_tick && (ins_dly[k] != 5'd0)) ins_dly[k] <= ins_dly[k] - 5'd1;
           if (ai_ready[k]) armed[k] <= 1'b0;
-          if (rdy_ai[k]) begin
-            pend[k]     <= 1'b1;
-            pend_b7[k]  <= 1'b1;                  // C0|k
-            pend_b6[k]  <= 1'b1;
-            pend_b3[k]  <= 1'b0;
-          end
         end
       end
 
@@ -1170,21 +1295,7 @@ module pc9821_fdc #(
 
       if (cs && wr && (addr == A_CHGREG)) chgreg <= din;
 
-      // A reset keeps the pending statuses (NP2kai fdcstatusreset, io/fdc.c:936-943); the BIOS writes 0x98
-      // (BANK7@0x7467).
-      if (cs && wr && (addr == A_DOR)) begin
-        if (|((ctrlreg ^ din) & 8'h10) ||
-            (|((ctrlreg ^ din) & 8'h80) && din[7])) begin
-          st         <= ST_IDLE;
-          x_st       <= X_IDLE;
-          busy       <= 4'd0;
-          res_irq    <= 1'b0;
-          res_pop    <= 1'b0;
-          res_rel    <= 1'b0;
-          x_req_sent <= 1'b0;
-        end
-        ctrlreg <= din;
-      end
+      if (dor_wr) ctrlreg <= din;
     end
   end
 
@@ -1224,8 +1335,8 @@ module pc9821_fdc #(
       // docs/probes/FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT: `PORT 04BE=EE` with the strap at 0, FE at 1. undoc98
       // io_fdd.txt agrees on bit 4.
       A_REG144: dout = {3'b111, chgreg[0], 3'b111, rpm[reg144_sel]};
-      // Bits 7:2 docs/probes/FDMODE-XE10.TXT `PORT 00BE=FF`; bits 1:0 the last write (NP2kai fdc_ibe;
-      // FDMODE-XE10-FDM0.TXT:6, :30).
+      // Bits 7:4 = 1, bits 3:2 = {~fd_640k, ~fd_auto} (Floppy mode: F0/F4/FB/FD/FF across
+      // docs/probes/FDMODE-XE10*.TXT), bits 1:0 the last write (NP2kai fdc_ibe).
       A_CHGREG: dout = {4'b1111, ~fd_640k, ~fd_auto, chgreg[1:0]};
       default: dout = 8'hFF;
     endcase
@@ -1233,12 +1344,10 @@ module pc9821_fdc #(
 
   // res_irq: NP2kai fdcsend_error7, io/fdc.c:111-118.
   assign irq = (int_q && |pend) || res_irq || vfo_q;
-  assign res_done = cs && rd && (addr == A_DATA) && (st == ST_RESULT) &&
-                    (res_idx + 3'd1 >= res_len);
 
   assign strap_2hd = chgreg[0];
 
-  assign dbg_state  = {irq, dma_drq, st, x_st};
+  assign dbg_state  = {irq, dma_drq, 1'b0, st, x_st};
   assign dbg_cmd    = {cmd_mt, 2'b00, cmd};
   assign dbg_result = {res0, res1, 8'h00, exec_st0};
   assign dbg_chrn   = {x_c, x_h, x_r, x_n};
@@ -1250,7 +1359,7 @@ module pc9821_fdc #(
              media_present, FDD_DRIVES);
   always @(posedge clk)
     if (!reset && int_q && (st == ST_EXEC))
-      $error("pc9821_fdc: the INT flag is up while a command executes");
+      $fatal(1, "pc9821_fdc %m: the INT flag is up while a command executes");
   always @(posedge clk)
     if (!reset && adv_q && (x_st == X_XFER) && (xfer_dma || xfer_pio || wx_dma || wx_pio))
       $fatal(1, "pc9821_fdc: a byte strobe in the registered handoff's in-flight cycle");

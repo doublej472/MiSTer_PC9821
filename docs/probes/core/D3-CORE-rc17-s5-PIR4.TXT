@@ -1,8 +1,0 @@
-PICROT2 v1: the master 8259's poll, special mask, AEOI, ICW1 ISR and LTIM rows
-MODE rows=IC,AE0,AE,LT0,LT (ICW1-ICW4; the firmware's 11 08 80 1D written back)
-STATE imr=7C isr=00 irr=00 pit0st=B6 periodic=01
-ROW LT0 tr=01 irr0=-- b=-- irr=00 isr=00 pre=-- n0=03 n2=-- i0=01 i2=-- storm=00 eoi=00 tmo=00
-ROW LT0 tr=02 irr0=-- b=-- irr=00 isr=00 pre=-- n0=03 n2=-- i0=01 i2=-- storm=00 eoi=00 tmo=00
-ROW LT0 tr=03 irr0=-- b=-- irr=00 isr=00 pre=-- n0=03 n2=-- i0=01 i2=-- storm=00 eoi=00 tmo=00
-RESTORE IMR was=7C now=7C isr=00 simr was=75 now=75 vectors OK
-PICROT2 DONE

@@ -66,15 +66,6 @@ cmd_state() {
     if [ -f "$RBF" ]; then
         echo "  $RBF  $(stat -c%s "$RBF") bytes"
         echo "  sha256 $(sha256sum "$RBF" | cut -d' ' -f1)"
-        if [ -f "$REPO/output_files/fit-source.sha256" ]; then
-            echo "  built in  $(sed -n 's/^tree: //p' "$REPO/output_files/fit-source.sha256")"
-            echo "  rtl-hash  $(sed -n 's/^rtl-hash: //p' "$REPO/output_files/fit-source.sha256")"
-            echo "  profile   $(sed -n 's/^profile: //p' "$REPO/output_files/fit-source.sha256"), clock $(sed -n 's/^clock: //p' "$REPO/output_files/fit-source.sha256") Hz"
-            echo "  (that evidence describes the RTL, not this bitstream: if the RBF was copied"
-            echo "   here by hand, confirm it came from the tree named above)"
-        else
-            echo "  no fit-source.sha256 beside it - this RBF has no recorded provenance"
-        fi
         if [ -f "$REPO/output_files/artifact-timing.json" ]; then
             python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
@@ -96,10 +87,14 @@ cmd_load() {
 }
 
 cmd_capture() {
-    local secs="${1:-12}"
-    echo "== capturing /dev/ttyS1 for ${secs}s"
-    "${SSH[@]}" "stty speed 115200 -F /dev/ttyS1" 2>/dev/null || true
-    "${SSH[@]}" "timeout $secs cat /dev/ttyS1" 2>/dev/null > "$CAPTURE_FILE" || true
+    local secs="${1:-12}" tag="run_on_mister" outdir
+    outdir="$(dirname "$CAPTURE_FILE")"
+    echo "== capturing /dev/ttyS1 for ${secs}s via mister_capture.sh"
+    bash "$REPO/tools/mister/mister_capture.sh" start "$tag"
+    sleep "$secs"
+    bash "$REPO/tools/mister/mister_capture.sh" stop "$tag"
+    bash "$REPO/tools/mister/mister_capture.sh" fetch "$tag" "$outdir"
+    mv -f "$outdir/$tag.bin" "$CAPTURE_FILE"
     echo "  $(stat -c%s "$CAPTURE_FILE") bytes -> $CAPTURE_FILE"
     if [ ! -s "$CAPTURE_FILE" ]; then
         echo "  NOTHING CAPTURED. Either the core is not running, or it has not reached a trigger."
@@ -141,24 +136,14 @@ cmd_loop() {
         echo "  PC9821_ALLOW_STALE=1 is set: measuring what is on the card, which may not be" >&2
         echo "  the local build. Every number below is about THAT artifact." >&2
     fi
-    if [ -f "$REPO/output_files/fit-source.sha256" ]; then
-        local prof clk
-        prof="$(sed -n 's/^profile: //p' "$REPO/output_files/fit-source.sha256")"
-        clk="$(sed -n 's/^clock: //p' "$REPO/output_files/fit-source.sha256")"
-        if [ -n "$prof" ] && [ -n "$clk" ]; then
-            echo "  profile $prof, clock $clk Hz"
-        else
-            echo "  profile and clock NOT RECORDED (this attribution predates those fields);"
-            echo "    the running clock cannot be read from it, so do not assume the base 50 MHz"
-        fi
-    fi
     echo
     cmd_boot "$secs"
 }
 
 cmd_decode() {
     local f="${1:?usage: decode FILE}"
-    python3 "$REPO/tools/debug/decode_telemetry.py" "$f"
+    local docs_root="${PC9821_DOCS:-$REPO/../PC9821_docs}"
+    python3 "$docs_root/tools/debug/decode_telemetry.py" "$f"
 }
 
 case "${1:-}" in

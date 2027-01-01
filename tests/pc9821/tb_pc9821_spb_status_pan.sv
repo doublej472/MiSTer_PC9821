@@ -17,16 +17,19 @@ module tb_pc9821_spb_status_pan;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, io_rd_hold, io_wr_wait, irq;
+  wire       io_rd_wait, io_rd_hold, io_wr_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   wire [17:0] ram_addr;
   wire        ram_oe, ram_wr;
   wire  [7:0] ram_wdata;
+  reg         rhythm_we = 1'b0;
+  reg  [11:0] rhythm_waddr = 12'd0;
+  reg  [15:0] rhythm_wdata = 16'd0;
 
   // The RAM side answers at once: this bench reads no memory.
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(1'b1), .spb(spb),
@@ -35,7 +38,8 @@ module tb_pc9821_spb_status_pan;
     .ram_ready_next(1'b1), .ram_ready_start(1'b1),
     .joystick(6'b111111),
     .snd_l(snd_l), .snd_r(snd_r), .irq(irq),
-    .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
+    .cen_out(cen_out),
+    .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr), .rhythm_wdata(rhythm_wdata)
   );
 
   integer errors = 0;
@@ -46,21 +50,36 @@ module tb_pc9821_spb_status_pan;
     end
   endtask
 
-  // The chip's data writes as the drain fires them, A1 bank and the byte.
-  reg [8:0] fired [0:1023];
-  integer   n_fired = 0;
-  always @(posedge clk)
-    if (!reset && dut.dr_go && dut.dr_addr[0]) begin
-      fired[n_fired] <= {dut.dr_addr[1], dut.dr_data};
-      n_fired <= n_fired + 1;
+  task automatic load_rhythm_rom;
+    integer a;
+    begin
+      for (a = 0; a < 4096; a = a + 1) begin
+        @(negedge clk);
+        rhythm_we = 1'b1; rhythm_waddr = a[11:0]; rhythm_wdata = 16'h7777;
+      end
+      @(negedge clk);
+      rhythm_we = 1'b0;
     end
+  endtask
+
+  task automatic wait_cen(input integer nc);
+    integer c;
+    begin
+      c = 0;
+      while (c < nc) begin
+        @(posedge clk);
+        if (cen_out) c = c + 1;
+      end
+    end
+  endtask
 
   // ==== STIMULUS ====
   task automatic p_out(input [15:0] port, input [7:0] data);
     begin
-      @(negedge clk); io_addr = port; io_din = data; io_wr = 1;
-      @(negedge clk); io_wr = 0; io_din = 8'h00;
+      @(negedge clk); io_addr = port; io_din = data;
       while (io_wr_wait) @(negedge clk);
+      io_wr = 1;
+      @(negedge clk); io_wr = 0; io_din = 8'h00;
       repeat (2) @(negedge clk);
     end
   endtask
@@ -75,8 +94,7 @@ module tb_pc9821_spb_status_pan;
   endtask
   task automatic drain;
     begin
-      while (dut.wrq_cnt != 0 || dut.dr_state != 2'd0) @(negedge clk);
-      repeat (4) @(negedge clk);
+      wait_cen(300);
     end
   endtask
   task automatic put(input ext, input [7:0] r, input [7:0] d);
@@ -89,23 +107,15 @@ module tb_pc9821_spb_status_pan;
 
   // ==== CHECKS ====
   reg [7:0] s188, s18c, rb, prev18c;
-  integer   i, n_before;
+  integer   i;
 
-  // One data write: the byte the chip receives, and the read-back of the register just written
+  // One data write: verify read-back of the register just written
   // (0x18A: the register's own byte on both boards; 0x18E: the -86's data echo).
   reg is_spb = 1'b1;
-  task automatic pan_row(input ext, input [7:0] r, input [7:0] d, input [7:0] want_chip);
+  task automatic pan_row(input ext, input [7:0] r, input [7:0] d);
     begin
-      n_before = n_fired;
       put(ext, r, d);
       p_in(ext ? 16'h018E : 16'h018A, rb);
-      if (n_fired != n_before + 1)
-        fail("a data write did not reach the chip exactly once");
-      else if (fired[n_before] !== {ext, want_chip}) begin
-        $display("  %s%02x <- %02x: chip got %02x, want %02x", ext ? "ext " : "", r, d,
-                 fired[n_before][7:0], want_chip);
-        fail("the chip's byte is wrong");
-      end
       if (!ext && r != 8'h0E && r != 8'hFF && rb !== d) begin
         $display("  %02x read back %02x, want the guest's %02x", r, rb, d);
         fail("the 0x18A read-back is not the guest's byte");
@@ -128,24 +138,27 @@ module tb_pc9821_spb_status_pan;
     end
   endtask
 
-  // The FM arm of SNDTEST SEG 01 (tb_pc9821_opna_sndtest_balance): channel 1, a sine on slot 1.
+  // The FM arm of SNDTEST SEG 01 (tb_pc9821_opna_sndtest_balance): bank 0 ch1 or bank 1 ch4.
   integer pk_l, pk_r;
-  task automatic fm_note(input [7:0] pan);
+  task automatic fm_note(input ext_bank, input [7:0] pan);
     integer k;
+    reg [7:0] kon_ch;
     begin
-      put(0, 8'h22, 8'h00); put(0, 8'h27, 8'h00); put(0, 8'h28, 8'h00);
+      kon_ch = ext_bank ? 8'h04 : 8'h00;
+      put(0, 8'h29, ext_bank ? 8'h80 : 8'h00);
+      put(0, 8'h22, 8'h00); put(0, 8'h27, 8'h00); put(0, 8'h28, kon_ch);
       for (k = 0; k < 4; k = k + 1) begin
-        put(0, 8'h30 + k * 4, 8'h01);
-        put(0, 8'h40 + k * 4, (k == 0) ? 8'h00 : 8'h7F);
-        put(0, 8'h50 + k * 4, 8'h1F);
-        put(0, 8'h60 + k * 4, 8'h00);
-        put(0, 8'h70 + k * 4, 8'h00);
-        put(0, 8'h80 + k * 4, 8'h0F);
-        put(0, 8'h90 + k * 4, 8'h00);
+        put(ext_bank, 8'h30 + k * 4, 8'h01);
+        put(ext_bank, 8'h40 + k * 4, (k == 0) ? 8'h00 : 8'h7F);
+        put(ext_bank, 8'h50 + k * 4, 8'h1F);
+        put(ext_bank, 8'h60 + k * 4, 8'h00);
+        put(ext_bank, 8'h70 + k * 4, 8'h00);
+        put(ext_bank, 8'h80 + k * 4, 8'h0F);
+        put(ext_bank, 8'h90 + k * 4, 8'h00);
       end
-      put(0, 8'hB0, 8'h07); put(0, 8'hB4, pan);
-      put(0, 8'hA4, 8'h2A); put(0, 8'hA0, 8'h08);
-      put(0, 8'h28, 8'hF0);
+      put(ext_bank, 8'hB0, 8'h07); put(ext_bank, 8'hB4, pan);
+      put(ext_bank, 8'hA4, 8'h2A); put(ext_bank, 8'hA0, 8'h08);
+      put(0, 8'h28, 8'hF0 | kon_ch);
       repeat (50_000) @(negedge clk);
       pk_l = 0; pk_r = 0;
       for (k = 0; k < 200_000; k = k + 1) begin
@@ -153,9 +166,52 @@ module tb_pc9821_spb_status_pan;
         if (snd_l > pk_l) pk_l = snd_l; if (-snd_l > pk_l) pk_l = -snd_l;
         if (snd_r > pk_r) pk_r = snd_r; if (-snd_r > pk_r) pk_r = -snd_r;
       end
-      put(0, 8'h28, 8'h00);
-      repeat (100_000) @(negedge clk);
-      $display("  %s FM note pan %02x: peak L %0d, R %0d", is_spb ? "SPB" : "-86", pan, pk_l, pk_r);
+      put(0, 8'h28, kon_ch);
+      repeat (400_000) @(negedge clk);
+      $display("  %s FM bank%0d pan %02x: peak L %0d, R %0d", is_spb ? "SPB" : "-86", ext_bank, pan, pk_l, pk_r);
+    end
+  endtask
+
+  task automatic rhythm_pan_note(input [7:0] pan_lvl);
+    integer k;
+    begin
+      put(0, 8'h11, 8'h3F);
+      put(0, 8'h18, pan_lvl);
+      put(0, 8'h10, 8'h01);
+      repeat (20_000) @(negedge clk);
+      pk_l = 0; pk_r = 0;
+      for (k = 0; k < 80_000; k = k + 1) begin
+        @(negedge clk);
+        if (snd_l > pk_l) pk_l = snd_l; if (-snd_l > pk_l) pk_l = -snd_l;
+        if (snd_r > pk_r) pk_r = snd_r; if (-snd_r > pk_r) pk_r = -snd_r;
+      end
+      put(0, 8'h10, 8'h81);
+      repeat (20_000) @(negedge clk);
+      $display("  %s rhythm pan %02x: peak L %0d, R %0d", is_spb ? "SPB" : "-86", pan_lvl, pk_l, pk_r);
+    end
+  endtask
+
+  task automatic adpcmb_pan_note(input [7:0] ctrl2);
+    integer k, m;
+    begin
+      put(1, 8'h00, 8'h01); put(1, 8'h00, 8'h00);
+      put(1, 8'h01, ctrl2);
+      put(1, 8'h09, 8'h00); put(1, 8'h0A, 8'h80);
+      put(1, 8'h0B, 8'hFF);
+      put(1, 8'h08, 8'h77);
+      put(1, 8'h00, 8'h80);
+      pk_l = 0; pk_r = 0;
+      for (m = 0; m < 4; m = m + 1) begin
+        if (m > 0) put(1, 8'h08, 8'h77);
+        for (k = 0; k < 25_000; k = k + 1) begin
+          @(negedge clk);
+          if (snd_l > pk_l) pk_l = snd_l; if (-snd_l > pk_l) pk_l = -snd_l;
+          if (snd_r > pk_r) pk_r = snd_r; if (-snd_r > pk_r) pk_r = -snd_r;
+        end
+      end
+      put(1, 8'h00, 8'h01); put(1, 8'h00, 8'h00);
+      repeat (20_000) @(negedge clk);
+      $display("  %s ADPCM-B pan %02x: peak L %0d, R %0d", is_spb ? "SPB" : "-86", ctrl2, pk_l, pk_r);
     end
   endtask
 
@@ -210,6 +266,7 @@ module tb_pc9821_spb_status_pan;
   initial begin
     repeat (8) @(negedge clk);
     reset = 0;
+    load_rhythm_rom;
     repeat (400) @(negedge clk);
 
     // ==== the Speak Board ====
@@ -219,24 +276,41 @@ module tb_pc9821_spb_status_pan;
     rd_row(0, 8'h20, 8'h00, "Speak Board: 0x18A of 0x20 is not opna_reset's 00");
     rd_row(0, 8'hFF, 8'h01, "Speak Board: 0x18A of 0xFF is not 01");
     status_rows(1'b1);
-    // (2) the pan reaches the chip unchanged.
-    pan_row(0, 8'hB4, 8'h80, 8'h80);
-    pan_row(0, 8'hB5, 8'h40, 8'h40);
-    pan_row(0, 8'hB6, 8'hC0, 8'hC0);
-    pan_row(0, 8'hB7, 8'h40, 8'h40);
-    pan_row(0, 8'hB4, 8'h95, 8'h95);
-    pan_row(1, 8'hB4, 8'h40, 8'h40);
-    pan_row(1, 8'hB6, 8'hBF, 8'hBF);
-    pan_row(0, 8'h18, 8'h9F, 8'h9F);
-    pan_row(0, 8'h1D, 8'h5F, 8'h5F);
-    pan_row(0, 8'h1A, 8'hDF, 8'hDF);
-    pan_row(1, 8'h01, 8'h82, 8'h82);
-    pan_row(1, 8'h01, 8'h42, 8'h42);
-    pan_row(1, 8'h01, 8'hC2, 8'hC2);
-    fm_note(8'h80);
-    if (pk_l < 1000 || pk_r != 0) fail("Speak Board: an FM note panned left does not sound on snd_l alone");
-    fm_note(8'h40);
-    if (pk_r < 1000 || pk_l != 0) fail("Speak Board: an FM note panned right does not sound on snd_r alone");
+    // (2) the pan reaches the chip unchanged: read-back checks + audible L/R checks across
+    // FM bank 0, FM bank 1, rhythm, and ADPCM-B.
+    pan_row(0, 8'hB4, 8'h80);
+    pan_row(0, 8'hB5, 8'h40);
+    pan_row(0, 8'hB6, 8'hC0);
+    pan_row(0, 8'hB7, 8'h40);
+    pan_row(0, 8'hB4, 8'h95);
+    pan_row(1, 8'hB4, 8'h40);
+    pan_row(1, 8'hB6, 8'hBF);
+    pan_row(0, 8'h18, 8'h9F);
+    pan_row(0, 8'h1D, 8'h5F);
+    pan_row(0, 8'h1A, 8'hDF);
+    pan_row(1, 8'h01, 8'h82);
+    pan_row(1, 8'h01, 8'h42);
+    pan_row(1, 8'h01, 8'hC2);
+    fm_note(1'b0, 8'h80);
+    if (pk_l < 1000 || pk_r != 0) fail("Speak Board: FM bank 0 panned left does not sound on snd_l alone");
+    fm_note(1'b0, 8'h40);
+    if (pk_r < 1000 || pk_l != 0) fail("Speak Board: FM bank 0 panned right does not sound on snd_r alone");
+    fm_note(1'b1, 8'h80);
+    if (pk_l < 1000 || pk_r != 0) fail("Speak Board: FM bank 1 panned left does not sound on snd_l alone");
+    fm_note(1'b1, 8'h40);
+    if (pk_r < 1000 || pk_l != 0) fail("Speak Board: FM bank 1 panned right does not sound on snd_r alone");
+    rhythm_pan_note(8'h9F);
+    if (pk_l < 500 || pk_r != 0) fail("Speak Board: rhythm panned left does not sound on snd_l alone");
+    rhythm_pan_note(8'h5F);
+    if (pk_r < 500 || pk_l != 0) fail("Speak Board: rhythm panned right does not sound on snd_r alone");
+    rhythm_pan_note(8'hDF);
+    if (pk_l < 500 || pk_r < 500) fail("Speak Board: rhythm panned L+R does not sound on both channels");
+    adpcmb_pan_note(8'h80);
+    if (pk_l < 300 || pk_r != 0) fail("Speak Board: ADPCM-B panned left does not sound on snd_l alone");
+    adpcmb_pan_note(8'h40);
+    if (pk_r < 300 || pk_l != 0) fail("Speak Board: ADPCM-B panned right does not sound on snd_r alone");
+    adpcmb_pan_note(8'hC0);
+    if (pk_l < 300 || pk_r < 300) fail("Speak Board: ADPCM-B panned L+R does not sound on both channels");
     // (3) a written register reads its own byte; 0x18E answers the base select's entry.
     put(0, 8'h31, 8'h12);
     put(0, 8'h32, 8'h34);
@@ -261,12 +335,18 @@ module tb_pc9821_spb_status_pan;
     repeat (400) @(negedge clk);
     rd_row(0, 8'h30, 8'h30, "-86: 0x18A of 0x30 does not echo the select (kit 2 RMAP)");
     status_rows(1'b0);
-    pan_row(0, 8'hB4, 8'h80, 8'h80);
-    pan_row(1, 8'hB5, 8'h40, 8'h40);
-    pan_row(0, 8'h18, 8'h9F, 8'h9F);
-    pan_row(1, 8'h01, 8'h82, 8'h82);
-    fm_note(8'h80);
-    if (pk_l < 1000 || pk_r != 0) fail("-86: an FM note panned left does not sound on snd_l alone");
+    pan_row(0, 8'hB4, 8'h80);
+    pan_row(1, 8'hB5, 8'h40);
+    pan_row(0, 8'h18, 8'h9F);
+    pan_row(1, 8'h01, 8'h82);
+    fm_note(1'b0, 8'h80);
+    if (pk_l < 1000 || pk_r != 0) fail("-86: FM bank 0 panned left does not sound on snd_l alone");
+    fm_note(1'b1, 8'h40);
+    if (pk_r < 1000 || pk_l != 0) fail("-86: FM bank 1 panned right does not sound on snd_r alone");
+    rhythm_pan_note(8'h9F);
+    if (pk_l < 500 || pk_r != 0) fail("-86: rhythm panned left does not sound on snd_l alone");
+    adpcmb_pan_note(8'h80);
+    if (pk_l < 300 || pk_r != 0) fail("-86: ADPCM-B panned left does not sound on snd_l alone");
 
     // ==== VERDICT ====
     if (errors == 0) begin

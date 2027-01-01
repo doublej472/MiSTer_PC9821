@@ -23,7 +23,7 @@ module tb_pc9821_pegc_480;
   wire [10:0] gdc_ff2_state;
   wire [9:0]  o_vline, o_hdot, o_htotal, o_vtotal;
   wire [5:0]  o_vbp;
-  wire        o_frame_end, o_cfg_snap, o_cfg_pending, o_display_page, o_stat_blank, o_stat_vsync;
+  wire        o_frame_end, o_display_page, o_stat_blank, o_stat_vsync;
   wire        disp_on;
   wire        text_opaque, text_cell;
   wire [11:0] text_colour;
@@ -47,7 +47,7 @@ module tb_pc9821_pegc_480;
       .crt31k(1'b1), .gfx_win_on(gfx_grph_on),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(crtc_io_dout),
       .gdc_ff2_state(gdc_ff2_state),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .tram_cpu_addr(14'd0), .tram_cpu_din(8'h00), .tram_cpu_we(1'b0), .tram_cpu_dout(),
       .wk_tr_read(1'b0), .wk_tr_addr(14'd0), .o_tram_vid_q(),
       .ank_rd_addr(), .ank_word(16'h0000),
@@ -55,7 +55,7 @@ module tb_pc9821_pegc_480;
       .cg_ram_vid_addr(), .cg_ram_vid_q(8'h00),
       .o_v_pitch(), .o_v_col40(), .o_v_sad(), .o_v_row0_stale(),
       .o_vline(o_vline), .o_hdot(o_hdot), .o_htotal(o_htotal), .o_vtotal(o_vtotal), .o_vbp(o_vbp),
-      .o_frame_end(o_frame_end), .o_cfg_snap(o_cfg_snap), .o_cfg_pending(o_cfg_pending),
+      .o_frame_end(o_frame_end), .o_cfg_snap(), .o_cfg_pending(),
       .o_display_page(o_display_page), .o_stat_blank(o_stat_blank), .o_stat_vsync(o_stat_vsync),
       .vsync_active(), .vsync_edge(), .vsync_irq_arm(1'b0), .vsync_irq(),
       .disp_on(disp_on), .gfx_access_page(), .gfx_egc_gate(),
@@ -74,7 +74,6 @@ module tb_pc9821_pegc_480;
   pc9821_gdc2 #(.SYS_CLOCK_HZ(SYS_HZ)) u_gdc2 (
       .clk_sys(clk), .rst_n_sys(!reset), .pixel_ce(pixel_ce),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(gdc2_io_dout),
-      .frame_end(o_frame_end), .cfg_snap(o_cfg_snap), .cfg_pending(o_cfg_pending),
       .vline(o_vline), .vtotal(o_vtotal), .m_vbp(o_vbp),
       .display_page(o_display_page), .stat_blank(o_stat_blank), .stat_vsync(o_stat_vsync),
       .egc_mem_gate(1'b0), .grcg_cg_gate(1'b0), .access_page(1'b0),
@@ -106,10 +105,15 @@ module tb_pc9821_pegc_480;
   wire        line_rd_sel;
   wire [7:0]  packed_idx;
   wire        peg_line_sel, peg_line_ready;
-  wire [31:0] p3_addr, p3_din, p3_dout;
-  wire [3:0]  p3_be;
-  wire [7:0]  p3_burst;
-  wire        p3_valid, p3_write, p3_ready, p3_resp_valid;
+  wire [16:0] p3_word_addr;
+  wire [31:0] p3_addr = {PEG_BASE[31:19], p3_word_addr, 2'b00};
+  wire [31:0] p3_din = 32'd0;
+  wire [31:0] p3_dout;
+  wire [3:0]  p3_be = 4'hF;
+  wire [3:0]  p3_burst4;
+  wire [7:0]  p3_burst = {4'd0, p3_burst4};
+  wire        p3_valid, p3_ready, p3_resp_valid;
+  wire        p3_write = 1'b0;
 
   pc9821_pegc_scan u_scan (
       .clk(clk), .reset(reset),
@@ -121,9 +125,7 @@ module tb_pc9821_pegc_480;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .dot_in_col(pix_dot[2:0]), .dot_ce(pixel_ce), .line_rd_act(pix_h_active),
       .packed_idx(packed_idx), .line_sel(peg_line_sel), .line_ready(peg_line_ready),
-      .peg_base(PEG_BASE),
-      .mem_addr(p3_addr), .mem_valid(p3_valid), .mem_write(p3_write),
-      .mem_be(p3_be), .mem_burstcount(p3_burst), .mem_din(p3_din),
+      .mem_word_addr(p3_word_addr), .mem_valid(p3_valid), .mem_burst(p3_burst4),
       .mem_ready(p3_ready), .mem_dout(p3_dout), .mem_resp_valid(p3_resp_valid)
   );
 
@@ -139,7 +141,7 @@ module tb_pc9821_pegc_480;
       .pal_mode16(gfx_mode16), .pal_dig(gfx_dig),
       .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx), .pal_wr_chan(pal_wr_chan),
       .pal_wr_data(pal_wr_data),
-      .pegc_256(pegc_256), .fold_bypass(pegc_256), .packed_idx(packed_idx),
+      .pegc_256(pegc_256), .packed_idx(packed_idx),
       .pal256_wr_en(pal256_wr_en), .pal256_wr_idx(pal256_wr_idx),
       .pal256_wr_chan(pal256_wr_chan), .pal256_wr_data(pal256_wr_data),
       .comp_rule(2'b00), .grph_disp(gfx_grph_on),
@@ -167,21 +169,20 @@ module tb_pc9821_pegc_480;
   reg         resetn = 1'b0;
 
   /* verilator lint_off PINCONNECTEMPTY */
-  sdram_sync_bridge #(.SYS_CLOCK_HZ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) backend (
-      .clk(clk), .resetn(resetn),
+  sdram_backend #(.SYS_CLOCK_HZ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) backend (
+      .clk(clk), .reset(~resetn), .warm_reset(1'b0),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
-      .valid0(p0_valid), .ready0(p0_ready), .wr0(p0_write), .addr0(p0_addr[26:0]),
-      .din0(p0_din), .din0_hi(32'd0), .gath0(1'b0), .gath0_extra(441'd0),
-      .dout0(p0_dout), .resp_valid0(p0_resp_valid), .be0(p0_be), .burst_cnt0(p0_burst),
-      .valid1(1'b0), .ready1(), .wr1(1'b0), .addr1(27'd0), .din1(32'd0),
-      .dout1(), .resp_valid1(), .be1(4'd0), .burst_cnt1(4'd0),
-      .valid2(1'b0), .ready2(), .wr2(1'b0), .addr2(27'd0), .din2(32'd0),
-      .dout2(), .resp_valid2(), .be2(4'd0), .burst_cnt2(4'd0),
-      .valid3(p3_valid), .ready3(p3_ready), .wr3(p3_write), .addr3(p3_addr[26:0]),
-      .din3(p3_din), .dout3(p3_dout), .resp_valid3(p3_resp_valid),
-      .be3(p3_be), .burst_cnt3(p3_burst[3:0]),
-      .SDRAM_DQ(DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQM(SDRAM_DQM), .SDRAM_BA(SDRAM_BA),
-      .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS), .SDRAM_CKE(CKE)
+      .mem0_valid(p0_valid), .mem0_ready(p0_ready), .mem0_write(p0_write), .mem0_addr(p0_addr[26:0]),
+      .mem0_din(p0_din), .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
+      .mem0_dout(p0_dout), .mem0_resp_valid(p0_resp_valid), .mem0_be(p0_be), .mem0_burst(p0_burst),
+      .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+      .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+      .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(27'd0), .mem2_din(32'd0),
+      .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF),
+      .mem3_valid(p3_valid), .mem3_ready(p3_ready), .mem3_addr(p3_addr[26:0]),
+      .mem3_dout(p3_dout), .mem3_resp_valid(p3_resp_valid), .mem3_burst(p3_burst4),
+      .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_dqm(SDRAM_DQM), .sdram_ba(SDRAM_BA),
+      .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS), .sdram_cke(CKE)
   );
   /* verilator lint_on PINCONNECTEMPTY */
   sdram_chip_model #(.CAS(2), .T_RP(2), .T_WR(2)) chip (

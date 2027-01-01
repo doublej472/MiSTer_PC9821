@@ -1,5 +1,27 @@
 // Registered native-bus responder for absent memory regions.
+//
+// Port-group contract:
+// 1. Clock/Reset: single clock clk, active-high synchronous reset.
+// 2. Handshake: registered valid/ready request (cpu_valid, cpu_write, cpu_line_read ->
+//    1-cycle cpu_ready pulse) with separate cpu_resp_valid pulse(s) and constant
+//    cpu_dout = 32'hFFFF_FFFF. No combinational response.
+// 3. Latency & mode asymmetry:
+//    - 2-cycle accept latency: S_IDLE samples cpu_valid, S_ACCEPT pulses cpu_ready=1.
+//    - Write (cpu_write=1): S_IDLE -> S_ACCEPT (cpu_ready) -> S_HOLD -> S_IDLE;
+//      no cpu_resp_valid.
+//    - Single read (cpu_write=0, cpu_line_read=0): S_IDLE -> S_ACCEPT (cpu_ready) ->
+//      S_RESPONSE (1-beat cpu_resp_valid) -> S_HOLD -> S_IDLE.
+//    - Line read (cpu_write=0, cpu_line_read=1): S_IDLE -> S_ACCEPT (cpu_ready) ->
+//      S_RESPONSE -> 4x S_LINE (4-beat cpu_resp_valid) -> S_HOLD -> S_IDLE.
+//    - S_HOLD bubble (R6): S_HOLD is an unconditional 1-cycle bubble, so back-to-back
+//      requests with cpu_valid held continuously high across accesses are supported
+//      without level-bubble edge detection. Once S_IDLE accepts a request, all
+//      operands are registered and the responder drains cleanly even if cpu_valid
+//      drops (e.g. during CPU-only soft reset).
+// 4. Packing & valid ranges: cpu_write and cpu_line_read are mutually exclusive while
+//    cpu_valid=1 (asserted); cpu_dout is always 32'hFFFF_FFFF.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_open_bus (
@@ -62,9 +84,18 @@ module pc9821_open_bus (
   end
 
   // synthesis translate_off
-  always @(posedge clk)
-    if (!reset && cpu_valid && cpu_write && cpu_line_read)
-      $fatal(1, "pc9821_open_bus: a line read presented as a write");
+  reg sim_hold_q;
+  always @(posedge clk) begin
+    if (reset) begin
+      sim_hold_q <= 1'b0;
+    end else begin
+      if (cpu_valid && cpu_write && cpu_line_read)
+        $fatal(1, "pc9821_open_bus: a line read presented as a write");
+      if ((state == S_HOLD) && sim_hold_q)
+        $fatal(1, "pc9821_open_bus: S_HOLD lasted more than one cycle (R6)");
+      sim_hold_q <= (state == S_HOLD);
+    end
+  end
   // synthesis translate_on
 
 endmodule

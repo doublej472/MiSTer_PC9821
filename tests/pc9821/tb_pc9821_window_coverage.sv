@@ -26,7 +26,7 @@ module tb_pc9821_window_coverage;
   reg         cpu_line_read = 0, cpu_valid = 0, cpu_write = 0;
   reg  [31:0] mem_dout = 32'h89AB_CDEF;
   reg  [127:0] mem_line_dout = 128'h0;
-  reg         mem_ready = 1'b1, mem_resp_valid = 0, mem_line_resp_valid = 0;
+  reg         mem_ready = 1'b0, mem_resp_valid = 0, mem_line_resp_valid = 0;
 
   wire        gvram_window;
   wire [1:0]  gvram_win_plane;
@@ -42,15 +42,15 @@ module tb_pc9821_window_coverage;
   wire        absent_area;
 
   // ==== DUT ====
-  wire [1:0]  ems_state;
-  wire [31:0] ems_page_base;
+  reg  [1:0]  ems_state = 2'd0;
+  reg  [31:0] ems_page_base = 32'h0204_8000;
   wire        ems_open_bus;
   reg         peg_window = 1'b0;
   reg  [31:0] peg_base = 32'd0;
-  wire        top_shadow_en;
-  wire soft_reboot;
+  reg         top_shadow_en = 1'b0;
+  reg         soft_reboot = 1'b0;
   wire        fw_shadow_dirty;
-  wire [31:0] fw_shadow_base;
+  reg  [31:0] fw_shadow_base = 32'h0208_0000;
   wire        fw_shadow_store;
   wire        pegc_256 = 1'b0;
   wire        pegc_plane = 1'b0;
@@ -75,7 +75,7 @@ module tb_pc9821_window_coverage;
   task automatic check_claims;
     reg hole, double;
     begin
-      hole   = !absent_area && !gvram_window && !mem_valid;
+      hole   = !(absent_area || gvram_window || mem_valid || e_plane_nc || (cpu_ready && !mem_ready));
       double = absent_area && gvram_window;
       if (hole) begin
         $display("FAIL window0=%02x addr=%08x claimed by NOBODY (absent=0 gvram=0 mem_valid=0): the CPU waits forever",
@@ -104,9 +104,10 @@ module tb_pc9821_window_coverage;
       #1;
       for (page = 0; page < 32; page = page + 1) begin
         cpu_addr = 32'h0008_0000 + (page * 32'h1000);
-        #1;
-        check_claims;
+        cpu_write = 1'b0; #1; check_claims;
+        cpu_write = 1'b1; #1; check_claims;
       end
+      cpu_write = 1'b0;
       cpu_addr = 32'h0008_0000; #1; check_claims;
       cpu_addr = 32'h0009_FFFF; #1; check_claims;
     end

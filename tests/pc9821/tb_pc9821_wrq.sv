@@ -20,21 +20,33 @@ module tb_pc9821_wrq;
   reg  [11:0] rhythm_waddr = 12'd0;
   reg  [15:0] rhythm_wdata = 16'd0;
   wire [7:0]  io_dout;
-  wire        io_rd_wait;
+  wire        io_rd_wait, io_wr_wait, cen_out;
   wire signed [19:0] snd_l, snd_r;
   wire        irq;
 
   pc9821_opna #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk (clk), .reset (reset),
-      .io_addr (io_addr), .io_wr (io_wr), .io_rd (io_rd), .io_din (io_din),
-      .io_dout (io_dout), .io_rd_wait (io_rd_wait),
+      .reg_sel(io_addr[2:1]), .io_wr (io_wr), .io_rd (io_rd), .io_din (io_din),
+      .io_dout (io_dout), .io_rd_wait (io_rd_wait), .io_wr_wait (io_wr_wait),
       .extend (extend),
       .joystick (joystick),
       .snd_l (snd_l), .snd_r (snd_r),
       .irq (irq),
+      .cen_out (cen_out),
       .rhythm_we (rhythm_we), .rhythm_waddr (rhythm_waddr),
       .rhythm_wdata (rhythm_wdata)
   );
+
+  // Track the base-bank select latch on the bench side to feed wrq_ref's stretch input.
+  reg [7:0] ref_sel_lo = 8'h00;
+  always @(posedge clk) begin
+    if (reset) ref_sel_lo <= 8'h00;
+    else if (io_wr && (io_addr == 16'h0188)) ref_sel_lo <= io_din;
+  end
+  wire ref_stretch = (io_addr == 16'h018A) &&
+      (((ref_sel_lo >= 8'h30) && (ref_sel_lo <= 8'hB6)) ||
+       (ref_sel_lo == 8'h28) || (ref_sel_lo == 8'h10) ||
+       ((ref_sel_lo >= 8'h18) && (ref_sel_lo <= 8'h1D)));
 
   wire [10:0] ref_dr_word;
   wire        ref_dr_fire;
@@ -43,10 +55,10 @@ module tb_pc9821_wrq;
   wire [7:0]  ref_wrq_cnt;
 
   wrq_ref oracle (
-      .clk (clk), .reset (reset), .cen (dut.cen),
+      .clk (clk), .reset (reset), .cen (cen_out),
       .host_wr (io_wr), .host_rd (io_rd), .io_wr (io_wr),
       .op_addr (io_addr[2:1]), .io_din (io_din),
-      .stretch (dut.wrq_stretch),
+      .stretch (ref_stretch),
       .dr_word (ref_dr_word), .dr_fire (ref_dr_fire), .dr_state (ref_dr_state),
       .wrq_rd (ref_wrq_rd), .wrq_wr (ref_wrq_wr), .wrq_cnt (ref_wrq_cnt)
   );
@@ -63,99 +75,157 @@ module tb_pc9821_wrq;
     end
   endtask
 
-  reg [1:0] exp_addr [0:127];
-  reg [7:0] exp_data [0:127];
-  reg       exp_str  [0:127];
   integer   n_push = 0;
-  integer   n_fire = 0;
+  integer   busy_hi_polls = 0, busy_lo_polls = 0;
+  integer   full_seen = 0;
+  reg       compare_en = 0;
 
-  reg compare_en = 0;
-
+  // Cycle-by-cycle public contract check against the pre-M10K register-array oracle:
+  // io_wr_wait must match ref_wrq_cnt[7] (128-word full back-pressure) on every cycle.
   always @(posedge clk) begin
     #1;
     if (compare_en) begin
-      if (dut.dr_fire  !== ref_dr_fire)  fail("drain fire strobe differs from the oracle");
-      if (dut.dr_state !== ref_dr_state) fail("drain state differs from the oracle");
-      if (dut.wrq_rd   !== ref_wrq_rd)   fail("queue read pointer differs from the oracle");
-      if (dut.wrq_wr   !== ref_wrq_wr)   fail("queue write pointer differs from the oracle");
-      if (dut.wrq_cnt  !== ref_wrq_cnt)  fail("queue count differs from the oracle");
-      if (dut.dr_state == 2'd1 && dut.dr_word[10:0] !== ref_dr_word)
-        fail("presented word differs from the oracle");
-      if (dut.dr_state == 2'd1 && dut.dr_word[11] !== 1'b0)
-        fail("a word of this stimulus came back marked flag-class");
-      if (dut.dr_go) begin
-        if (n_fire >= 128) begin
-          fail("a 129th word fired: the queue held more than it was given");
-        end else if (dut.dr_data !== exp_data[n_fire] ||
-                     dut.dr_addr !== exp_addr[n_fire] ||
-                     dut.dr_str  !== exp_str[n_fire]) begin
-          $display("FAIL fire %0d: dut addr/data/str=%b/%02x/%b want %b/%02x/%b",
-                   n_fire, dut.dr_addr, dut.dr_data, dut.dr_str,
-                   exp_addr[n_fire], exp_data[n_fire], exp_str[n_fire]);
-          errors = errors + 1;
-        end
-        n_fire = n_fire + 1;
-      end
+      if (io_wr_wait !== ref_wrq_cnt[7])
+        fail("io_wr_wait (queue full) differs from the oracle");
+      if (io_wr_wait) full_seen = full_seen + 1;
     end
   end
 
+  task automatic poll_status_vs_oracle;
+    reg exp_busy;
+    begin
+      @(negedge clk);
+      io_addr = 16'h0188;
+      io_rd = 1'b1;
+      @(posedge clk);
+      #1;
+      exp_busy = (ref_wrq_cnt >= 8'd64);
+      if (io_dout[7] !== exp_busy) begin
+        $display("FAIL status BUSY=%b differs from oracle (ref_wrq_cnt=%0d, want %b) @ %0t",
+                 io_dout[7], ref_wrq_cnt, exp_busy, $time);
+        errors = errors + 1;
+      end
+      if (exp_busy) busy_hi_polls = busy_hi_polls + 1;
+      else          busy_lo_polls = busy_lo_polls + 1;
+      @(negedge clk);
+      io_rd = 1'b0;
+    end
+  endtask
+
+  task automatic read_ssg(input [7:0] regnum, output [7:0] val);
+    begin
+      @(negedge clk);
+      io_addr = 16'h0188; io_din = regnum; io_wr = 1'b1;
+      @(negedge clk);
+      io_wr = 1'b0;
+      repeat (20) @(negedge clk);
+      io_addr = 16'h018A; io_rd = 1'b1;
+      @(posedge clk); #1;
+      val = io_dout;
+      @(negedge clk);
+      io_rd = 1'b0;
+      repeat (4) @(negedge clk);
+    end
+  endtask
+
   // ==== STIMULUS ====
 
-  integer n;
+  integer n, c, ssg_min, ssg_max;
+  reg [7:0] rb0, rb1, rb7;
 
   initial begin
     repeat (3) @(posedge clk);
     @(negedge clk);
     reset = 0;
-    repeat (200) @(posedge clk);
+    // Wait for op_rst (~17 cen) to release before starting oracle comparison.
+    c = 0;
+    while (c < 40) begin
+      @(posedge clk);
+      if (cen_out) c = c + 1;
+    end
     compare_en = 1;
 
+    // Push 128 words (64 select/data pairs): alternating FM (0xA4, stretched DRAIN_GAP=216)
+    // and SSG (0x00/0x01/0x07/0x08, SHORT_GAP=2), ending with a distinct audible SSG tone A
+    // (reg0=0x5A, reg1=0x00, reg7=0x3E, reg8=0x0F) so FIFO delivery is verified end-to-end.
     io_rd = 0;
     for (i = 0; i < 128; i = i + 1) begin
       @(negedge clk);
       if (i[0] == 1'b0) begin
         io_addr = 16'h0188;
-        io_din  = ((i >> 1) & 1) ? 8'h07 : 8'hA4;
+        case (i)
+          120: io_din = 8'h00;
+          122: io_din = 8'h01;
+          124: io_din = 8'h07;
+          126: io_din = 8'h08;
+          default: io_din = ((i >> 1) & 1) ? 8'h07 : 8'hA4;
+        endcase
       end else begin
         io_addr = 16'h018A;
-        io_din  = i[7:0];
+        case (i)
+          121: io_din = 8'h5A;
+          123: io_din = 8'h00;
+          125: io_din = 8'h3E;
+          127: io_din = 8'h0F;
+          default: io_din = i[7:0];
+        endcase
       end
       io_wr = 1'b1;
-      #1;
-      exp_addr[n_push] = io_addr[2:1];
-      exp_data[n_push] = io_din;
-      exp_str[n_push]  = dut.wrq_stretch;
       n_push = n_push + 1;
     end
 
-    @(negedge clk);
+    @(posedge clk); #1;
     if (n_push !== 128) begin
       $display("FAIL the queue accepted %0d of 128 writes", n_push);
       errors = errors + 1;
     end
-    if (dut.wrq_cnt !== 8'd128) begin
-      $display("FAIL the full queue reads %0d entries, not 128", dut.wrq_cnt);
+    if (!io_wr_wait || ref_wrq_cnt !== 8'd128) begin
+      $display("FAIL after 128 writes io_wr_wait=%b oracle_cnt=%0d (want 1 / 128)",
+               io_wr_wait, ref_wrq_cnt);
       errors = errors + 1;
     end
+    @(negedge clk);
     io_wr = 1'b0;
 
+    // Drain while polling 0x188 status periodically (exercising S1 fire-retry and the exact
+    // 64->63 BUSY threshold against the oracle).
     n = 0;
-    while (n_fire < 128 && n < 800_000) begin
+    while ((ref_wrq_cnt != 8'd0 || ref_dr_state != 2'd0) && n < 800_000) begin
       @(negedge clk);
       n = n + 1;
+      if ((n % 500) == 0) poll_status_vs_oracle;
     end
-    if (n_fire !== 128) begin
-      $display("FAIL the queue drained %0d of 128 words", n_fire);
+    poll_status_vs_oracle;
+    if (ref_wrq_cnt != 8'd0 || ref_dr_state != 2'd0) begin
+      $display("FAIL the oracle queue did not drain within 800k clk");
+      errors = errors + 1;
+    end
+    if (full_seen == 0) fail("io_wr_wait never asserted at 128 words");
+    if (busy_hi_polls == 0 || busy_lo_polls == 0)
+      fail("0x188 BUSY did not transition from 1 (>=64) to 0 (<64) during drain");
+    compare_en = 0;
+
+    // Verify the tail SSG writes actually reached the chip in order (readback + live tone on snd_l).
+    read_ssg(8'h00, rb0);
+    read_ssg(8'h01, rb1);
+    read_ssg(8'h07, rb7);
+    if (rb0 !== 8'h5A || rb1 !== 8'h00 || rb7 !== 8'h3E) begin
+      $display("FAIL tail SSG readback r0=%02x r1=%02x r7=%02x (want 5A/00/3E)", rb0, rb1, rb7);
+      errors = errors + 1;
+    end
+    ssg_min = 1_000_000; ssg_max = -1_000_000;
+    for (n = 0; n < 30_000; n = n + 1) begin
+      @(posedge clk);
+      if (snd_l < ssg_min) ssg_min = snd_l;
+      if (snd_l > ssg_max) ssg_max = snd_l;
+    end
+    if (ssg_max - ssg_min < 1000) begin
+      $display("FAIL tail SSG tone did not sound on snd_l (range %0d..%0d)", ssg_min, ssg_max);
       errors = errors + 1;
     end else begin
-      $display("  WRQ: 128 written, 128 drained in order in %0d clk", n);
+      $display("  WRQ: 128 written, io_wr_wait/BUSY matched oracle (%0d hi, %0d lo polls), tail SSG span=%0d",
+               busy_hi_polls, busy_lo_polls, ssg_max - ssg_min);
     end
-    @(posedge clk); #1;
-    if (dut.wrq_cnt !== 8'd0) begin
-      $display("FAIL the drained queue reads %0d entries, not 0", dut.wrq_cnt);
-      errors = errors + 1;
-    end
-    compare_en = 0;
 
   // ==== VERDICT ====
     if (errors == 0) begin

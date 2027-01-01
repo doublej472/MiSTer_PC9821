@@ -56,11 +56,35 @@ module tb_pc9821_kbd_pic_dip;
     end
   endtask
 
-  // The transfer-tick phase at each PIC acknowledge: the sweep must land on every one.
+  // Track the transfer-tick phase purely from public kbd_irq dips (1-cycle low every XFER cycles
+  // while RXRDY is set) and record the phase hit on the first INTA of each acknowledge pair.
   reg [XFER-1:0] phase_hit;
-  always @(posedge clk)
-    if (!rst_n) phase_hit <= '0;
-    else if (irqblk.pic_ack) phase_hit[kbd.xfer_gap ? '0 : kbd.xfer_div - kbd.XFER_START + 1'b1] <= 1'b1;
+  reg            sweep_armed = 1'b0;
+  reg            in_first_inta = 1'b0;
+  integer        kbd_phase = 0;
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      phase_hit <= '0;
+      kbd_phase <= 0;
+    end else begin
+      if (sweep_armed) begin
+        if (!kbd_irq) kbd_phase <= 0;
+        else          kbd_phase <= (kbd_phase == XFER - 1) ? 0 : (kbd_phase + 1);
+      end
+      if (in_first_inta && cpu_inta_ready)
+        phase_hit[kbd_phase] <= 1'b1;
+    end
+  end
+
+  task automatic kbd_status(output [7:0] st);
+    begin
+      @(negedge clk);
+      kbd_a0 = 1'b1; kbd_cs = 1'b1; kbd_rd = 1'b1;
+      #1 st = kbd_dout;
+      @(negedge clk);
+      kbd_cs = 1'b0; kbd_rd = 1'b0;
+    end
+  endtask
 
   task automatic kbd_write(input control, input [7:0] data);
     begin
@@ -106,7 +130,7 @@ module tb_pc9821_kbd_pic_dip;
 
   // ==== STIMULUS ====
   integer d, i;
-  reg [7:0] vec_first, vec;
+  reg [7:0] vec_first, vec, kst;
   initial begin
     repeat (4) @(posedge clk);
     @(negedge clk);
@@ -122,19 +146,23 @@ module tb_pc9821_kbd_pic_dip;
     kbd_write(1'b1, 8'h05);
     @(negedge clk);
     ps2_key = {1'b1, 1'b1, 1'b0, 8'h1C};
+    kst = 8'h00;
     i = 0;
-    while (!kbd.status_reg[1] && i < 40) begin
-      @(negedge clk);
+    while (!kst[1] && i < 40) begin
+      kbd_status(kst);
       i = i + 1;
     end
-    if (!kbd.status_reg[1]) fail("the key byte was never delivered");
+    if (!kst[1]) fail("the key byte was never delivered");
+    sweep_armed = 1'b1;
 
     for (d = 0; d < XFER + 2; d = d + 1) begin
       repeat (3 * XFER) @(negedge clk);
       if (!dbg_irr[1]) fail("IRQ1 not latched after several ticks with the byte unread and IF off");
       wait_dip;
       repeat (d) @(negedge clk);
+      in_first_inta = 1'b1;
       inta_cycle(vec_first);
+      in_first_inta = 1'b0;
       inta_cycle(vec);
       if (vec !== 8'h09) begin
         $display("FAIL: acknowledge %0d cycles after the dip read vector %02x, want 09 (the keyboard) @ %0t",
@@ -146,7 +174,8 @@ module tb_pc9821_kbd_pic_dip;
         errors = errors + 1;
       end
       pic_write(16'h0000, 8'h20);
-      if (!kbd.status_reg[1]) fail("the byte was consumed: the sweep needs it unread");
+      kbd_status(kst);
+      if (!kst[1]) fail("the byte was consumed: the sweep needs it unread");
     end
     if (phase_hit !== {XFER{1'b1}}) begin
       $display("FAIL: the acknowledge sweep missed tick phases: %b", phase_hit);

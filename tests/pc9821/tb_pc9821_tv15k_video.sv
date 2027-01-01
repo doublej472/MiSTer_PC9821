@@ -31,9 +31,9 @@ module tb_pc9821_tv15k_video;
   wire ce;
   pc9821_dot_ce #(.SYS_CLOCK_HZ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(1'b0), .ce(ce));
 
-  // gdcmastersync[1] 10 4E 07 25 07 07 90 65: 848 x 440, HFP 80 / HS 64, VFP 7 / VS 8.
-  localparam [9:0] HT = 10'd848, HA = 10'd640, HFP = 10'd80, HSW = 10'd64;
-  localparam [9:0] VT = 10'd440, VA = 10'd400, VFP = 10'd7, VSW = 10'd8;
+  // gdcmastersync[1] 10 4E 07 25 07 07 90 65: 848 x 440, HFP 80 / HS 64, VFP 7 / VS 8 (programmable for non-standard raster checks).
+  reg [9:0] HT = 10'd848, HA = 10'd640, HFP = 10'd80, HSW = 10'd64;
+  reg [9:0] VT = 10'd440, VA = 10'd400, VFP = 10'd7, VSW = 10'd8;
   function automatic [11:0] colour(input [9:0] x, input [9:0] y, input [3:0] fr);
     colour = {x[3:0] ^ y[7:4], y[3:0] ^ x[7:4], fr ^ {x[9:8], y[9:8]}};
   endfunction
@@ -468,6 +468,41 @@ module tb_pc9821_tv15k_video;
     check(n_ev == 0, $sformatf("Switching: no FIFO re-centre or underflow (%0d)", n_ev));
     prog = 1'b0;
     wait_frames(3);
+
+    // ---- V-RTL-21: non-standard 24 kHz rasters (640x448 / 488-line and 420-line) in 15 kHz mode ----
+    // Must keep clean 15 kHz VSYNC spacing (no double VSYNCs / runt fields), intact 240x640 DE lines,
+    // and valid HSYNC line lengths (781..788 px), without corrupting output framing.
+    VT = 10'd488; VA = 10'd448; VFP = 10'd8; VSW = 10'd8;
+    wait_frames(2);
+    measure = 1'b1; il_meas = 1'b1; clear();
+    wait_frames(8);
+    @(posedge vs_out);
+    @(posedge clk_video);
+    measure = 1'b0; il_meas = 1'b0;
+    check(n_fields >= 6 && fr_lo >= 4 * 270 * 781 && fr_hi <= 4 * 290 * 788,
+          $sformatf("V-RTL-21 640x448 (488-line): clean VSYNC spacing, no double VSYNC or runt field (%0d fields, %0d..%0d clks)", n_fields, fr_lo, fr_hi));
+    check(hs_clk_lo >= 4 * 781 && hs_clk_hi <= 4 * 788 && hsw_bad == 0 && vsw_bad == 0 && vs_other == 0 && alt_bad == 0,
+          $sformatf("V-RTL-21 640x448 (488-line): clean HSYNC/VSYNC timing (line %0d..%0d clks, hsw=%0d, vsw=%0d, other=%0d, alt=%0d)", hs_clk_lo, hs_clk_hi, hsw_bad, vsw_bad, vs_other, alt_bad));
+    check(de_bad == 0 && de0_bad == 0,
+          $sformatf("V-RTL-21 640x448 (488-line): intact 240 DE lines x 640 px per field (de_bad=%0d, de0_bad=%0d)", de_bad, de0_bad));
+
+    VT = 10'd420; VA = 10'd400; VFP = 10'd5; VSW = 10'd8;
+    wait_frames(2);
+    measure = 1'b1; il_meas = 1'b1; clear();
+    wait_frames(8);
+    @(posedge vs_out);
+    @(posedge clk_video);
+    measure = 1'b0; il_meas = 1'b0;
+    check(n_fields >= 6 && fr_lo >= 4 * 270 * 781 && fr_hi <= 4 * 290 * 788,
+          $sformatf("V-RTL-21 420-line: clean VSYNC spacing, no runt field (%0d fields, %0d..%0d clks)", n_fields, fr_lo, fr_hi));
+    check(hs_clk_lo >= 4 * 781 && hs_clk_hi <= 4 * 788 && hsw_bad == 0 && vsw_bad == 0 && vs_other == 0 && alt_bad == 0,
+          $sformatf("V-RTL-21 420-line: clean HSYNC/VSYNC timing (line %0d..%0d clks, hsw=%0d, vsw=%0d, other=%0d, alt=%0d)", hs_clk_lo, hs_clk_hi, hsw_bad, vsw_bad, vs_other, alt_bad));
+    check(de_bad == 0 && de0_bad == 0,
+          $sformatf("V-RTL-21 420-line: intact 240 DE lines x 640 px per field (de_bad=%0d, de0_bad=%0d)", de_bad, de0_bad));
+
+    // Restore standard 640x400 / 848x440 before Native return check.
+    VT = 10'd440; VA = 10'd400; VFP = 10'd7; VSW = 10'd8;
+    wait_frames(2);
 
     want15 = 1'b0;
     wait_settled();

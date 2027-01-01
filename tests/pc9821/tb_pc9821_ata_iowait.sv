@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_IOWAIT:
@@ -115,7 +116,7 @@ module tb_pc9821_ata_iowait;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) bus (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) bus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs, opna_cs,
@@ -138,11 +139,12 @@ module tb_pc9821_ata_iowait;
 
   assign device_io_dout = ata_cs ? ata_io_dout : 8'hC3;
 
+  `PC9821_ATA_ADDR_DECODE(ata_dec, device_io_addr)
   pc9821_ata ata (
 
       .clk(clk), .rst_n(!reset),
       .io_rd(device_io_rd && ata_cs), .io_wr(device_io_wr && ata_cs),
-      .io_addr(device_io_addr), .io_din(device_io_din), .io_dout(ata_io_dout),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(device_io_din), .io_dout(ata_io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(ata_capacity),
       .block_read(ata_block_read), .block_write(ata_block_write),
       .block_lba(ata_block_lba),
@@ -235,7 +237,7 @@ module tb_pc9821_ata_iowait;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be = 4'b0;
-      while (bus.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -337,7 +339,7 @@ module tb_pc9821_ata_iowait;
 
     read_byte(16'h074C, status);
     if (status !== 8'h50) fail("the sector did not complete READY|DSC");
-    if (ata.xfer_state !== 3'd0) fail("the READ did not return to X_IDLE");
+    if (ata_dbg_state[4:2] !== 3'd0) fail("the READ did not return to X_IDLE");
     if (ad_reqs != 1) fail("a second block request appeared for a one-sector read");
     if (irq_count != 1) fail("exactly one IRQ edge was expected for the sector");
     if (bad_words != 0) fail("the sector's data was not byte-exact");

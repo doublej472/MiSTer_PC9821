@@ -34,24 +34,24 @@ module tb_pc9821_sdram_gather_map;
   wire        nWE, nRAS, nCAS, nCS, CKE;
   wire        busy;
 
-  sdram_sync_bridge #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0), .GATHER_K(GK)
   ) backend (
-      .clk(clk_sys), .resetn(resetn),
+      .clk(clk_sys), .reset(~resetn), .warm_reset(1'b0),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
-      .valid0(valid0), .ready0(ready0), .wr0(wr0), .addr0(addr0),
-      .din0(din0), .din0_hi(32'd0), .gath0(gath0), .gath0_extra(gath0_extra),
-      .dout0(dout0), .resp_valid0(resp_valid0),
-      .be0(be0), .burst_cnt0(burst0),
-      .valid1(1'b0), .ready1(), .wr1(1'b0), .addr1(27'd0), .din1(32'd0),
-      .dout1(), .resp_valid1(), .be1(4'd0), .burst_cnt1(4'd0),
-      .valid2(1'b0), .ready2(), .wr2(1'b0), .addr2(27'd0), .din2(32'd0),
-      .dout2(), .resp_valid2(), .be2(4'd0), .burst_cnt2(4'd0),
-      .valid3(1'b0), .ready3(), .wr3(1'b0), .addr3(27'd0), .din3(32'd0),
-      .dout3(), .resp_valid3(), .be3(4'd0), .burst_cnt3(4'd0),
-      .SDRAM_DQ(DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQM(SDRAM_DQM), .SDRAM_BA(SDRAM_BA),
-      .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS),
-      .SDRAM_CKE(CKE)
+      .mem0_valid(valid0), .mem0_ready(ready0), .mem0_write(wr0), .mem0_addr(addr0),
+      .mem0_din(din0), .mem0_din_hi(32'd0), .mem0_gath(gath0), .mem0_gath_extra(gath0_extra),
+      .mem0_dout(dout0), .mem0_resp_valid(resp_valid0),
+      .mem0_be(be0), .mem0_burst(burst0),
+      .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+      .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+      .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(27'd0), .mem2_din(32'd0),
+      .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF),
+      .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+      .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
+      .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_dqm(SDRAM_DQM), .sdram_ba(SDRAM_BA),
+      .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS),
+      .sdram_cke(CKE)
   );
 
   sdram_chip_model #(.CAS(CAS), .T_RP(`TB_CHIP_TRP), .T_WR(`TB_CHIP_TWR),

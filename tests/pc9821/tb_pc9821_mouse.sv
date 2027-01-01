@@ -6,7 +6,11 @@
 module tb_pc9821_mouse;
   localparam [31:0] CLK_HZ = 32'd48_000_000;
   localparam integer BASE_PERIOD = CLK_HZ / 120;
+  localparam integer T1_PERIOD   = BASE_PERIOD * 2;
+  localparam integer T2_PERIOD   = BASE_PERIOD * 4;
   localparam integer T3_PERIOD   = BASE_PERIOD * 8;
+  // docs/probes/D3-XE10-MOUI.TXT:31-43: 2 ARTIC ticks (2 / 307200 s ~= 6.51 us) low dip per tick.
+  localparam integer DIP_CYCLES  = CLK_HZ / 153_600;
 
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
@@ -119,7 +123,7 @@ module tb_pc9821_mouse;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1), .SYS_CLOCK_HZ(CLK_HZ)) dut (
+  pc9821_iobus_harness #(.SDIP_WRITES_ENABLED(1), .SYS_CLOCK_HZ(CLK_HZ)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0, cases = 0;
@@ -141,7 +145,6 @@ module tb_pc9821_mouse;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
     end
   endtask
 
@@ -160,7 +163,6 @@ module tb_pc9821_mouse;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
     end
   endtask
 
@@ -195,33 +197,85 @@ module tb_pc9821_mouse;
   integer cyc = 0;
   always @(posedge clk) cyc = cyc + 1;
 
-  task automatic wait_irq(output integer at_cyc);
+  task automatic wait_rise(input integer max_cyc, output integer at_cyc, output bit ok);
+    integer guard;
+    reg prev;
+    begin
+      guard = 0;
+      ok = 1'b0;
+      @(negedge clk);
+      prev = mouse_irq;
+      while (guard < max_cyc) begin
+        @(negedge clk);
+        guard = guard + 1;
+        if (mouse_irq && !prev) begin
+          at_cyc = cyc;
+          ok = 1'b1;
+          guard = max_cyc;
+        end
+        prev = mouse_irq;
+      end
+      if (!ok) at_cyc = cyc;
+    end
+  endtask
+
+  task automatic wait_dip(input integer max_cyc, output integer fall_cyc, output integer rise_cyc, output bit ok);
     integer guard;
     begin
       guard = 0;
-      if (mouse_irq) @(negedge clk);
-      while (!mouse_irq && guard < 4_000_000) begin
+      ok = 1'b0;
+      fall_cyc = -1;
+      rise_cyc = -1;
+      while (mouse_irq && guard < max_cyc) begin
         @(negedge clk);
         guard = guard + 1;
       end
-      at_cyc = cyc;
+      if (mouse_irq) begin
+        ok = 1'b0;
+      end else begin
+        fall_cyc = cyc;
+        while (!mouse_irq && guard < max_cyc) begin
+          @(negedge clk);
+          guard = guard + 1;
+        end
+        if (!mouse_irq) begin
+          ok = 1'b0;
+        end else begin
+          rise_cyc = cyc;
+          ok = 1'b1;
+        end
+      end
     end
   endtask
 
   reg ps2_tog_b = 0;
-  always @(posedge clk) ps2_tog_b <= ps2_mouse[24];
+  reg pkt_seen_d = 0;
   wire pkt_seen = ps2_mouse[24] != ps2_tog_b;
-  wire collide = pkt_seen && (dut.state == pc9821_ports_pkg::S_BYTE) && cpu_write && dut.hit[pc9821_ports_pkg::HX_7FDD];
+  always @(posedge clk) begin
+    ps2_tog_b  <= ps2_mouse[24];
+    pkt_seen_d <= pkt_seen;
+  end
+  // dbg_last_io_stb/wr/addr register the exact byte-commit cycle, so delay pkt_seen by 1 cycle to match.
+  wire collide = pkt_seen_d && dbg_last_io_stb && dbg_last_io_wr && (dbg_last_io_addr == 16'h7FDD);
   always @(posedge clk) if (collide) collision_hits = collision_hits + 1;
 
-  integer k, a, b, p1, p2, p3, p4, p5;
-  integer quiet;
+  integer k, a, b, p1, p2, f1, f2, r1, r2, t_en;
+  integer quiet, low_cnt, rise_cnt;
+  bit     ok_ev;
+  reg     prev_irq;
   reg [7:0] v;
 
   initial begin
     repeat (8) @(negedge clk);
     reset = 0;
     repeat (4) @(negedge clk);
+
+    // docs/probes/D3-XE10-MOUI.TXT:29,31: IRQ13 is low out of reset before first tick.
+    cases = cases + 1;
+    if (mouse_irq !== 1'b0) begin
+      $display("MISMATCH post-reset mouse_irq=%b, expected 0", mouse_irq);
+      errors = errors + 1;
+    end else $display("ok       post-reset mouse_irq = 0");
 
     // ==== 1. power-up read-back (mouseif_reset:317-330) ====================
     rd_is(16'h7FD9, 8'hEF, "power-up 7FD9 = buttons|nibble of latch -1");
@@ -307,46 +361,134 @@ module tb_pc9821_mouse;
     rd_is(16'h7FD9, 8'h4F, "guard read 4: clamped 127, nibble F");
     rd_is(16'h7FD9, 8'h40, "guard expired: the WRAPPED 0x1F0 passes, nibble 0");
 
-    // ==== 6. the periodic IRQ13 (mouseint:131-140) =========================
-    wr(16'hBFDB, 8'h03);
-    wr(16'h7FDF, 8'h09);
-    wr(16'h7FDF, 8'h08);
-    wait_irq(p1);
-    wait_irq(p2);
-    wait_irq(p3);
-    cases = cases + 1;
-    if ((p2 - p1) != T3_PERIOD || (p3 - p2) != T3_PERIOD) begin
-      $display("MISMATCH irq period timing=3: %0d / %0d, expected %0d", p2 - p1, p3 - p2, T3_PERIOD);
-      errors = errors + 1;
-    end else $display("ok       irq period at timing 3 = %0d clk", p3 - p2);
+    // ==== 6. Xe10 IRQ13: free-running timer, level with 2-ARTIC-tick dips ==
+    // docs/probes/D3-XE10-MOUI.TXT:29-47: low out of reset, free-running phase,
+    // high level with ~6.51 us (2 ARTIC ticks) low dip at each tick, holds high
+    // across disable, 0x7FD9 read does not clear IRQ13, 4 rates at 0xBFDB.
     wr(16'hBFDB, 8'h00);
-    wait_irq(p4);
-    wait_irq(p5);
-    cases = cases + 1;
-    if ((p4 - p3) != T3_PERIOD || (p5 - p4) != BASE_PERIOD) begin
-      $display("MISMATCH irq period timing 3->0: %0d / %0d, expected %0d / %0d",
-               p4 - p3, p5 - p4, T3_PERIOD, BASE_PERIOD);
-      errors = errors + 1;
-    end else $display("ok       irq period at timing 0 = %0d clk", p5 - p4);
     wr(16'h7FDF, 8'h09);
+    // Advance 1.5 free-running 120 Hz periods while disabled so any stale arm has expired;
+    // IRQ13 must remain low before the first enabled tick.
+    cases = cases + 1;
     quiet = 0;
-    repeat (4 * BASE_PERIOD) begin
+    repeat (BASE_PERIOD + BASE_PERIOD / 2) begin
       @(negedge clk);
-      if (mouse_irq) quiet = quiet + 1;
+      if (mouse_irq !== 1'b0) quiet = quiet + 1;
+    end
+    if (quiet != 0) begin
+      $display("MISMATCH pre-first-tick irq: high for %0d cycles while INT# disabled", quiet);
+      errors = errors + 1;
+    end else $display("ok       pre-first-tick irq stayed 0 while INT# disabled");
+
+    // 6a. Free-running phase: enabling mid-period produces first rise at remaining phase,
+    //     not a full BASE_PERIOD after enable (D3-XE10-MOUI.TXT:31 e=1074 < 2560).
+    wr(16'h7FDF, 8'h08);
+    t_en = cyc;
+    wait_rise(BASE_PERIOD + DIP_CYCLES + 1000, p1, ok_ev);
+    cases = cases + 1;
+    if (!ok_ev || (p1 - t_en) >= (BASE_PERIOD - BASE_PERIOD / 4)) begin
+      $display("MISMATCH free-running first rise: ok=%b dt=%0d (want < %0d, full period %0d)",
+               ok_ev, p1 - t_en, BASE_PERIOD - BASE_PERIOD / 4, BASE_PERIOD);
+      errors = errors + 1;
+    end else $display("ok       free-running first rise dt=%0d clk (< %0d)", p1 - t_en, BASE_PERIOD);
+
+    // 6b. High level between ticks + exact DIP_CYCLES low dip + exact BASE_PERIOD.
+    wait_dip(BASE_PERIOD + 1000, f1, p2, ok_ev);
+    cases = cases + 1;
+    if (!ok_ev || (f1 - p1) != (BASE_PERIOD - DIP_CYCLES) || (p2 - f1) != DIP_CYCLES || (p2 - p1) != BASE_PERIOD) begin
+      $display("MISMATCH timing=0 level/dip: ok=%b high=%0d (want %0d), dip=%0d (want %0d), period=%0d (want %0d)",
+               ok_ev, f1 - p1, BASE_PERIOD - DIP_CYCLES, p2 - f1, DIP_CYCLES, p2 - p1, BASE_PERIOD);
+      errors = errors + 1;
+    end else $display("ok       timing=0 high=%0d dip=%0d period=%0d clk", f1 - p1, p2 - f1, p2 - p1);
+
+    // 6c. 0x7FD9 read does NOT clear IRQ13 (D3-XE10-MOUI.TXT:47 RD a=B0 b=B0 c=B0).
+    rd1(16'h7FD9, v);
+    cases = cases + 1;
+    if (mouse_irq !== 1'b1) begin
+      $display("MISMATCH 0x7FD9 read lowered mouse_irq (got %b, want 1)", mouse_irq);
+      errors = errors + 1;
+    end else $display("ok       0x7FD9 read leaves mouse_irq high");
+
+    // 6d. Level stays high across disable (ctl[4]=1) with no dips, while timer keeps free-running
+    //     (D3-XE10-MOUI.TXT:33 l0=20 across 20 ms disable, then random-phase dip).
+    wr(16'h7FDF, 8'h09);
+    low_cnt = 0;
+    repeat (2 * BASE_PERIOD + BASE_PERIOD / 3) begin
+      @(negedge clk);
+      if (mouse_irq !== 1'b1) low_cnt = low_cnt + 1;
     end
     cases = cases + 1;
-    if (quiet != 0) begin
-      $display("MISMATCH irq masked: %0d pulses while INT# is set", quiet);
+    if (low_cnt != 0) begin
+      $display("MISMATCH irq during disable: dropped low %0d cycles (want steady high)", low_cnt);
       errors = errors + 1;
-    end else $display("ok       no irq while INT# is masked");
+    end else $display("ok       irq held high across 2.33-period disable");
+
     wr(16'h7FDF, 8'h08);
-    wait_irq(p1);
-    wait_irq(p2);
+    t_en = cyc;
+    wait_dip(BASE_PERIOD + 1000, f1, r1, ok_ev);
     cases = cases + 1;
-    if ((p2 - p1) != BASE_PERIOD) begin
-      $display("MISMATCH irq period after re-enable: %0d, expected %0d", p2 - p1, BASE_PERIOD);
+    if (!ok_ev || (r1 - t_en) >= (BASE_PERIOD - BASE_PERIOD / 5) || (r1 - f1) != DIP_CYCLES) begin
+      $display("MISMATCH re-enable free-running dip: ok=%b dt=%0d (want < %0d), dip=%0d (want %0d)",
+               ok_ev, r1 - t_en, BASE_PERIOD - BASE_PERIOD / 5, r1 - f1, DIP_CYCLES);
       errors = errors + 1;
-    end else $display("ok       irq resumed at timing 0 = %0d clk", p2 - p1);
+    end else $display("ok       re-enable free-running dip dt=%0d dip=%0d clk", r1 - t_en, r1 - f1);
+
+    // 6e. All four 0xBFDB rates: timing=1 (60 Hz), timing=2 (30 Hz), timing=3 (15 Hz)
+    //     (timing=0 120 Hz already verified in 6b).
+    wr(16'hBFDB, 8'h01);
+    wait_dip(T1_PERIOD + 1000, f1, r1, ok_ev);
+    wait_dip(T1_PERIOD + 1000, f2, r2, ok_ev);
+    cases = cases + 1;
+    if (!ok_ev || (r2 - r1) != T1_PERIOD || (r2 - f2) != DIP_CYCLES) begin
+      $display("MISMATCH timing=1 (60 Hz): ok=%b period=%0d (want %0d), dip=%0d (want %0d)",
+               ok_ev, r2 - r1, T1_PERIOD, r2 - f2, DIP_CYCLES);
+      errors = errors + 1;
+    end else $display("ok       timing=1 (60 Hz) period=%0d dip=%0d clk", r2 - r1, r2 - f2);
+
+    wr(16'hBFDB, 8'h02);
+    wait_dip(T2_PERIOD + 1000, f1, r1, ok_ev);
+    wait_dip(T2_PERIOD + 1000, f2, r2, ok_ev);
+    cases = cases + 1;
+    if (!ok_ev || (r2 - r1) != T2_PERIOD || (r2 - f2) != DIP_CYCLES) begin
+      $display("MISMATCH timing=2 (30 Hz): ok=%b period=%0d (want %0d), dip=%0d (want %0d)",
+               ok_ev, r2 - r1, T2_PERIOD, r2 - f2, DIP_CYCLES);
+      errors = errors + 1;
+    end else $display("ok       timing=2 (30 Hz) period=%0d dip=%0d clk", r2 - r1, r2 - f2);
+
+    wr(16'hBFDB, 8'h03);
+    wait_dip(T3_PERIOD + 1000, f1, r1, ok_ev);
+    wait_dip(T3_PERIOD + 1000, f2, r2, ok_ev);
+    cases = cases + 1;
+    if (!ok_ev || (r2 - r1) != T3_PERIOD || (r2 - f2) != DIP_CYCLES) begin
+      $display("MISMATCH timing=3 (15 Hz): ok=%b period=%0d (want %0d), dip=%0d (want %0d)",
+               ok_ev, r2 - r1, T3_PERIOD, r2 - f2, DIP_CYCLES);
+      errors = errors + 1;
+    end else $display("ok       timing=3 (15 Hz) period=%0d dip=%0d clk", r2 - r1, r2 - f2);
+
+    // 6f. Disabling INT# mid-dip produces no spurious rising edge while disabled.
+    wr(16'hBFDB, 8'h00);
+    while (mouse_irq) @(negedge clk);
+    wr(16'h7FDF, 8'h09);
+    rise_cnt = 0;
+    @(negedge clk);
+    prev_irq = mouse_irq;
+    repeat (2 * BASE_PERIOD) begin
+      @(negedge clk);
+      if (mouse_irq && !prev_irq) rise_cnt = rise_cnt + 1;
+      prev_irq = mouse_irq;
+    end
+    cases = cases + 1;
+    if (rise_cnt != 0) begin
+      $display("MISMATCH mid-dip disable produced %0d rising edge(s) while disabled", rise_cnt);
+      errors = errors + 1;
+    end else $display("ok       mid-dip disable produced 0 rising edges while disabled");
+    wr(16'h7FDF, 8'h08);
+    wait_rise(BASE_PERIOD + DIP_CYCLES + 1000, p1, ok_ev);
+    cases = cases + 1;
+    if (!ok_ev || mouse_irq !== 1'b1) begin
+      $display("MISMATCH post-mid-dip re-enable did not recover high level (ok=%b irq=%b)", ok_ev, mouse_irq);
+      errors = errors + 1;
+    end else $display("ok       post-mid-dip re-enable recovered high level");
     wr(16'h7FDF, 8'h09);
 
     // ==== 7. the packet/latch coincidence (R4 merge) =======================
@@ -420,7 +562,7 @@ module tb_pc9821_mouse;
   end
 
   initial begin
-    #400_000_000;
+    #800_000_000;
     $fatal(1, "TB_PC9821_MOUSE: TIMEOUT");
   end
 

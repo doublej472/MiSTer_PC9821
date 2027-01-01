@@ -23,8 +23,8 @@ file browser lists it:
 - Rename `.2hd` and other raw floppy images to `.hdm`.
 - Rename `.fdi` to `.hdm`. MiSTer treats `.fdi` as a ZX Spectrum disk and the drive stays empty.
 - [Convert](#converting-floppy-images) a Virtual98 `.fdd`, which is not a raw image.
-- Ignore `.hdi` files listed under **Mount FDD1** and **Mount FDD2**. They are hard disks and leave the
-  floppy drive empty.
+- Ignore `.hdi` and `.hdd` files listed under **Mount FDD1** and **Mount FDD2**. They are hard disks and
+  leave the floppy drive empty.
 
 Mounting or ejecting a hard disk restarts the machine. For HDD2 this happens only while **IDE bank 1** is
 `HDD2`. Floppies and CDs can be changed while it runs.
@@ -106,8 +106,11 @@ connector: [**IDE bank 1**](#a-second-hard-disk) decides which one works.
 
 ## Converting images
 
-The converters need a computer with Python 3 and a copy of this repository. Run them from the repository's
-folder, then copy the result to the SD card. They never change the original file.
+Convert disk and CD images directly in your browser with the
+[web disk image converter](https://pc98.doublej472.com/convert.html) (everything runs locally in the
+page; files are not uploaded), or on a computer with Python 3 and a copy of this repository. Run the
+Python tools from the repository's folder, then copy the result to the SD card. They never change
+the original file.
 
 ### Converting CD images
 
@@ -202,7 +205,7 @@ A name ending in `.hdi` writes an HDI, which holds at most 4112 MB. The new disk
 
 A second hard disk takes the place of the CD-ROM drive:
 
-1. Choose **Mount HDD2** and pick the image. It needs the same format and layout as the first.
+1. Choose **Mount HDD2** and pick the image. Each hard-disk unit is probed independently (raw, HDI or fixed VHD); only the 8-head, 17-sector layout is required.
 2. Set **IDE bank 1** to `HDD2`. The machine restarts.
 
 DOS gives its partitions the letters after the first disk's. To use CDs again, set **IDE bank 1** back to

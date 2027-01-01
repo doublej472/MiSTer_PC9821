@@ -16,12 +16,12 @@ module tb_pc9821_mpu_probe;
   `include "mputest_bytes.svh"
 
   // ==== DUT ====
-  reg [31:2] cpu_addr = 30'd0;
-  reg [3:0]  cpu_be = 4'd0;
-  reg        cpu_write = 1'b0;
-  reg [31:0] cpu_din = 32'd0;
-  reg        valid_on = 1'b0;
-  wire       mpu_line;
+  reg         ioctl_download = 1'b0;
+  reg         ioctl_wr = 1'b0;
+  reg  [26:0] ioctl_addr = 27'd0;
+  reg  [15:0] ioctl_dout = 16'd0;
+  wire        ioctl_wait;
+  wire        mpu_line;
 
   pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b1)) dut (
@@ -32,31 +32,21 @@ module tb_pc9821_mpu_probe;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0), .img_buff_addr(13'd0),
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(1'b1), .mpu_uart_tx(mpu_line));
-
-  initial begin
-    force dut.memory.loader.cpu_run = 1'b1;
-    force dut.z_inta = 1'b0;
-    force dut.z_io = 1'b1;
-    force dut.z_valid = valid_on;
-    force dut.z_addr = cpu_addr;
-    force dut.z_be = cpu_be;
-    force dut.z_write = cpu_write;
-    force dut.z_dout = cpu_din;
-  end
 
   reg  [7:0]  stream [0:1023];
   integer     stream_len = 0;
   integer     k;
   reg  [7:0]  rx_byte;
   initial begin : rx_loop
-    wait (!reset);
+    wait (z486_bfm_pkg::obs_reset_n[0] === 1'b1);
     repeat (2) @(posedge clk_sys);
     forever begin
       while (mpu_line !== 1'b0) @(posedge clk_sys);
@@ -82,27 +72,56 @@ module tb_pc9821_mpu_probe;
     end
   endtask
 
-  task automatic io_byte(input [15:0] port, input bit wr, input [7:0] wdata, output [7:0] rdata);
+  task automatic load_pack_and_wait_cpu();
     integer waited;
-    reg [31:0] got;
     begin
       @(negedge clk_sys);
-      cpu_addr = {16'd0, port[15:2]};
-      cpu_be = 4'b0001 << port[1:0];
-      cpu_write = wr;
-      cpu_din = 32'd0;
-      cpu_din[{port[1:0], 3'b000} +: 8] = wdata;
-      valid_on = 1'b1;
+      ioctl_download = 1'b1;
+      repeat (4) @(negedge clk_sys);
+      while (ioctl_wait) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      ioctl_download = 1'b0;
       waited = 0;
-      while (!dut.io_cpu_ready) begin
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_MPU_PROBE: FAIL - CPU never left reset after pack load");
+      end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
+  task automatic io_byte(input [15:0] port, input bit wr, input [7:0] wdata, output [7:0] rdata);
+    logic prev_rsp;
+    integer waited;
+    reg [31:0] got, din_w;
+    begin
+      din_w = 32'd0;
+      din_w[{port[1:0], 3'b000} +: 8] = wdata;
+      @(negedge clk_sys);
+      prev_rsp = z486_bfm_pkg::rsp_tog[0];
+      z486_bfm_pkg::req_io[0]    = 1'b1;
+      z486_bfm_pkg::req_write[0] = wr;
+      z486_bfm_pkg::req_line[0]  = 1'b0;
+      z486_bfm_pkg::req_addr[0]  = {16'd0, port[15:2]};
+      z486_bfm_pkg::req_be[0]    = 4'b0001 << port[1:0];
+      z486_bfm_pkg::req_burst[0] = 8'd1;
+      z486_bfm_pkg::req_wdata[0] = din_w;
+      z486_bfm_pkg::req_tog[0]   = ~z486_bfm_pkg::req_tog[0];
+      waited = 0;
+      while (z486_bfm_pkg::rsp_tog[0] === prev_rsp) begin
         @(negedge clk_sys);
         waited = waited + 1;
         if (waited > 5000) $fatal(1, "TB_PC9821_MPU_PROBE: FAIL - an I/O access to %04x never completed", port);
       end
-      got = dut.io_cpu_dout;
+      got = z486_bfm_pkg::rsp_rdata[0];
       rdata = got[{port[1:0], 3'b000} +: 8];
-      @(negedge clk_sys);
-      valid_on = 1'b0; cpu_be = 4'd0; cpu_write = 1'b0;
       repeat (4) @(negedge clk_sys);
     end
   endtask
@@ -177,7 +196,7 @@ module tb_pc9821_mpu_probe;
   initial begin
     repeat (8) @(negedge clk_sys);
     reset = 0;
-    repeat (200) @(negedge clk_sys);
+    load_pack_and_wait_cpu();
 
     pc = 0;
     while (pc < MPUTEST_OPS_N && MPUTEST_OPS[pc] != 8'h00) begin

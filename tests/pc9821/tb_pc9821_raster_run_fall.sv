@@ -35,9 +35,11 @@ module tb_pc9821_raster_run_fall;
   reg  [7:0] io_addr = 8'h60, io_din = 0;
   wire [7:0] io_dout;
   wire hs_out, vs_out, de_out;
+  wire [9:0] hdot, vline;
   pc9821_crtc crtc (
     .clk_sys(clk_sys), .rst_n_sys(!(rst_q || !cpu_run_crtc)), .rst_n_vid(!reseed_cnt), .pixel_ce(pixel_ce),
     .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
+    .o_hdot(hdot), .o_vline(vline),
     .o_frame_end(wrap), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
   );
 
@@ -46,10 +48,10 @@ module tb_pc9821_raster_run_fall;
   reg cpu_run_ld_seen = 1'b0;
   integer lim_h = 848, lim_v = 550;
   always @(posedge clk_sys) if (!platform && cpu_run_ld_seen) begin
-    if (integer'(crtc.hdot) >= lim_h || integer'(crtc.vline) >= lim_v) begin
+    if (integer'(hdot) >= lim_h || integer'(vline) >= lim_v) begin
       if (errors < 8)
         $display("FAIL: the counter left the %0d x %0d raster: hdot %0d vline %0d @ %0t",
-                 lim_h, lim_v, crtc.hdot, crtc.vline, $time);
+                 lim_h, lim_v, hdot, vline, $time);
       errors = errors + 1;
     end
   end
@@ -62,8 +64,8 @@ module tb_pc9821_raster_run_fall;
     if (wrap && !wrap_q) begin
       fe_len = cyc - fe_at;
       fe_at = cyc;
-      fe_v = integer'(crtc.vline);
-      fe_h = integer'(crtc.hdot);
+      fe_v = integer'(vline);
+      fe_h = integer'(hdot);
       fe_n = fe_n + 1;
     end
   end
@@ -105,7 +107,7 @@ module tb_pc9821_raster_run_fall;
       write_sync;
       repeat (3 * FRAME_CLK) @(posedge clk_sys);
       @(posedge clk_sys);
-      while (!(integer'(crtc.vline) == fall_line && integer'(crtc.hdot) == 300)) @(posedge clk_sys);
+      while (!(integer'(vline) == fall_line && integer'(hdot) == 300)) @(posedge clk_sys);
       n0 = fe_n;
       cpu_run_ld = 1'b0;
       while (fe_n == n0) @(posedge clk_sys);

@@ -1,6 +1,61 @@
-// Translates a CPU address into a device window or a firmware-pack address. Table: docs/dev/pc9821-port-status.md,
-// "Memory map and firmware pack".
+// Translates a CPU address into a device window or a firmware-pack address
+// (pack layout: tools/images/pack_layout.py).
+//
+// Port-group contract:
+// 1. Clock/Reset: purely combinational (no clock or reset); every output reflects
+//    the current cycle's inputs.
+// 2. Handshake: combinational pass-through between cpu_* and mem_* valid/ready/resp.
+//    Locally accepted out-of-range reads and blocked ROM writes assert cpu_ready=1
+//    and suppress mem_valid; single-beat local reads assert cpu_resp_valid=1
+//    combinationally with cpu_dout=32'hFFFF_FFFF.
+// 3. Caller obligations & mode asymmetry:
+//    - Caller MUST mask device windows (gvram_window, pegc_reg_win, pegc_nc,
+//      e_plane_nc) before asserting cpu_valid (or gate mem_valid externally).
+//    - Caller MUST synthesize 4-beat open-bus line fills externally (local_accept
+//      suppresses cpu_resp_valid when cpu_line_read=1).
+//    - Caller MUST override cpu_ready when absent_area or ems_open_bus (ems_unmapped)
+//      is high, because mem_valid is suppressed while cpu_ready still follows mem_ready.
+//    - Writes to ROM windows and ungated firmware shadow are dropped locally
+//      (cpu_ready=1, mem_valid=0, cpu_resp_valid=0).
+//    - Xe10 memory-hole, option-ROM, shadow, and Window-0 map rules:
+//      - `0xE0000-0xE7FFF` is open bus (`e_plane_nc`) in digital 8-colour mode (`!mode2_16color && !pegc_256`;
+//        `docs/probes/DMAROUTE-XE10.TXT`, `docs/probes/VRAM2.TXT`).
+//      - `0xC0000-0xD7FFF` is open bus (`absent_area`) except `0xCC000-0xCFFFF` (`SOUND.ROM` / Speak Board ROM;
+//        `docs/probes/KIT13-XE10-SHADOW.TXT`).
+//      - `0xD8000-0xDBFFF`: with `ide_rom_enable == 0` (`0x053D` bit 4 clear), `0xD8000-0xD9FFF` is open bus
+//        (`docs/probes/LNX-XE10-D8RAM.TXT`); with `ide_rom_enable == 1`, `d8_bank[0] == 1` (`0x063C[1:0] = 1/3`)
+//        maps `BANK0.BIN` 16 KiB halves across `0xD8000-0xDBFFF` (`docs/probes/D8BANK-XE10.TXT`), while
+//        `d8_bank[0] == 0` exposes IDE ROM at `0xD8000-0xD9FFF` and IDE work RAM at `0xDA000-0xDBFFF` gated by
+//        `ide_ram_gate` (`0x1E8E`; `docs/probes/SHADOWW.TXT`). `0xDC000-0xDFFFF` is open bus in both gate states
+//        (`docs/probes/SHADOW.TXT`, `docs/probes/XE10CFG-XE10-CFGWR.TXT`).
+//      - Top-window firmware shadow reads (`fw_shadow_read`) apply only in `top_bank == 9` (top BIOS bank) with
+//        `top_shadow_en` (`0x043F = 0x8x`), `bios_ram_gate` (`0x053D` bit 1), and `fw_shadow_dirty` set
+//        (`docs/probes/SHADOWW.TXT`).
+//      - Window 0 (`0x80000-0x9FFFF`): pages `0x00..0x07` are an open-bus hole (`docs/probes/KIT2-XE10-RISKY-461.TXT`,
+//        `docs/probes/RISKY-XE10-461X.TXT`), `0x0A` is plain RAM suppressing VRAM decode (`docs/probes/DMAROUTE-XE10.TXT`,
+//        `docs/probes/WIN.TXT`), and other pages alias `(win0_sel & 0xFE) << 16` (`docs/probes/DMAROUTE-XE10.TXT`,
+//        `docs/probes/RISKY-XE10-461X.TXT`).
+// 4. Packing & valid ranges/alignments:
+//    - top_bank: 0..9 (TOP_BANK_MAX; qemu-pc98 bank enum: 0=PCI, 1=APIC, 2=BASIC,
+//      3=IDE ROM, 4=ITF, 5..7=main BIOS, 8=ITF alias, 9=top BIOS).
+//    - d8_bank: [0]=1 selects BANK0.BIN alt window at 0xD8000-0xDBFFF (when
+//      ide_rom_enable=1); [1] selects the upper/lower 16 KiB half.
+//    - ems_state: 0..2 (EMS_STATE_MAX; 0=identity/GVRAM, 1=RAM page, 2=unmapped).
+//    - win0_sel / win0_sel_moved: 8-bit 64 KiB page selector for 0x80000-0x9FFFF
+//      (win0_sel_moved = win0_sel != 8'h08; 0x00..0x07=hole, 0x0A=RAM, else
+//      (win0_sel & 0xFE) << 16).
+//    - peg_window: 1 when access targets the 512 KiB PEGC linear aperture.
+//    - cpu_addr / cpu_addr_raw / xl_low20 / xl_peg: cpu_addr_raw is pre-translation,
+//      cpu_addr is post-mirror; xl_low20 and xl_peg are mutually exclusive; when
+//      cpu_valid && xl_low20, cpu_addr[31:20] MUST be 0.
+//    - ems_page_base: low 20 bits MUST be 20'h48000 (EMS_PAGE_LO_REQ) whenever
+//      ems_state==1 or non-zero (lo_ems_page hardcodes +0x48000).
+//    - pack_base: 1 MiB aligned ([19:0]==0).
+//    - peg_base: 512 KiB aligned ([18:0]==0).
+//    - fw_shadow_base: [19:0] <= 20'hF8000 (FW_SHADOW_LO_MAX, no carry into [31:20]).
+//    - guest_ram_bytes: nonzero MiB multiple ([19:0]==0, [31:20]!=0).
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_memory_map (
@@ -12,7 +67,7 @@ module pc9821_memory_map (
     input wire top_shadow_en,
     input wire fw_shadow_dirty,
     input wire [31:0] fw_shadow_base,
-    // 0 = identity, 1 = the RAM page, 2 = unmapped (port 0x043F, pc9821_iobus).
+    // 0 = identity, 1 = the RAM page, 2 = unmapped (port 0x043F).
     input wire [1:0]  ems_state,
     /* verilator lint_off UNUSEDSIGNAL */
     input wire [31:0] ems_page_base,
@@ -120,11 +175,14 @@ module pc9821_memory_map (
   wire [DV_W-1:0] dv_peg = region_dec({8'd0, cpu_addr_raw[23:13]});
   // Page 0x0A is plain RAM (docs/probes/DMAROUTE-XE10.TXT cases W1/W2, WIN.TXT).
   wire            win0_ram_page = (win0_sel == 8'h0A);
-  // Pages below 8 are open bus (docs/probes/KIT2-XE10-RISKY-461.TXT:5-15). Pages above 0x09 are unmeasured.
+  // Pages 00-07 are open bus (docs/probes/KIT2-XE10-RISKY-461.TXT:5-15, docs/probes/RISKY-XE10-461X.TXT:4-11);
+  // 0A is RAM of its own; 10, 20 and 7E alias (page & FE) << 16 (RISKY-XE10-461X.TXT:14-25).
   wire            win0_hole_page = (win0_sel[7:3] == 5'd0);
+  localparam [DV_W-1:0] DV_MASK_WIN0_RAM  = 17'h00074; // clear A8000-BFFFF window hits (bits 6,5,4,2)
+  localparam [DV_W-1:0] DV_MASK_WIN0_HOLE = 17'h00100; // set bit 8 (ide_worktail -> absent_area) for pages 00..07
   wire [DV_W-1:0] dv_mv_dec = region_dec({7'd0, win0_hi, cpu_addr_raw[15:13]});
-  wire [DV_W-1:0] dv_mv  = win0_ram_page  ? (dv_mv_dec & ~17'h00074) :
-                           win0_hole_page ? (dv_mv_dec | 17'h00100)  : dv_mv_dec;
+  wire [DV_W-1:0] dv_mv  = win0_ram_page  ? (dv_mv_dec & ~DV_MASK_WIN0_RAM)  :
+                           win0_hole_page ? (dv_mv_dec |  DV_MASK_WIN0_HOLE) : dv_mv_dec;
   wire [DV_W-1:0] dv     = win0_moved ? dv_mv : xl_low20 ? dv_l20 : xl_peg ? dv_peg : dv_raw;
 
   // 0x063C bits 1-0 = 1/3 show halves of BANK0.BIN at D8000 (docs/probes/D8BANK-XE10.TXT); INT 1Fh AH=CEh uses 1
@@ -252,9 +310,10 @@ module pc9821_memory_map (
                           (cpu_valid && local_accept && !cpu_write && !cpu_line_read);
 
 
-  localparam [3:0] TOP_BANK_MAX  = 4'd9;   // qemu-pc98 bank enum 0-9
-  localparam [1:0] EMS_STATE_MAX = 2'd2;   // 0x043F nibble 0x2: unmapped
+  localparam [3:0]  TOP_BANK_MAX     = 4'd9;     // qemu-pc98 bank enum 0-9
+  localparam [1:0]  EMS_STATE_MAX    = 2'd2;     // 0x043F nibble 0x2: unmapped
   localparam [19:0] FW_SHADOW_LO_MAX = 20'hF8000;
+  localparam [19:0] EMS_PAGE_LO_REQ  = 20'h48000; // lo_ems_page hardcodes +0x48000
 
   // synthesis translate_off
   always @* begin
@@ -268,6 +327,16 @@ module pc9821_memory_map (
       $fatal(1, "pc9821_memory_map: guest_ram_bytes %08x is not a nonzero MiB multiple", guest_ram_bytes);
     if (fw_shadow_base[19:0] > FW_SHADOW_LO_MAX)
       $fatal(1, "pc9821_memory_map: fw_shadow_base low bits %05x above %05x", fw_shadow_base[19:0], FW_SHADOW_LO_MAX);
+    if ((ems_page_base != 32'd0 || ems_state == 2'd1) && (ems_page_base[19:0] != EMS_PAGE_LO_REQ))
+      $fatal(1, "pc9821_memory_map: ems_page_base %08x low 20 bits must be %05x", ems_page_base, EMS_PAGE_LO_REQ);
+    if (pack_base[19:0] != 20'd0)
+      $fatal(1, "pc9821_memory_map: pack_base %08x is not 1 MiB aligned", pack_base);
+    if (peg_base[18:0] != 19'd0)
+      $fatal(1, "pc9821_memory_map: peg_base %08x is not 512 KiB aligned", peg_base);
+    if (cpu_valid && xl_low20 && xl_peg)
+      $fatal(1, "pc9821_memory_map: xl_low20 and xl_peg asserted together");
+    if (cpu_valid && xl_low20 && (cpu_addr[31:20] != 12'd0))
+      $fatal(1, "pc9821_memory_map: xl_low20 set with non-zero cpu_addr[31:20] (%08x)", cpu_addr);
   end
   // synthesis translate_on
 

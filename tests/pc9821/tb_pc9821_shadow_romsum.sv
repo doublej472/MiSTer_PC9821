@@ -18,7 +18,7 @@ module tb_pc9821_shadow_romsum;
   reg [7:0]  win0_sel = 8'h08;
   reg [31:0] pack_base = 32'h0000_0000;
   reg [31:0] guest_ram_bytes = 32'h0100_0000;
-  wire [31:0] FW_SHADOW_BASE = dut.fw_shadow_base;
+  localparam [31:0] FW_SHADOW_BASE = 32'h0010_0000 + {5'd0, sdram_pkg::SDRAM_SHADOW_ABOVE_PACK};
 
   reg         ioctl_download = 0, ioctl_wr = 0;
   reg  [15:0] ioctl_index = 0;
@@ -71,7 +71,7 @@ module tb_pc9821_shadow_romsum;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
-      .clk(clk), .reset(reset), .top_bank(top_bank),
+      .clk(clk), .reset(reset), .cpu_reset_n(1'b1), .cpu_mem_busy(), .top_bank(top_bank),
       .ems_state(ems_state), .ide_rom_enable(ide_rom_enable), .d8_bank(2'b00), .ide_ram_gate(1'b1),
       .bios_ram_gate(bios_ram_gate), .top_shadow_en(top_shadow_en), .soft_reboot(soft_reboot),
       .win0_sel(win0_sel), .win0_sel_moved(win0_sel != 8'h08), .sys16m_en(1'b0),
@@ -101,9 +101,8 @@ module tb_pc9821_shadow_romsum;
       .cg_win_dout(8'h00), .cg_win_din(cg_win_din), .cg_win_we(),
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
-      .fmem_addr(fmem_addr), .fmem_din(fmem_din), .fmem_valid(fmem_valid),
-      .fmem_write(fmem_write), .fmem_be(fmem_be),
-      .fmem_burstcount(fmem_burstcount), .fmem_ready(fmem_ready),
+      .fmem_addr(fmem_addr), .fmem_valid(fmem_valid),
+      .fmem_burst(fmem_burstcount), .fmem_ready(fmem_ready),
       .fmem_dout(fmem_dout), .fmem_resp_valid(fmem_resp_valid),
       .mem_addr(mem_addr), .mem_din(mem_din), .mem_din_hi(mem_din_hi), .mem_gath(mem_gath), .mem_gath_extra(mem_gath_extra), .sdram_size(2'd2),
       .mem_dout(mem_dout),

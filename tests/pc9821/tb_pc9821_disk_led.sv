@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DISK_LED: The access lamp (pc9821_disk_led's led_disk, MiSTer LED_DISK, the lamp the I/O board shows) lights on the drives' DATA TRANSFERS with their images and on nothing else, as ao486 drives its lamps from the HPS block requests alone (ao486.sv `led hdd_led(clk_sys, |mgmt_req[5:0], LED_DISK[0]);`): with the REAL pc9821_ata (a mounted disk behind a block-engine model), the REAL pc9821_atapi (a mounted ISO behind an hps_io slot model) and the REAL pc9821_fdc (unit 0 with media, a DMA model), both lamps stay dark through a status-poll storm, IDENTIFY DEVICE and CHECK POWER MODE on the disk, TEST UNIT READY, GET EVENT STATUS NOTIFICATION, INQUIRY and REQUEST SENSE (the last two with a data phase) on the CD drive and SENSE DRIVE STATUS and SENSE INTERRUPT STATUS on the floppy controller; led_disk is lit in every cycle a two-sector READ SECTORS has a block request out at the engine, a CD READ(10) has its sector request out at the host, and a floppy READ DATA runs from its last parameter byte to its result interrupt, and goes out 50 ms of clk after the last of these ends (a second READ SECTORS inside the hold restarts it); the floppy lamp (led_fdd, MiSTer LED_USER) lights for the floppy READ DATA alone, with the same hold.
@@ -41,10 +42,18 @@ module tb_pc9821_disk_led;
   reg  [15:0] sd_buff_dout = 0;
 
   // ==== DUT ====
+  wire ide_bank1_sel, ide_b2_sel;
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
+  `PC9821_ATAPI_ADDR_DECODE(cd_dec, io_addr)
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_ata ata (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(ata_dout),
+      .io_rd(io_rd), .io_wr(io_wr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg),
+      .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr),
+      .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
+      .io_din(io_din), .io_dout(ata_dout),
+      .ide_bank1_sel(ide_bank1_sel), .ide_b2_sel(ide_b2_sel),
       .mounted(1'b1), .readonly(1'b0), .capacity(32'd1000),
       .mounted1(1'b0), .readonly1(1'b0), .capacity1(32'd0),
       .block_read(block_read), .block_write(block_write), .block_lba(block_lba),
@@ -58,7 +67,11 @@ module tb_pc9821_disk_led;
 
   pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b0), .LOG_EN(1'b0)) cd (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
+      .io_rd(io_rd), .io_wr(io_wr),
+      .tf_sel(cd_dec_tf_sel), .tf_reg(cd_dec_tf_reg),
+      .ctl_sel(cd_dec_ctl_sel), .ctl_addr(cd_dec_ctl_addr),
+      .bank1_in(ide_bank1_sel), .bank_b2_in(ide_b2_sel),
+      .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq), .xfer(cd_xfer),
       .img_mounted(img_mounted), .img_size(img_size),
       .sd_lba(sd_lba), .sd_blk_cnt(sd_blk_cnt), .sd_rd(sd_rd), .sd_ack(sd_ack),
@@ -82,7 +95,7 @@ module tb_pc9821_disk_led;
   reg [15:0] m_ptr = 0;
   pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(!rst_n), .cs(f_cs), .addr({1'b0, f_addr}),
-      .wr(f_wr), .rd(f_rd), .din(f_din), .dout(f_dout), .irq(f_irq), .res_done(),
+      .wr(f_wr), .rd(f_rd), .din(f_din), .dout(f_dout), .irq(f_irq),
       .win_2dd(1'b0), .strap_2hd(),
       .media_present(4'b0001), .writeprotect(4'b0001), .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(media_req), .media_req_hdr(), .media_unit(),

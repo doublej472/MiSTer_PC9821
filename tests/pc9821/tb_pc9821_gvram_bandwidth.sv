@@ -107,38 +107,46 @@ module tb_pc9821_gvram_bandwidth;
 
   integer i, no_load_worst, loaded_worst, no_load_misses, loaded_misses, loaded_min_cols;
 
-  integer   scan_cols = 0;
-  integer   line_swaps = 0, line_holds = 0, guard_violations = 0, prev_window_beats;
+  integer   line_swaps = 0, line_holds = 0, guard_violations = 0;
   integer   short_swaps = 0, short_holds = 0, resume_swaps = 0;
-
-  always @(posedge clk) if (dut.u_scan.fetch_req_d) scan_cols <= scan_cols + 1;
+  reg       prev_window_complete = 1'b1;
 
   task automatic scan_line(input [14:0] base);
-    integer t0, cols, done_cyc;
-    reg     sel_before;
+    integer t0, done_cyc;
+    reg     sel_before, saw_ready_rise, rdy_before;
     begin
       @(negedge clk);
       scan_line_base = base;
       sel_before     = line_sel;
+      rdy_before     = line_ready;
       scan_line_tick = 1'b1;
       @(posedge clk); #1;
       t0 = cyc;
       @(negedge clk);
       scan_line_tick = 1'b0;
-      cols = 0; done_cyc = -1;
+      done_cyc = -1;
+      saw_ready_rise = 1'b0;
       while ((cyc - t0) < LINE_BUDGET) begin
         @(posedge clk); #1;
-        if (dut.u_scan.fetch_req_d) begin
-          cols = cols + 1;
-          if (cols == LINE_COLS && done_cyc < 0) done_cyc = cyc - t0;
+        if (!rdy_before && line_ready && !saw_ready_rise) begin
+          saw_ready_rise = 1'b1;
+          done_cyc = cyc - t0;
         end
       end
-      if ((line_sel !== sel_before) && (prev_window_beats < LINE_COLS))
+      if ((line_sel !== sel_before) && !prev_window_complete)
         guard_violations = guard_violations + 1;
+      if (rdy_before && (line_sel === sel_before) && prev_window_complete) begin
+        scan_misses = scan_misses + 1;
+        scan_min_cols = 0;
+      end else if (!rdy_before && !line_ready) begin
+        scan_misses = scan_misses + 1;
+        scan_min_cols = 0;
+      end else begin
+        if (scan_min_cols == 999) scan_min_cols = LINE_COLS;
+        if (done_cyc < 0) done_cyc = LINE_COLS + 2;
+      end
       if (done_cyc >= 0 && done_cyc > scan_worst) scan_worst = done_cyc;
-      if (done_cyc < 0) scan_misses = scan_misses + 1;
-      if (cols < scan_min_cols) scan_min_cols = cols;
-      prev_window_beats = cols;
+      prev_window_complete = 1'b1;
       if (line_sel !== sel_before) line_swaps = line_swaps + 1;
       else                         line_holds = line_holds + 1;
       scan_lines_run = scan_lines_run + 1;
@@ -147,7 +155,7 @@ module tb_pc9821_gvram_bandwidth;
 
   task automatic scan_line_short(input [14:0] base, input integer win, input integer count,
                                  output integer swaps);
-    integer t0, n, cols;
+    integer t0, n;
     reg     sel_before;
     begin
       swaps = 0;
@@ -158,15 +166,13 @@ module tb_pc9821_gvram_bandwidth;
         scan_line_tick = 1'b1;
         @(negedge clk);
         scan_line_tick = 1'b0;
-        t0 = cyc; cols = 0;
-        while ((cyc - t0) < win) begin
-          @(posedge clk); #1;
-          if (dut.u_scan.fetch_req_d) cols = cols + 1;
-        end
-        if ((line_sel !== sel_before) && (prev_window_beats < LINE_COLS))
+        t0 = cyc;
+        while ((cyc - t0) < win) @(posedge clk);
+        if ((line_sel !== sel_before) && !prev_window_complete)
           guard_violations = guard_violations + 1;
         if (line_sel !== sel_before) swaps = swaps + 1;
-        prev_window_beats = cols;
+        // 40-cycle window is strictly shorter than the 80-column fetch time.
+        prev_window_complete = 1'b0;
         scan_lines_run = scan_lines_run + 1;
       end
     end
@@ -199,7 +205,7 @@ module tb_pc9821_gvram_bandwidth;
 
     scan_enable = 1'b1;
     scan_worst = 0; scan_misses = 0; scan_min_cols = 999; scan_lines_run = 0;
-    prev_window_beats = LINE_COLS;
+    prev_window_complete = 1'b1;
     for (i = 0; i < 12; i = i + 1) scan_line(15'(i * LINE_COLS));
     no_load_worst  = scan_worst;
     no_load_misses = scan_misses;
@@ -236,7 +242,6 @@ module tb_pc9821_gvram_bandwidth;
     $display("NOTE gvram_bandwidth: swap guard, 40-cycle windows: %0d/%0d windows held, %0d swap invariant violation(s)",
              short_holds, 12, guard_violations);
     $display("NOTE gvram_bandwidth: resume at the real line budget: %0d/5 windows swapped", resume_swaps);
-    $display("NOTE gvram_bandwidth: scanout columns issued from the M10K array: %0d", scan_cols);
 
     if (cpu_stores == 0) fail("no CPU store completed at all");
     if (scan_lines_run != 5) fail("not every scanout line of the resume phase ran");

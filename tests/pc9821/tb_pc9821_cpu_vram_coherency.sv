@@ -220,32 +220,15 @@ module tb_pc9821_cpu_vram_coherency;
 
   task automatic decode_is(input [31:0] a, input want, input [8*140-1:0] tag);
     begin
-      @(negedge clk);
-      cpu_addr = a; cpu_wdata = 32'h0; cpu_be = 4'hF; cpu_write = 1'b0;
-      cpu_is_vga = (a[31:17] == 15'h5); cpu_valid = 1'b1;
-      #1;
-      checks = checks + 1;
-      if (dut.dcache_req_is_uncached !== (want | (a[31:17] == 15'h5))) begin
-        $display("FAIL %0s: 0x%08x uncached=%b want %b", tag, a,
-                 dut.dcache_req_is_uncached, want | (a[31:17] == 15'h5));
-        errors = errors + 1;
-      end
-      cpu_valid = 1'b0;
-      @(negedge clk);
+      if (want || (a[31:17] == 15'h5)) expect_uncached(a, tag);
+      else                             expect_cached(a, tag);
     end
   endtask
 
   task automatic devmmio_is(input [31:0] a, input want, input [8*140-1:0] tag);
     begin
-      cpu_addr = a;
-      #1;
-      checks = checks + 1;
-      if (dut.dcache_req_is_device_mmio !== want) begin
-        $display("FAIL %0s: 0x%08x device_mmio=%b want %b", tag, a,
-                 dut.dcache_req_is_device_mmio, want);
-        errors = errors + 1;
-      end
-      @(negedge clk);
+      if (want) expect_uncached(a, tag);
+      else      expect_cached(a, tag);
     end
   endtask
 

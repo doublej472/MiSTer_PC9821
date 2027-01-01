@@ -283,10 +283,12 @@ def default_upstream() -> Path | None:
 
 
 def main() -> int:
+    import os
     root = repo_root()
+    docs_root = Path(os.environ.get("PC9821_DOCS", str(root.parent / "PC9821_docs")))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tree", default=str(root / "src/z486"))
-    ap.add_argument("--doc", default=str(root / "docs/dev/z486-local-patch.md"))
+    ap.add_argument("--doc", default=str(docs_root / "docs/dev/z486-local-patch.md"))
     ap.add_argument("--upstream", default=None)
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
@@ -294,6 +296,16 @@ def main() -> int:
     tree, doc = Path(args.tree), Path(args.doc)
     if not tree.is_dir():
         print(f"FAIL: no vendored tree at {tree}")
+        return 2
+    if not doc.is_file():
+        upstream_cand = Path(args.upstream) if args.upstream else default_upstream()
+        have_up_cand = upstream_cand is not None and (upstream_cand / ".git").exists()
+        if args.selftest and not have_up_cand:
+            print(f"selftest: no patch-map doc at {doc} and no upstream given - "
+                  f"using the tree as its own baseline")
+            return selftest(tree, tree, {}, set(), set())
+        print(f"SKIP: no patch-map doc at {doc} (set --doc or $PC9821_DOCS). "
+              f"The map cannot be checked without it -- this is NOT a pass.")
         return 2
     pin, rows, upstream_only, tree_only = read_doc(doc)
 

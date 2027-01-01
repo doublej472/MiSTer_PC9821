@@ -81,7 +81,7 @@ initial clk_en_666 = 1'b0;
 
 reg [1:0] div2=2'b0;
 
-// LOCAL PATCH (PC-98 core, timing; docs/dev/opna-vendoring.md): the six clock enables are
+// LOCAL PATCH (PC-98 core, timing; NOTICE part 3): the six clock enables are
 // registered on the RISING edge from the next cycle's values, instead of on the FALLING edge.
 // WHY. Upstream samples `cen & cen_int` on negedge clk: the whole chip's enable (`cen`, which
 // Quartus implements as one direct clock-enable net, IMPLEMENT_AS_CLOCK_ENABLE, ~1000 loads)
@@ -118,7 +118,7 @@ reg [1:0] div2=2'b0;
 //       `endif
 //   end
 wire [1:0] div2_nx = cen ? (div2==2'b10 ? 2'b00 : (div2+2'b01)) : div2;
-// LOCAL CHANGE (prescaler stop, PC-98 core; docs/dev/opna-vendoring.md): div_setting 01 is the
+// LOCAL CHANGE (prescaler stop, PC-98 core; NOTICE part 3): div_setting 01 is the
 // YM2608's prescaler select 1, which its divider does not decode: no clock pulse is made and
 // the whole chip stops until IC (YM2608-LLE fmopna_impl.c:95-112, `int prescaler_of = 0;` and
 // a `switch (chip->prescaler_sel[1])` with cases 2, 0 and 3 only). On the Xe10, Timer A never

@@ -16,37 +16,33 @@ module tb_pc9821_pcm86_status_lag;
   reg         io_wr = 0, io_rd = 0;
   reg  [7:0]  io_din = 0;
   wire [7:0]  io_dout;
-  wire        io_rd_wait;
   wire        io_wr_wait;
   wire signed [15:0] snd_l, snd_r;
   wire        irq;
   wire [15:0] dbg_count;
 
-  wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
-  wire [31:0] sdram_addr, sdram_din, sdram_dout;
-  wire  [3:0] sdram_be;
-  wire  [7:0] sdram_burstcount;
-  pcm86_sdram_model u_sdram (
+  wire        mem_valid, mem_ready, mem_write, mem_resp_valid;
+  wire [14:0] mem_addr;
+  wire  [7:0] mem_wdata, mem_rdata;
+  pcm86_byte_mem u_sdram (
     .clk(clk), .reset(reset),
-    .valid(sdram_valid), .ready(sdram_ready), .write(sdram_write),
-    .addr(sdram_addr), .din(sdram_din), .dout(sdram_dout),
-    .resp_valid(sdram_resp_valid), .be(sdram_be)
+    .valid(mem_valid), .ready(mem_ready), .write(mem_write),
+    .addr(mem_addr), .wdata(mem_wdata), .rdata(mem_rdata),
+    .resp_valid(mem_resp_valid)
   );
 
   // ==== DUT ====
   pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
-    .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
-    .io_dout(io_dout), .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
+    .clk(clk), .reset(reset), .soft_reset(1'b0),
+    .reg_sel(io_addr[3:1]), .io_wr(io_wr), .io_din(io_din),
+    .io_dout(io_dout), .io_wr_wait(io_wr_wait),
     .snd_l(snd_l), .snd_r(snd_r),
     .snd_att(), .snd_att_opna(), .snd_phase(),
     .irq(irq),
     .dbg_count(dbg_count),
-    .buf_base(32'd0),
-    .sdram_valid(sdram_valid), .sdram_ready(sdram_ready), .sdram_write(sdram_write),
-    .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
-    .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
-    .sdram_burstcount(sdram_burstcount)
+    .mem_valid(mem_valid), .mem_ready(mem_ready), .mem_write(mem_write),
+    .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
+    .mem_resp_valid(mem_resp_valid)
   );
 
   localparam [15:0] P_STAT = 16'h0A466;
@@ -70,7 +66,7 @@ module tb_pc9821_pcm86_status_lag;
       @(negedge clk);
       io_addr = portnum;
       #1;
-      while (io_wr_wait) begin @(negedge clk); #1; end
+      while ((portnum == P_DATA) && io_wr_wait) begin @(negedge clk); #1; end
       io_din = data; io_wr = 1'b1;
       @(posedge clk);
       #1 io_wr = 1'b0;
@@ -190,23 +186,22 @@ module tb_pc9821_pcm86_status_lag;
 
 endmodule
 
-module pcm86_sdram_model (
+module pcm86_byte_mem (
   input  wire        clk, reset,
   input  wire        valid,
   output reg         ready,
   input  wire        write,
-  input  wire [31:0] addr,
-  input  wire [31:0] din,
-  output reg  [31:0] dout,
-  output reg         resp_valid,
-  input  wire  [3:0] be
+  input  wire [14:0] addr,
+  input  wire  [7:0] wdata,
+  output reg   [7:0] rdata,
+  output reg         resp_valid
 );
   reg [7:0]  mem [0:32767];
   reg [1:0]  st;
-  reg [31:0] lat_addr;
+  reg [14:0] lat_addr;
+  reg  [7:0] lat_wdata;
   reg        lat_wr;
   integer    i;
-  wire [14:0] wbase = {lat_addr[14:2], 2'b00};
   always @(posedge clk) begin
     ready      <= 1'b0;
     resp_valid <= 1'b0;
@@ -215,21 +210,19 @@ module pcm86_sdram_model (
       for (i = 0; i < 32768; i = i + 1) mem[i] <= 8'h00;
     end else case (st)
       2'd0: if (valid) begin
-              ready    <= 1'b1;
-              lat_addr <= addr;
-              lat_wr   <= write;
-              st       <= 2'd1;
+              ready     <= 1'b1;
+              lat_addr  <= addr;
+              lat_wdata <= wdata;
+              lat_wr    <= write;
+              st        <= 2'd1;
             end
       2'd1: begin
               if (lat_wr) begin
-                if (be[0]) mem[wbase]     <= din[7:0];
-                if (be[1]) mem[wbase + 1] <= din[15:8];
-                if (be[2]) mem[wbase + 2] <= din[23:16];
-                if (be[3]) mem[wbase + 3] <= din[31:24];
-                st <= 2'd0;
+                mem[lat_addr] <= lat_wdata;
+                st            <= 2'd0;
               end else begin
-                dout <= {mem[wbase + 3], mem[wbase + 2], mem[wbase + 1], mem[wbase]};
-                st   <= 2'd2;
+                rdata <= mem[lat_addr];
+                st    <= 2'd2;
               end
             end
       default: begin

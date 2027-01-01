@@ -37,7 +37,7 @@ module tb_pc9821_mount_eject;
   reg  pack_loaded = 1'b0;
   wire reset_req;
   pc9821_disk_change_reset dcr (
-      .clk(clk), .reset_async(reset_async), .img_mounted(img_mounted[1:0]),
+      .clk(clk), .reset(reset_async), .img_mounted(img_mounted[1:0]),
       .pack_loaded(pack_loaded), .reset_req(reset_req)
   );
 
@@ -297,6 +297,79 @@ module tb_pc9821_mount_eject;
     clear_counts();
     host_mount_ro(0, HDD0_BYTES, 20, 1'b0);
     check(a_ro == 1'b0, "E12 a writable disk remount clears the latched read-only flag");
+
+    // E13: Strict 1-cycle hps_mounted pulse with hps_size and hps_readonly valid ONLY on that cycle
+    // (sys/hps_io.sv:158-159). Must deliver exact size and readonly 2 cycles later without tripping
+    // pc9821_static_stage or dropping to 0.
+    clear_counts();
+    @(negedge clk);
+    hps_mounted = 5'b00001; hps_size = 64'd4096 * 512; hps_ro = 1'b1;
+    @(negedge clk);
+    hps_mounted = 5'b00000; hps_size = 64'd0; hps_ro = 1'b0;
+    repeat (6) @(negedge clk);
+    check(ev[0] == 1, "E13 1-cycle mount pulse produces one event on slot 0");
+    check(ev_size[0] == 64'd4096 * 512, "E13 1-cycle mount preserves exact hps_size");
+    check(ev_ro[0] == 1'b1, "E13 1-cycle mount preserves exact hps_readonly=1");
+    check(a_mounted && a_capacity == 32'd4096 && a_ro == 1'b1,
+          "E13 1-cycle mount latches exact capacity and readonly in block engine");
+
+    // Back-to-back 1-cycle mount pulses on two different slots with opposite readonly and different sizes.
+    clear_counts();
+    @(negedge clk);
+    hps_mounted = 5'b00001; hps_size = 64'd1024 * 512; hps_ro = 1'b0;
+    @(negedge clk);
+    hps_mounted = 5'b00010; hps_size = 64'd1261568; hps_ro = 1'b1;
+    @(negedge clk);
+    hps_mounted = 5'b00000; hps_size = 64'd0; hps_ro = 1'b0;
+    repeat (6) @(negedge clk);
+    check(ev[0] == 1 && ev_size[0] == 64'd1024 * 512 && ev_ro[0] == 1'b0,
+          "E13b back-to-back 1-cycle pulse slot 0 keeps its own size/ro");
+    check(ev[1] == 1 && ev_size[1] == 64'd1261568 && ev_ro[1] == 1'b1,
+          "E13b back-to-back 1-cycle pulse slot 1 keeps its own size/ro");
+
+    // E14: Fresh eject_req rising edge on the exact cycle issue[i] clears a pending eject (R3: set wins).
+    host_mount(0, HDD0_BYTES, 10);
+    clear_counts();
+    @(negedge clk); hps_size = 64'd1261568; hps_ro = 1'b0; hps_mounted = 5'b00100;
+    @(negedge clk); eject_req = 5'b00001; // queued into pend[0], blocked while hps_mounted[2]=1
+    @(negedge clk); eject_req = 5'b00000;
+    repeat (2) @(negedge clk);
+    hps_mounted = 5'b00000;               // cycle T: hps_d still 5'b00100, so issue=0 on T
+    @(negedge clk);
+    eject_req = 5'b00001;                 // cycle T+1: hps_d==0, issue[0]==1 fires simultaneously with eject_ev[0]!
+    @(negedge clk);
+    eject_req = 5'b00000;
+    repeat (10) @(negedge clk);
+    check(ev[0] == 2, "E14 fresh eject_ev coinciding with issue[0] is retained and issued on next quiet slot");
+    check(ev_first[0] == 64'd0 && ev_size[0] == 64'd0, "E14 both eject events carry size 0");
+    check(resets == 2, "E14 both HDD ejects raise reset_req");
+    check(collide == 0, "E14 neither eject collides with the host mount");
+
+    // E15 (FAIL-FIRST): Adjacent same-slot 1-cycle host mount pulses with different size/ro must NOT
+    // merge into one level; a bubble cycle separates them into two distinct rising edges with stable
+    // metadata, two resets on slot 0, and the second mount's capacity/ro latched in block_share.
+    clear_counts;
+    @(negedge clk);
+    hps_mounted = 5'b00001; hps_size = 64'd1024 * 512; hps_ro = 1'b1;
+    @(negedge clk);
+    hps_mounted = 5'b00001; hps_size = 64'd3072 * 512; hps_ro = 1'b0;
+    @(negedge clk);
+    hps_mounted = 5'b00000; hps_size = 64'd0; hps_ro = 1'b0;
+    repeat (8) @(negedge clk);
+    check(ev[0] == 2, "E15 adjacent same-slot host mount pulses produce two distinct rising edges");
+    check(ev_first[0] == 64'd1024 * 512, "E15 first same-slot pulse delivers first size");
+    check(ev_size[0] == 64'd3072 * 512, "E15 second same-slot pulse delivers second size");
+    check(ev_ro[0] == 1'b0, "E15 second same-slot pulse delivers second readonly flag");
+    check(resets == 2, "E15 two adjacent HDD mounts raise two distinct reset pulses");
+    check(a_mounted && a_capacity == 32'd3072 && a_ro == 1'b0,
+          "E15 block engine latches final capacity and readonly after split");
+
+    // E16: Eject after a read-only mount delivers img_readonly == 0.
+    host_mount_ro(0, HDD0_BYTES, 4, 1'b1);
+    clear_counts;
+    osd_eject(5'b00001, 4);
+    check(ev[0] == 1 && ev_size[0] == 64'd0 && ev_ro[0] == 1'b0,
+          "E16 eject after read-only mount clears img_readonly to 0");
 
     // ==== VERDICT ====
     if (fails == 0) begin

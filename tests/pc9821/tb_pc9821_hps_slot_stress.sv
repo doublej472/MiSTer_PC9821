@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_HPS_SLOT_STRESS: With hard-disk reads and writes, both floppies' reads and writes, CD data reads and CD-DA streaming issued concurrently at random times against ONE hps_io-shaped host (one slot served at a time, one shared sd_buff_wr/addr/dout bus, a per-slot sd_ack high only for the slot being served), every sector the disk and floppy engine delivers is the host image's own sector, every byte it writes back is the byte its drive buffer presented, every CD data sector and every CD-DA sample is the CD image's own, and a second copy of the whole cluster fed through pc9821_hps_slot_demux (the shared bus's single owner) is cycle-for-cycle identical on every output to the copy wired straight to the shared bus; every expected byte comes from the host model's image functions, never the RTL's.
@@ -35,6 +36,8 @@ module hps_stress_cluster #(parameter DEMUX = 1) (
     output wire        cdda_wr, output wire [31:0] cdda_data,
     output wire [4095:0] a_snap, output wire [31:0] a_dwords_done,
     output wire [4095:0] b_snap, output wire [31:0] b_dwords_done,
+    output wire        dmx_disk_wr, output wire [12:0] dmx_disk_addr, output wire [15:0] dmx_disk_dout,
+    output wire        dmx_cd_wr,   output wire [12:0] dmx_cd_addr,   output wire [15:0] dmx_cd_dout,
     output wire [255:0] obs
 );
   wire        a_buf_we, b_buf_we;
@@ -59,6 +62,12 @@ module hps_stress_cluster #(parameter DEMUX = 1) (
     assign d_wr = sd_buff_wr; assign d_addr = sd_buff_addr; assign d_dout = sd_buff_dout;
     assign k_wr = sd_buff_wr; assign k_addr = sd_buff_addr; assign k_dout = sd_buff_dout;
   end endgenerate
+  assign dmx_disk_wr   = d_wr;
+  assign dmx_disk_addr = d_addr;
+  assign dmx_disk_dout = d_dout;
+  assign dmx_cd_wr     = k_wr;
+  assign dmx_cd_addr   = k_addr;
+  assign dmx_cd_dout   = k_dout;
 
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_block_share share (
@@ -103,9 +112,15 @@ module hps_stress_cluster #(parameter DEMUX = 1) (
       else pm_n <= pm_n + 10'd1;
     end
   end
+  `PC9821_ATAPI_ADDR_DECODE(cd_dec, io_addr)
+  `PC9821_ATAPI_BANK_LATCH(cd_dec, clk, rst_n, io_wr, io_addr, io_din)
   pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b1)) cd (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
+      .io_rd(io_rd), .io_wr(io_wr),
+      .tf_sel(cd_dec_tf_sel), .tf_reg(cd_dec_tf_reg),
+      .ctl_sel(cd_dec_ctl_sel), .ctl_addr(cd_dec_ctl_addr),
+      .bank1_in(cd_dec_bank1), .bank_b2_in(cd_dec_bank_b2),
+      .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq),
       .img_mounted(cd_img_mounted), .img_size(cd_img_size),
       .sd_lba(cd_sd_lba), .sd_blk_cnt(cd_sd_blk_cnt), .sd_rd(cd_sd_rd), .sd_ack(cd_ack),
@@ -196,7 +211,30 @@ module tb_pc9821_hps_slot_stress;
   wire [31:0] cdd[2];
   wire [4095:0] asn[2], bsn[2];
   wire [31:0] adw[2], bdw[2];
+  wire        dmx_dwr[2], dmx_kwr[2];
+  wire [12:0] dmx_daddr[2], dmx_kaddr[2];
+  wire [15:0] dmx_ddout[2], dmx_kdout[2];
   wire [255:0] ob[2];
+
+  // Standalone black-box demux DUTs (ZERO_DATA=0 and ZERO_DATA=1) to directly verify all
+  // legal (sd_buff_wr, disk_ack, cd_ack) combinations independent of downstream self-gating.
+  reg         u_wr = 1'b0, u_dack = 1'b0, u_cack = 1'b0;
+  reg  [12:0] u_addr = 13'd0;
+  reg  [15:0] u_dout = 16'd0;
+  wire        u0_dwr, u0_cwr, u1_dwr, u1_cwr;
+  wire [12:0] u0_daddr, u0_caddr, u1_daddr, u1_caddr;
+  wire [15:0] u0_ddout, u0_cdout, u1_ddout, u1_cdout;
+
+  pc9821_hps_slot_demux #(.ZERO_DATA(0)) u_dmx0 (
+      .sd_buff_wr(u_wr), .sd_buff_addr(u_addr), .sd_buff_dout(u_dout),
+      .disk_ack(u_dack), .cd_ack(u_cack),
+      .disk_buff_wr(u0_dwr), .disk_buff_addr(u0_daddr), .disk_buff_dout(u0_ddout),
+      .cd_buff_wr(u0_cwr),   .cd_buff_addr(u0_caddr),   .cd_buff_dout(u0_cdout));
+  pc9821_hps_slot_demux #(.ZERO_DATA(1)) u_dmx1 (
+      .sd_buff_wr(u_wr), .sd_buff_addr(u_addr), .sd_buff_dout(u_dout),
+      .disk_ack(u_dack), .cd_ack(u_cack),
+      .disk_buff_wr(u1_dwr), .disk_buff_addr(u1_daddr), .disk_buff_dout(u1_ddout),
+      .cd_buff_wr(u1_cwr),   .cd_buff_addr(u1_caddr),   .cd_buff_dout(u1_cdout));
 
   generate for (genvar g = 0; g < 2; g++) begin : g_cl
     hps_stress_cluster #(.DEMUX(g)) cl (
@@ -221,6 +259,8 @@ module tb_pc9821_hps_slot_stress;
         .cd_sd_lba(cd_lba[g]), .cd_sd_blk_cnt(cd_blk[g]), .cd_sd_rd(cd_rd[g]),
         .cdda_wr(cdw[g]), .cdda_data(cdd[g]),
         .a_snap(asn[g]), .a_dwords_done(adw[g]), .b_snap(bsn[g]), .b_dwords_done(bdw[g]),
+        .dmx_disk_wr(dmx_dwr[g]), .dmx_disk_addr(dmx_daddr[g]), .dmx_disk_dout(dmx_ddout[g]),
+        .dmx_cd_wr(dmx_kwr[g]),   .dmx_cd_addr(dmx_kaddr[g]),   .dmx_cd_dout(dmx_kdout[g]),
         .obs(ob[g]));
   end endgenerate
 
@@ -359,6 +399,21 @@ module tb_pc9821_hps_slot_stress;
   end
 
   integer eq_bad = 0, eq_cycles = 0;
+  integer dmx_bad = 0, dmx_disk_wrs = 0, dmx_cd_wrs = 0;
+  wire    any_disk_ack = a_ack | b_ack | c_ack;
+  always @(posedge clk) if (rst_n) begin
+    if (dmx_dwr[1] !== (sd_buff_wr && any_disk_ack) ||
+        dmx_kwr[1] !== (sd_buff_wr && cd_ack) ||
+        dmx_daddr[1] !== sd_buff_addr || dmx_kaddr[1] !== sd_buff_addr ||
+        dmx_ddout[1] !== sd_buff_dout || dmx_kdout[1] !== sd_buff_dout) begin
+      dmx_bad++; errors++;
+      if (dmx_bad < 6)
+        $display("FAIL: demux output mismatch: wr=%b dack=%b cack=%b -> dwr=%b kwr=%b",
+                 sd_buff_wr, any_disk_ack, cd_ack, dmx_dwr[1], dmx_kwr[1]);
+    end
+    if (sd_buff_wr && any_disk_ack && dmx_dwr[1] && !dmx_kwr[1]) dmx_disk_wrs++;
+    if (sd_buff_wr && cd_ack       && dmx_kwr[1] && !dmx_dwr[1]) dmx_cd_wrs++;
+  end
   always @(negedge clk) if (rst_n) begin
     eq_cycles++;
     if (ob[0] !== ob[1] || a_lba[0] !== a_lba[1] || a_wr[0] !== a_wr[1]) begin
@@ -595,11 +650,41 @@ module tb_pc9821_hps_slot_stress;
     wait (hdd_done_threads && flp_done && cd_done);
     repeat (2000) @(negedge clk);
 
-    $display("host transfers: hdd %0d, fdd0 %0d, fdd1 %0d, cd %0d; hdd r/w %0d/%0d, floppy r/w %0d/%0d, cd play/read %0d/%0d; %0d equivalence cycles",
+    // Direct standalone black-box sweep of pc9821_hps_slot_demux (ZERO_DATA=0 and ZERO_DATA=1)
+    // across all legal (sd_buff_wr, disk_ack, cd_ack) combinations.
+    begin : demux_unit_sweep
+      integer s, wv;
+      reg da, ca;
+      for (s = 0; s < 3; s = s + 1) begin
+        da = (s == 1);
+        ca = (s == 2);
+        for (wv = 0; wv < 2; wv = wv + 1) begin
+          u_dack = da; u_cack = ca; u_wr = wv[0];
+          u_addr = 13'h12A5 ^ (13'(s) << 4) ^ 13'(wv);
+          u_dout = 16'hBEEF ^ (16'(s) << 8) ^ {15'd0, wv[0]};
+          #1;
+          if (u0_dwr !== (u_wr && u_dack) || u0_cwr !== (u_wr && u_cack) ||
+              u0_daddr !== u_addr || u0_caddr !== u_addr ||
+              u0_ddout !== u_dout || u0_cdout !== u_dout) begin
+            errors++;
+            $display("FAIL: demux ZERO_DATA=0 mismatch for wr=%b dack=%b cack=%b", u_wr, u_dack, u_cack);
+          end
+          if (u1_dwr !== (u_wr && u_dack) || u1_cwr !== (u_wr && u_cack) ||
+              u1_daddr !== (u_dack ? u_addr : 13'd0) || u1_caddr !== (u_cack ? u_addr : 13'd0) ||
+              u1_ddout !== (u_dack ? u_dout : 16'd0) || u1_cdout !== (u_cack ? u_dout : 16'd0)) begin
+            errors++;
+            $display("FAIL: demux ZERO_DATA=1 mismatch for wr=%b dack=%b cack=%b", u_wr, u_dack, u_cack);
+          end
+        end
+      end
+      u_dack = 1'b0; u_cack = 1'b0; u_wr = 1'b0;
+    end
+
+    $display("host transfers: hdd %0d, fdd0 %0d, fdd1 %0d, cd %0d; hdd r/w %0d/%0d, floppy r/w %0d/%0d, cd play/read %0d/%0d; %0d equivalence cycles; demux gated wrs disk=%0d cd=%0d",
              n_xfer[0], n_xfer[1], n_xfer[2], n_xfer[4], hdd_reads, hdd_writes, flp_reads, flp_writes,
-             cd_plays, cd_reads, eq_cycles);
+             cd_plays, cd_reads, eq_cycles, dmx_disk_wrs, dmx_cd_wrs);
     if (hdd_writes < 5 || flp_writes < 3 || cd_plays < 3 || cd_reads < 2 || n_xfer[0] < 20 ||
-        n_xfer[1] < 3 || n_xfer[2] < 3 || n_xfer[4] < 20) begin
+        n_xfer[1] < 3 || n_xfer[2] < 3 || n_xfer[4] < 20 || dmx_disk_wrs < 256 || dmx_cd_wrs < 256) begin
       errors++;
       $display("FAIL: the interleaving was too thin to mean anything");
     end

@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // The read-ahead block_done completion landing in the SAME clk the guest reads the last word of the current sector is consumed by exactly ONE handler: the last-word handler owns the collision and the prefetch-latch arm stands down, so the old source-order outcome (two consumers, the latch surviving only because its NBA lost) becomes a folded decision. The completion's error record is written once per retire: after the collision prefetch_error equals block_error even when the completion errored (pre-fix abort_command's later clear erased the record), and the clean collision swaps exactly one sector (no phantom prefetch_valid, no double buffer flip).
@@ -23,21 +24,24 @@ module tb_pc9821_ata_retire_race;
   reg  [ 7:0] block_rd_addr = 0;
   wire [15:0] block_rd_data;
   wire        irq;
+  wire        xfer;
   wire [ 7:0] dbg_state;
   wire [31:0] dbg_cmd;
+  wire [15:0] dbg_sec;
 
   integer errors = 0;
-  integer n;
+  integer n, reqs_before;
   reg [7:0] value;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -54,8 +58,10 @@ module tb_pc9821_ata_retire_race;
       .block_rd_addr(block_rd_addr),
       .block_rd_data(block_rd_data),
       .irq(irq),
+      .xfer(xfer),
       .dbg_state(dbg_state),
-      .dbg_cmd(dbg_cmd)
+      .dbg_cmd(dbg_cmd),
+      .dbg_sec(dbg_sec)
   );
 
   // ==== CHECKS ====
@@ -171,7 +177,8 @@ module tb_pc9821_ata_retire_race;
       ad_busy = 0;
       ad_reqs = 0;
       write_byte(16'h0432, 8'h00);
-      if (dut.status_reg !== 8'h50) fail("reset_drive: not READY at scenario start");
+      read_byte(16'h074C, value);
+      if (value !== 8'h50) fail("reset_drive: not READY at scenario start");
     end
   endtask
 
@@ -179,60 +186,76 @@ module tb_pc9821_ata_retire_race;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
-    repeat (4) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
+    // S1: errored read-ahead collides with last-word read -> abort to X_IDLE, ERR=1, ABRT, xfer=0.
     read_sectors_lba(8'h03, 8'h10);
     fire_done(1'b0);
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd3)    fail("S1 setup: first fetch did not present in X_PIO_READ");
-    if (dut.prefetch_busy !== 1'b1) fail("S1 setup: no read-ahead was left in flight");
+    if (dbg_state[4:2] !== 3'd3) fail("S1 setup: first fetch did not present in X_PIO_READ");
+    if (xfer !== 1'b1)           fail("S1 setup: no read-ahead was left in flight");
     drain_to_last_word;
+    reqs_before = ad_reqs;
     last_word_read_with_done(1'b1, value);
-    @(negedge clk);
-    if (dut.prefetch_error !== 1'b1)
-      fail("S1: prefetch_error did not record the retired completion's error (== block_error)");
-    if (dut.prefetch_valid !== 1'b0)
-      fail("S1: sector swap AND prefetch_valid set - the completion was consumed twice");
-    if (dut.prefetch_busy !== 1'b0)
-      fail("S1: the retired completion left a phantom read-ahead in flight");
-    if (dut.xfer_state !== 3'd0)
+    repeat (2) @(negedge clk);
+    if (dbg_state[4:2] !== 3'd0)
       fail("S1: an errored read-ahead must abort the command to X_IDLE");
+    if (xfer !== 1'b0)
+      fail("S1: the retired completion left a phantom read-ahead in flight");
+    read_byte(16'h074C, value);
+    if (value !== 8'h51)
+      fail("S1: an errored read-ahead collision did not report STATUS 0x51 (ERR)");
+    if (dbg_sec[7:0] !== 8'h04)
+      fail("S1: an errored read-ahead collision did not report ERROR 0x04 (ABRT)");
+    if (ad_reqs !== reqs_before)
+      fail("S1: errored collision issued an unexpected block request");
 
+    // S2: clean read-ahead collides with last-word read -> exactly one sector swap, no phantom prefetch_valid.
     reset_drive;
     read_sectors_lba(8'h03, 8'h30);
     fire_done(1'b0);
     repeat (3) @(negedge clk);
     drain_to_last_word;
+    reqs_before = ad_reqs;
     last_word_read_with_done(1'b0, value);
-    @(negedge clk);
-    if (dut.prefetch_valid !== 1'b0)
-      fail("S2: the latch handler also fired (prefetch_valid set) - two consumers");
-    if (dut.prefetch_error !== 1'b0)
-      fail("S2: prefetch_error != block_error after the clean collision");
-    if (dut.sectors_left !== 9'd2)
+    repeat (2) @(negedge clk);
+    if (dbg_sec[15:8] !== 8'd2)
       fail("S2: the sector swap did not advance exactly once");
-    if (dut.xfer_state !== 3'd3)
+    if (dbg_state[4:2] !== 3'd3)
       fail("S2: sector 2 was not presented after the collision");
-    if (dut.status_reg[3] !== 1'b1)
+    if (dbg_state[0] !== 1'b1)
       fail("S2: DRQ clear after the collision's swap");
+    if (ad_reqs !== reqs_before + 1 || !xfer)
+      fail("S2: sector 2 swap did not launch read-ahead for sector 3");
+    // Drain sector 2 while sector 3's fetch is still in flight: must enter X_WAIT_BLOCK (proving no phantom prefetch_valid).
+    drain_sector;
+    @(negedge clk);
+    if (dbg_state[4:2] !== 3'd1)
+      fail("S2: phantom prefetch_valid bypassed X_WAIT_BLOCK (two consumers)");
+    read_byte(16'h074C, value);
+    if (value !== 8'hD0)
+      fail("S2: waiting for sector 3 did not read BSY 0xD0");
 
+    // S3: errored read-ahead completes before last word -> latched without premature abort, then aborts at boundary.
     reset_drive;
     read_sectors_lba(8'h02, 8'h50);
     fire_done(1'b0);
     repeat (3) @(negedge clk);
     fire_done(1'b1);
     @(negedge clk);
-    if (dut.prefetch_valid !== 1'b1)
-      fail("S3: the read-ahead completion was not latched");
-    if (dut.prefetch_error !== 1'b1)
-      fail("S3: the latch record != block_error");
+    if (xfer !== 1'b0)
+      fail("S3: read-ahead completion did not clear in-flight prefetch");
+    if (dbg_state[4:2] !== 3'd3)
+      fail("S3: errored read-ahead aborted before the current sector boundary");
     drain_to_last_word;
     read_byte(16'h0641, value);
     @(negedge clk);
-    if (dut.xfer_state !== 3'd0)
+    if (dbg_state[4:2] !== 3'd0)
       fail("S3: an errored latched read-ahead must abort at the boundary");
+    read_byte(16'h074C, value);
+    if (value !== 8'h51)
+      fail("S3: boundary abort did not report STATUS 0x51 (ERR)");
 
     // S4: bank 1 selected (live_if == 0) when a CD-ROM 0x0641 read lands on the same clk as
     // bank 0's read-ahead block_done: last_word_take must NOT suppress the prefetch latch.
@@ -245,13 +268,11 @@ module tb_pc9821_ata_retire_race;
     last_word_read_with_done(1'b0, value);
     @(negedge clk);
     write_byte(16'h0432, 8'h00);
-    if (dut.prefetch_busy !== 1'b0)
-      fail("S4: bank-1 0x0641 read suppressed bank-0 prefetch retire (prefetch_busy stuck)");
-    if (dut.prefetch_valid !== 1'b1)
-      fail("S4: bank-1 0x0641 read dropped bank-0 prefetch_valid");
+    if (xfer !== 1'b0)
+      fail("S4: bank-1 0x0641 read suppressed bank-0 prefetch retire (xfer stuck)");
     read_byte(16'h0641, value);
     @(negedge clk);
-    if (dut.xfer_state !== 3'd3 || dut.sectors_left !== 9'd2)
+    if (dbg_state[4:2] !== 3'd3 || dbg_sec[15:8] !== 8'd2)
       fail("S4: bank-0 last-word read did not swap to the latched read-ahead sector");
 
     // ==== VERDICT ====

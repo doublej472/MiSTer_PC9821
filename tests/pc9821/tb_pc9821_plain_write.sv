@@ -43,6 +43,7 @@ module tb_pc9821_plain_write;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -61,12 +62,19 @@ module tb_pc9821_plain_write;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle));
 
   // ==== STIMULUS ====
-  integer cs_cnt [0:7];
+  integer resp_cnt = 0;
+  integer walk_cnt = 0;
+  integer ready_cnt = 0;
   reg     meas_en = 1'b0;
-  always @(posedge clk) if (meas_en) cs_cnt[dut.u_arb.cs] <= cs_cnt[dut.u_arb.cs] + 1;
+  always @(posedge clk) if (meas_en) begin
+    if (cpu_resp_valid || cpu_line_word_valid) resp_cnt <= resp_cnt + 1;
+    if (dbg_walk_cycle) walk_cnt <= walk_cnt + 1;
+    if (cpu_ready) ready_cnt <= ready_cnt + 1;
+  end
 
   integer win_stores;
 
@@ -186,9 +194,8 @@ module tb_pc9821_plain_write;
 
   task automatic run_window(input [255:0] what, input integer win);
     integer s0;
-    integer j;
     begin
-      for (j = 0; j <= 7; j = j + 1) cs_cnt[j] = 0;
+      resp_cnt = 0; walk_cnt = 0; ready_cnt = 0;
       meas_en = 1'b1;
       drv_on = 1'b1;
       s0 = stores;
@@ -199,12 +206,12 @@ module tb_pc9821_plain_write;
       meas_en = 1'b0;
       win_stores = stores - s0;
       if (win_stores == 0) fail("a write phase completed no store -- the plain path is wedged");
-      if (cs_cnt[3] != 0 || cs_cnt[4] != 0)
-        fail("a write-only window entered the read response strobe (C_RESP/C_RESP2)");
+      if (resp_cnt != 0)
+        fail("a write-only window asserted the read response strobe (cpu_resp_valid)");
       $display("NOTE plain_write: %0s: %0d store(s) in %0d clk_sys = %0.2f clk_sys/store",
                what, win_stores, win, win * 1.0 / win_stores);
-      $display("NOTE plain_write: %0s: client cs IDLE=%0d RESP=%0d RESP2=%0d MWAIT=%0d",
-               what, cs_cnt[0], cs_cnt[3], cs_cnt[4], cs_cnt[5]);
+      $display("NOTE plain_write: %0s: walk=%0d ready=%0d resp=%0d",
+               what, walk_cnt, ready_cnt, resp_cnt);
       repeat (600) @(posedge clk);
     end
   endtask

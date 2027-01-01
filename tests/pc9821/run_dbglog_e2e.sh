@@ -3,6 +3,11 @@
 #   bash tests/pc9821/run_dbglog_e2e.sh        prints DBGLOG E2E: PASS
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+DOCS_ROOT="${PC9821_DOCS:-../PC9821_docs}"
+if [ ! -f "$DOCS_ROOT/tools/debug/decode_dbglog.py" ]; then
+  echo "DBGLOG E2E: SKIP - decode_dbglog.py not found under $DOCS_ROOT/tools/debug (set PC9821_DOCS)"
+  exit 2
+fi
 OUT=.build/dbglog-e2e
 rm -rf "$OUT"; mkdir -p "$OUT"
 python3 tools/bench.py dbg_cpu >"$OUT/bench-cpu.log" 2>&1 || { tail -20 "$OUT/bench-cpu.log"; exit 1; }
@@ -10,8 +15,13 @@ python3 tools/bench.py dbg_system >"$OUT/bench-system.log" 2>&1 || { tail -20 "$
 tests/pc9821/build/bench-dbg_cpu/obj/Vtb_pc9821_dbg_cpu "+DBGLOG_OUT=$OUT/cpu" >/dev/null
 tests/pc9821/build/bench-dbg_system/obj/Vtb_pc9821_dbg_system "+DBGLOG_OUT=$OUT/system.bin" >/dev/null
 python3 - "$OUT" <<'PY'
-import collections, sys
-sys.path.insert(0, "tools/debug")
+import collections, os, pathlib, sys
+docs_root = pathlib.Path(os.environ.get("PC9821_DOCS", "../PC9821_docs"))
+debug_dir = docs_root / "tools/debug"
+if not (debug_dir / "decode_dbglog.py").is_file():
+    print(f"DBGLOG E2E: SKIP - decode_dbglog.py not found under {debug_dir} (set PC9821_DOCS)")
+    sys.exit(2)
+sys.path.insert(0, str(debug_dir))
 import decode_dbglog as d
 out = sys.argv[1]
 bad = 0

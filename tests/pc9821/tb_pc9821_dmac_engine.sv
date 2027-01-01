@@ -31,7 +31,7 @@ module tb_pc9821_dmac_engine;
 
   pc9821_dmac dut (
     .clk(clk), .reset(reset),
-    .sel(sel), .write(write), .idx(idx), .din(din), .dout_comb(dout_comb),
+    .sel(sel), .write(write), .idx(idx), .din(din), .dma_1m_mask(1'b0), .dout_comb(dout_comb),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(dev_din),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -136,7 +136,9 @@ module tb_pc9821_dmac_engine;
 
   task automatic reg_wr_at_fin(input [4:0] i, input [7:0] d);
     begin
-      while (dut.state != 3'd4) @(negedge clk);
+      // For DMA read (mode 0x08), S_FIN is the cycle immediately after S_DEV (dev_stb=1).
+      while (!dev_stb) @(negedge clk);
+      @(negedge clk);
       sel <= 1; write <= 1; idx <= i; din <= d;
       @(negedge clk); sel <= 0; write <= 0;
     end
@@ -365,9 +367,10 @@ module tb_pc9821_dmac_engine;
           reg_rd(5'd0);
           check(rd_val == 8'h00, "E8: the address high byte after the block is not 00");
           reg_rd(5'd19);
-          if (rd_val !== {4'h0, bank_nx[3:0]}) begin
+          // Full 8-bit readback with dma_1m_mask=0 (docs/probes/LNX-XE10-DMABK_439.TXT).
+          if (rd_val !== bank_nx) begin
             $display("FAIL: E8 bank %02x 0x29 mode %0d: 0x27 reads %02x after the block, expected %02x",
-                     bank, m, rd_val, {4'h0, bank_nx[3:0]});
+                     bank, m, rd_val, bank_nx);
             fails = fails + 1;
           end
         end

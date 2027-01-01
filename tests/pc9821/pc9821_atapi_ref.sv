@@ -23,17 +23,17 @@ module pc9821_atapi_ref #(
 
     input  wire        img_mounted,
     input  wire [63:0] img_size,
-    output reg  [31:0] sd_lba = 32'd0,
-    output reg  [ 5:0] sd_blk_cnt = 6'd0,
-    output reg         sd_rd = 1'b0,
+    output wire [31:0] sd_lba,
+    output wire [ 5:0] sd_blk_cnt,
+    output wire        sd_rd,
     input  wire        sd_ack,
     input  wire        sd_buff_wr,
     input  wire [12:0] sd_buff_addr,
     input  wire [15:0] sd_buff_dout,
 
     input  wire        cdda_req,
-    output reg         cdda_wr = 1'b0,
-    output reg  [31:0] cdda_data = 32'd0,
+    output wire        cdda_wr,
+    output wire [31:0] cdda_data,
 
     output wire [ 7:0] log_byte,
     output wire        log_we,
@@ -131,6 +131,16 @@ module pc9821_atapi_ref #(
   reg [10:0] e_n = 11'd0;
   reg        hdr_pend = 1'b0, data_pend = 1'b0;
   reg        e_odd = 1'b0;
+  reg [31:0] sd_lba_r     = 32'd0;
+  reg [ 5:0] sd_blk_cnt_r = 6'd0;
+  reg        sd_rd_r      = 1'b0;
+  reg        cdda_wr_r    = 1'b0;
+  reg [31:0] cdda_data_r  = 32'd0;
+  assign sd_lba     = sd_lba_r;
+  assign sd_blk_cnt = sd_blk_cnt_r;
+  assign sd_rd      = sd_rd_r;
+  assign cdda_wr    = cdda_wr_r;
+  assign cdda_data  = cdda_data_r;
   wire e_done = (e_st == E_STREAM) && !sd_ack;
   wire [12:0] e_rel = sd_buff_addr - {4'd0, e_w0};
   wire e_word = (e_st == E_STREAM) && sd_ack && sd_buff_wr &&
@@ -525,9 +535,14 @@ module pc9821_atapi_ref #(
   endtask
   task automatic t_build(input [3:0] kind, input [11:0] full, input [15:0] alloc);
     begin
-      bk <= kind; b_full <= full; b_alloc <= alloc;
-      bi_a <= 9'd0; bv_b <= 1'b0;
-      st <= S_BUILD;
+      // SYNC: P1-RTL-26 zero-allocation packet commands complete immediately without S_BUILD.
+      if (cmd == 8'hA0 && (full == 12'd0 || alloc == 16'd0)) begin
+        t_cmddone;
+      end else begin
+        bk <= kind; b_full <= full; b_alloc <= alloc;
+        bi_a <= 9'd0; bv_b <= 1'b0;
+        st <= S_BUILD;
+      end
     end
   endtask
   task automatic t_stop_play;   // atapicmd.c stop_daplay
@@ -751,8 +766,8 @@ module pc9821_atapi_ref #(
             end else if (cdb[9][7:6] == 2'd1) t_build(K_TOC1, 12'd12, cdb_len78);
             else t_senderror(4'd0, 16'd0, 1'b0);
           end
-          8'h46: t_build(K_GETCFG, 12'd512,   // NP2kai reads the length byte-swapped
-                         ({cdb[8], cdb[7]} == 16'd0) ? 16'd12 : {cdb[8], cdb[7]});
+          8'h46: t_build(K_GETCFG, 12'd512,   // SYNC: MMC-2 big-endian allocation length
+                         (cdb_len78 == 16'd0) ? 16'd12 : cdb_len78);
           8'h45, 8'h47, 8'h4B: if (AUDIO_EN) t_cmddone; else t_sendabort;
           default: t_sendabort;   // incl. 0x4E STOP PLAY/SCAN, 0xBE READ CD, 0xBD: NP2kai aborts
         endcase
@@ -805,7 +820,7 @@ module pc9821_atapi_ref #(
   end
 
   always @(posedge clk) begin
-    cdda_wr <= 1'b0;
+    cdda_wr_r <= 1'b0;
     mounted_d <= img_mounted;
 
     if (cv_start_abs || cv_start_rel || cv_start_iso) begin
@@ -886,18 +901,18 @@ module pc9821_atapi_ref #(
         end
       end
       E_CALC: begin
-        e_st <= E_WAIT; sd_rd <= 1'b1; e_odd <= 1'b0;
+        e_st <= E_WAIT; sd_rd_r <= 1'b1; e_odd <= 1'b0;
         if (e_kind == EK_HDR) begin
-          sd_lba <= 32'd0; sd_blk_cnt <= 6'd3; e_w0 <= 9'd0; e_n <= 11'd1024;
+          sd_lba_r <= 32'd0; sd_blk_cnt_r <= 6'd3; e_w0 <= 9'd0; e_n <= 11'd1024;
         end else begin
-          sd_lba <= {9'd0, e_off[31:9]};
-          sd_blk_cnt <= (e_kind == EK_AUDIO) ? 6'(({3'd0, e_off[8:0]} + 12'd2351) >> 9)
-                                             : 6'(({3'd0, e_off[8:0]} + 12'd2047) >> 9);
+          sd_lba_r <= {9'd0, e_off[31:9]};
+          sd_blk_cnt_r <= (e_kind == EK_AUDIO) ? 6'(({3'd0, e_off[8:0]} + 12'd2351) >> 9)
+                                               : 6'(({3'd0, e_off[8:0]} + 12'd2047) >> 9);
           e_w0 <= {1'b0, e_off[8:1]};
           e_n <= (e_kind == EK_AUDIO) ? 11'd1176 : 11'd1024;
         end
       end
-      E_WAIT: if (sd_ack) begin sd_rd <= 1'b0; e_st <= E_STREAM; end
+      E_WAIT: if (sd_ack) begin sd_rd_r <= 1'b0; e_st <= E_STREAM; end
       default: if (!sd_ack) e_st <= E_IDLE;
     endcase
     if (fetch_req) data_pend <= 1'b1;
@@ -918,8 +933,8 @@ module pc9821_atapi_ref #(
         endcase
       end else if (AUDIO_EN && e_kind == EK_AUDIO) begin
         e_odd <= !e_odd;
-        if (!e_odd) cdda_data[15:0] <= sd_buff_dout;
-        else begin cdda_wr <= 1'b1; cdda_data[31:16] <= sd_buff_dout; end
+        if (!e_odd) cdda_data_r[15:0] <= sd_buff_dout;
+        else begin cdda_wr_r <= 1'b1; cdda_data_r[31:16] <= sd_buff_dout; end
       end
     end
   end
@@ -937,6 +952,9 @@ module pc9821_atapi_ref #(
                     : (e_l * 32'd2352 + ((e_kind == EK_DATA) ? 32'd2368 : 32'd2352));
 
   generate if (LOG_EN) begin : g_log
+    if (LOG_CLK_HZ < 1000) begin : g_bad_sysclk
+      pc9821_atapi_ref_log_requires_log_clk_hz_ge_1000 bad_sysclk ();
+    end
     localparam integer MS_DIV = LOG_CLK_HZ / 1000;
     reg [31:0] lg_div = 32'd0;
     reg [15:0] lg_ms = 16'd0;

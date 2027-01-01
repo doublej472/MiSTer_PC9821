@@ -1,5 +1,93 @@
-// The character generator: glyph fetch, the row cache, the user glyph RAM and the configuration record the ITF reads
-// from it. Captures: docs/dev/cg.md.
+// The character generator: glyph fetch, the row cache, the user glyph RAM and the ITF
+// configuration record/overlay (`pc9821_itf_setup`, sharing `u_cg_ram` with zero extra M10Ks).
+//
+// Port-group contract:
+// 1. Clock / Reset / Parameters:
+//    - Single clock `clk_sys`, active-low synchronous reset `rst_n_sys`, scanout enable `pixel_ce`.
+//      No parameters.
+//    - Persistence across `!rst_n_sys`: `u_itf_setup`'s `cg_rec_busy`/`cg_rec_idx` intentionally
+//      run across `!rst_n_sys` so the 40-byte SETUP record and DIP mirror finish restoring before
+//      CPU reset release. `win_rd_d` (power-up `0`) and `blk_wr_q` are resetless 1-cycle pipeline
+//      registers that persist across `!rst_n_sys` (a window read or burst beat on reset entry can
+//      hold `win_rd_d`/`blk_wr_q` for 1 cycle).
+// 2. Handshake:
+//    - CPU I/O (`io_wr`, `io_rd`, `io_addr`, `io_din`, `io_dout`): 1-cycle strobes on ports `0xA1`
+//      (JIS high / column), `0xA3` (JIS low / row - 0x20), `0xA5` (bit 5 inverted half, bits 4:0
+//      line), and `0xA9` (pattern byte); `0xA1`/`0xA3`/`0xA5` read back directly per Xe10 hardware
+//      (docs/probes/PORTS.TXT).
+//    - CG Window (`cg_win_byte_sel[5:0]`, `cg_win_rd`, `cg_win_dout`, `cg_win_din`, `cg_win_we`,
+//      `cg_win_byte_hold`): `cg_win_rd` is a 1-`clk_sys` strobe internally extended 1 cycle via
+//      `win_rd_d` (`cg_rd_win = cg_win_rd | win_rd_d`); caller must keep `cg_win_byte_sel` stable
+//      through the following `clk_sys` cycle when `cg_win_dout` is sampled. `cg_win_we` is a
+//      1-cycle writable-gaiji store (`0x56`/`0x57` two-byte class, `win_page=1`); a single
+//      same-cycle collision with an `0xA9` write is deferred in `win_pend` (R7), and a second
+//      window store while `win_pend && cg_ram_we` triggers sim-only `$fatal`.
+//    - Wait/hold outputs (combinational): `cg_rd_hold` asserts while a JIS 8-dword SDRAM burst is
+//      pending/in-flight (`!cg_blk_here`), during `blk_wr_q`, or while shared port-A read data
+//      for `0xA9` (`cg_blkm`, `u_cg_ram` gaiji, or `u_ank`/`u_ank8` ANK) is not yet captured.
+//      `cg_win_byte_hold` asserts ONLY for JIS window reads while the 8-dword burst or its final
+//      `cg_blkm` write is pending (`cg_jis && (!cg_blk_here || blk_wr_q)`); gaiji/ANK window reads
+//      have no hold and rely on the 1-`clk_sys` RAM read cycle.
+//    - Font SDRAM Fetch (`font_req`, `font_req_addr[18:0]`, `font_word_valid`,
+//      `font_word_data[31:0]`): shared 8-dword burst client for CPU JIS misses (`fnt_act`,
+//      priority) and row-cache walker (`wk_act`), mutually exclusive (sim-only `$fatal`); beats
+//      arriving while idle are ignored.
+//    - ANK Load (`font_ld_addr[17:0]`, `font_ld_data[15:0]`, `font_ld_we`): 1-cycle write strobe
+//      for `0x000..0x7FF` (8x16) and `0x800..0xBFF` (8x8); `font_ld_addr < ANK_LOAD_MAX`
+//      (`18'h00C00`) and mutually exclusive with active `cg_win_rd || io_rd` (sim-only `$fatal`).
+//    - Row-cache walker (`wk_go`, `wk_k`, `wk_bank_in`, `v_sad`, `v_pitch`, `v_col40`, `hdot`,
+//      `wk_tr_read`, `wk_tr_addr`, `tram_vid_q`, `dbg_wk_skips`): `wk_go` is a level sampled ONLY
+//      on `pixel_ce && (hdot == 10'd0)`; accepted in `W_IDLE` (latching `wk_k`/`v_sad`/`wk_bank_in`),
+//      otherwise increments saturating `dbg_wk_skips`. Per cell `0..79`, walker drives `wk_tr_read`
+//      high at `adot == 3'd0` (`hdot[2:0] == 0`) with `wk_tr_addr` (`lo` in `W_LO`, `hi` in `W_HI`)
+//      and captures `tram_vid_q` at `adot == 3'd1` (`W_LOC`/`W_HIC`).
+// 3. Latency & Mode Asymmetry:
+//    - `io_dout`: 0-`clk_sys` combinational on `io_addr` (`0xA1`/`0xA3`/`0xA5` live registers;
+//      unmapped `8'hFF`; `0xA9` combinational from held/live port-A bytes, stalling via
+//      `cg_rd_hold` for 1-`clk_sys` port-A recapture after writes/window reads/ANK loads or for
+//      an 8-dword JIS SDRAM burst + 1-`clk_sys` `blk_wr_q` + 1-`clk_sys` `cg_blkm` read).
+//    - `cg_win_dout`: 1-`clk_sys` registered RAM read latency after `cg_win_rd` (`u_cg_ram` +
+//      `u_itf_setup` overlay, `u_ank`/`u_ank8`, or `cg_blkm`), plus JIS burst + `blk_wr_q` wait
+//      (`cg_win_byte_hold`) on a JIS miss; dummy/blank bytes (`CG_LOW_DUMMY`, `CG_LOW_FF`, `8'h00`)
+//      are combinational.
+//    - Video scanout reads (`ank_rd_addr` -> `ank_word`, `jc_rd_*` -> `jc_rd_q`,
+//      `cg_ram_vid_addr` -> `cg_ram_vid_q`): exact 1-`pixel_ce` registered read latency
+//      (`u_ank`/`u_ank8`, `u_jis_cache`, `u_cg_ram` port B); `jc_rd_en` gates off
+//      `jc_rd_cell >= JC_CELLS` during horizontal blanking.
+//    - Walker TRAM read: expects exact 1-`pixel_ce` registered read latency from `wk_tr_read`/
+//      `wk_tr_addr` (at `adot == 0`) to `tram_vid_q` (sampled at `adot == 1`).
+//    - Mode asymmetry & Xe10 CG rules:
+//      * `font8` (live) selects 8x8 + simple-graphics rows `8..15` on `0xA9`/window, packing
+//        left column (`code[3:0]` top-down) in bits `[7:4]` and right column (`code[7:4]`) in
+//        bits `[3:0]` (`docs/probes/KIT14-XE10-FF1C.TXT`); `v_font8` (frame snapshot) selects
+//        `u_ank8` vs `u_ank` on scanout `ank_word`.
+//      * Two-byte codes with `cg_code[6:0] == 7'h00` (JIS rows `0x00`/`0x80`) read `0x00`
+//        across port `0xA9` (both halves) and both window pages (`docs/probes/KIT13-XE10-CG4A.TXT`,
+//        `docs/probes/LNX-XE10-CGJIS.TXT`); JIS columns `< 0x20` clamp to column `0x20`
+//        (`docs/probes/KIT1-XE10-CG0-USERCG.TXT`). Rows past `FONT.ROM` (`0x46800`) read `0x00`
+//        (uninitialized on real Xe10 hardware).
+//      * One-byte codes (`cg_code[15:8] == 8'h00`, including `0x0056`/`0x0057`) ignore both
+//        port `0xA9` and `0xA4000` window writes — only two-byte gaiji (`0x8056`/`0x8057`) are
+//        writable (`docs/probes/LNX-XE10-CG_A9_1B.TXT`) — and read their ANK glyph regardless of
+//        `cg_lr` (`docs/probes/XE10CG3-XE10-CG-USERCG.TXT`).
+//      * Unused low window pages (`win_page == 0`) read `0x8F` (`CG_LOW_DUMMY`: gaiji and wide
+//        rows outside `0x0C..0x0F`/`0x59..0x5C`) or `0xFF` (`CG_LOW_FF`: one-byte, `0x09..0x0B`,
+//        and wide rows `0x0C..0x0F`/`0x59..0x5C`), while one-byte odd bytes with window bit 5 set
+//        read `0x00` (`docs/probes/KIT13-XE10-CG4A.TXT`). Real Xe10 port access timing (~826 ns)
+//        is referenced in `docs/probes/IO.TXT`.
+// 4. Packing & Valid Ranges:
+//    - `cg_win_byte_sel[5:0]`: `[5]` blank (one-byte odd bytes), `[4]` page (`1` active/high,
+//      `0` dummy/low), `[3:0]` glyph row.
+//    - `ank_rd_addr[10:0]`: `{code[7:0], line[3:1]}` (`u_ank8` indexes `{ank_rd_addr[10:3],
+//      ank_rd_addr[1:0]}`). `cg_ram_vid_addr[12:0]`: `{code_hi[6:0], code_lo[0], half, line[3:0]}`.
+//    - `jc_rd_bank`/`wk_bank_in`: valid `0..JC_BANKS-1` (`0..2`), and walker writes must stay
+//      bank-disjoint from `jc_rd_bank` (sim-only `$fatal`). `jc_rd_cell[6:0]`: `0..79` active
+//      (`>= 80` gated off); `jc_rd_word[1:0]`: `0..3`. `wk_tr_addr[13:0]`: `{1'b0, wordidx[11:0],
+//      hi_byte}` (`0..8191`). `wk_k[9:0]`, `v_pitch[7:0]`, `v_col40`, `v_sad[15:0]`: full width.
+//    - `cg_record_restore`/`setup_cfg[23:0]`/`cfg_ram_mib[6:0]`/`cfg_seed_en`/`cfg_seed_reload`:
+//      delegated to `u_itf_setup` sharing `u_cg_ram` port A. Precondition: `cfg_ram_mib >= 1`
+//      when `cfg_seed_en=1` (sim-only `$fatal`).
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_cg (
@@ -13,28 +101,39 @@ module pc9821_cg (
     input  wire [7:0] io_din,
     output wire [7:0] io_dout,
 
+    // Window byte selector: [5] blank (one-byte odd bytes), [4] page (1=active, 0=low dummy),
+    // [3:0] glyph row.
     input  wire  [5:0] cg_win_byte_sel,
     input  wire        cg_win_rd,
     output wire  [7:0] cg_win_dout,
     input  wire  [7:0] cg_win_din,
+    // Producer precondition: a second writable-gaiji window store must not collide with an
+    // 0xA9 write while `win_pend` still holds an undrained earlier window store (enforced below).
     input  wire        cg_win_we,
     output wire        cg_win_byte_hold,
 
     output wire  [18:0] font_req_addr,
     output wire         font_req,
+    // Beats arriving while neither CPU nor walker fetch is active (`!(fnt_act || wk_act)`) are ignored.
     input  wire         font_word_valid,
     input  wire  [31:0] font_word_data,
+    // Combinational wait request while JIS burst / blk_wr_q or shared port-A read capture is pending.
     output wire         cg_rd_hold,
 
+    // ANK ROM load port: word address must stay < ANK_LOAD_MAX (18'h00C00; 0x000..0x7FF 8x16,
+    // 0x800..0xBFF 8x8) and not overlap active CG reads (enforced by sim-only $fatal).
     /* verilator lint_off UNUSEDSIGNAL */
     input wire [17:0] font_ld_addr,
     /* verilator lint_on UNUSEDSIGNAL */
     input wire [15:0] font_ld_data,
     input wire        font_ld_we,
 
+    // `cg_rec_busy` intentionally runs across `!rst_n_sys`: pc9821_system.sv pulses
+    // `sdip_seed_pulse` around reset so the configuration record is written before release.
     input  wire        cg_record_restore,
     input  wire [23:0] setup_cfg,
 
+    // Must be >= 1 when cfg_seed_en=1 (cfg_seed_byte subtracts 1 MiB; enforced by sim-only $fatal).
     input  wire  [6:0] cfg_ram_mib,
     input  wire        cfg_seed_en,
     input  wire        cfg_seed_reload,
@@ -42,6 +141,10 @@ module pc9821_cg (
     input  wire [10:0] ank_rd_addr,
     input  wire        v_font8,
     input  wire        font8,
+    // Row-cache scanout read: jc_rd_bank and wk_bank_in must stay in 0..JC_BANKS-1 and walker
+    // writes must remain bank-disjoint from jc_rd_bank (sim-only $fatal). jc_rd_cell is
+    // 0..JC_CELLS-1 during active scanout; values >= JC_CELLS during horizontal blanking are
+    // cleanly gated off by jc_rd_en.
     input  wire [1:0]  jc_rd_bank,
     input  wire [6:0]  jc_rd_cell,
     input  wire [1:0]  jc_rd_word,
@@ -62,6 +165,18 @@ module pc9821_cg (
     output wire [13:0] wk_tr_addr,
     output wire [15:0] dbg_wk_skips
 );
+
+  // Declared ANK font-load bound (enforced by sim-only $fatal): 0x000..0x7FF 8x16, 0x800..0xBFF 8x8.
+  localparam [17:0]  ANK_LOAD_MAX = 18'h00C00;
+
+  // Declared row-cache bounds: jc_rd_bank/wk_bank_in in 0..JC_BANKS-1; jc_rd_cell >= JC_CELLS during
+  // horizontal blanking is gated off by jc_rd_en.
+  localparam integer JC_BANKS = 3;
+  localparam integer JC_CELLS = 80;
+  localparam integer JC_WORDS = 4;
+  localparam integer JC_BANK  = JC_CELLS * JC_WORDS;
+  localparam integer JC_DEPTH = JC_BANKS * JC_BANK;
+  localparam integer JC_AW    = $clog2(JC_DEPTH);
 
   // NP2kai io/cgrom.c.
   /* verilator lint_off PROCASSINIT */
@@ -117,11 +232,6 @@ module pc9821_cg (
   reg          fnt_act;
   reg  [3:0]   fnt_step;
 
-  localparam integer JC_CELLS = 80;
-  localparam integer JC_WORDS = 4;
-  localparam integer JC_BANK  = JC_CELLS * JC_WORDS;
-  localparam integer JC_BANKS = 3, JC_DEPTH = JC_BANKS * JC_BANK;
-  localparam integer JC_AW    = $clog2(JC_DEPTH);
   localparam [2:0] W_IDLE=3'd0, W_LO=3'd1, W_LOC=3'd2, W_HI=3'd3, W_HIC=3'd4,
                    W_DEC=3'd5, W_REQ=3'd6;
   reg          wk_act;
@@ -148,8 +258,8 @@ module pc9821_cg (
   /* verilator lint_on WIDTHEXPAND */
   /* verilator lint_on WIDTHTRUNC */
 
-  // The size of FONT.ROM's copy (tools/images/pack_layout.py FONT_SIZE). Rows past it read 0x00, as NP2kai's; the
-  // Xe10's change between boots (docs/dev/cg.md).
+  // The size of FONT.ROM's copy (tools/images/pack_layout.py FONT_SIZE). Rows past it read 0x00, as NP2kai's;
+  // on a real Xe10 they are uninitialized and vary between boots.
   localparam [18:0] FONT_ROM_BYTES = 19'h46800;
   wire fnt_past_rom = (fnt_base_r >= FONT_ROM_BYTES);
   wire fnt_start = !fnt_act && (cg_jis_base != fnt_base_r) && cg_jis;
@@ -179,9 +289,10 @@ module pc9821_cg (
     end
   end
 
-  // The window is writable only in the two-byte class (io/cgrom.c:30 `cgwindow.writable |= 1`).
+  // User CG RAM is writable only in the two-byte class (io/cgrom.c:30 `cgwindow.writable |= 1`;
+  // docs/probes/LNX-XE10-CG_A9_1B.TXT:1205 `O 0xa5` and :1249 `O 0xa5` unchanged after 0x0056 port/window writes).
   wire [12:0] cg_ram_addr = {cg_code[14:8], cg_code[0], cg_lr, cg_line[3:0]};
-  wire        cg_ram_we   = io_wr && (io_addr == 8'hA9) &&
+  wire        cg_ram_we   = io_wr && (io_addr == 8'hA9) && cg_two_byte &&
                             ((cg_code & 16'h007E) == 16'h0056);
   wire        cg_gaiji_writable = cg_two_byte && ((cg_code & 16'h007E) == 16'h0056);
 
@@ -209,6 +320,11 @@ module pc9821_cg (
       win_pend_din  <= cg_win_din;
     end else if (!cg_ram_we) win_pend <= 1'b0;
   end
+  // synthesis translate_off
+  always @(posedge clk_sys)
+    if (rst_n_sys && win_st && win_pend && cg_ram_we)
+      $fatal(1, "pc9821_cg: back-to-back window gaiji write dropped pending write during 0xA9 collision");
+  // synthesis translate_on
   wire        cg_wr_win  = !cg_ram_we && (win_pend || win_st);
   wire [12:0] cg_wr_addr = !cg_wr_win ? cg_ram_addr : win_pend ? win_pend_addr : cg_win_ram_addr;
   wire  [7:0] cg_wr_data = !cg_wr_win ? io_din : win_pend ? win_pend_din : cg_win_din;
@@ -235,192 +351,32 @@ module pc9821_cg (
   wire  [7:0] cg_ank_win_byte  = font8 ? cg_ank8(cg_code[7:0], win_row, font8_cg_word) :
                                  cg_ank_win_addr[0] ? font_cg_word[15:8] : font_cg_word[7:0];
 
-  localparam [12:0]  CG_RECORD_ADDR  = 13'h810;
+  /* verilator lint_off UNUSEDSIGNAL */ // Observed by legacy tb_pc9821_gdc_text via u_cg.cg_rec_busy
+  wire        cg_rec_busy;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        cg_rec_step;
+  wire [12:0] cg_rec_addr;
+  wire  [7:0] cg_rec_data;
 
-  // The record's rows: ITF table BANK4@0x4924. The ITF checks the AA55 marker and a zero sum
-  // (BANK4@0xFC677-0xFC6B5). Rows and SETUP items: docs/dev/bios-setup.md.
-  function automatic [7:0] cg_record_row(input [3:0] idx);
-    begin
-      case (idx)
-        4'd0:  cg_record_row = 8'h04;
-        4'd1:  cg_record_row = 8'hC1;
-        4'd2:  cg_record_row = {~setup_cfg[7], 2'b00, ~setup_cfg[4], ~setup_cfg[3], 3'b100};
-        4'd3:  cg_record_row = {6'b100000, ~setup_cfg[17:16]};
-        4'd4:  cg_record_row = 8'hCF;
-        4'd5:  cg_record_row = 8'hFF;
-        4'd6:  cg_record_row = 8'h00;
-        4'd7:  cg_record_row = 8'h00;
-        4'd8:  cg_record_row = 8'hAA;
-        4'd9:  cg_record_row = 8'h55;
-        4'd11: cg_record_row = 8'h86;
-        4'd12: cg_record_row = 8'h8A;
-        4'd13: cg_record_row = 8'hFF;
-        default: cg_record_row = 8'h00;
-      endcase
-    end
-  endfunction
-
-  wire [7:0] cg_record_cksum = 8'd0 - (8'h8E + cg_record_row(4'd2) + cg_record_row(4'd3));
-
-  function automatic [7:0] cg_record_byte(input [3:0] idx);
-    cg_record_byte = (idx == 4'd10) ? cg_record_cksum : cg_record_row(idx);
-  endfunction
-
-  localparam [111:0] CG_RECORD_INIT = 112'hff8a_86e5_55aa_0000_ffcf_810c_c104;
-
-  /* verilator lint_off PROCASSINIT */
-  reg [6:0] cfg_ram_mib_eff = 7'd16;
-  always @(posedge clk_sys) begin
-    if (!rst_n_sys) cfg_ram_mib_eff <= cfg_ram_mib;
-  end
-  /* verilator lint_on PROCASSINIT */
-
-  // The DIP port mirror, store 0x40..0x5B, copied into the ports at BANK4@0xFC42D. Bank A docs/probes/PORTS.TXT:258,
-  // bank B BANK4@0x4818. Cell 0x51 is port 0x31's image with bit 4 as odd parity (BANK4@0x4839-0x4849).
-  localparam [223:0] CG_MIRROR_BYTES =
-      224'h9849_7f7f_bfff_7f7c_3e76_e37c_0000_0000_8080_8080_8080_8080_8080_808f;
-
-  // The saved table's length at store 0x400/0x401 (written at BANK4@0x2136-0x2192, checked at BANK4@0x1D34-0x1D64).
-  localparam [5:0]   CG_RESTORE_LEN  = 6'd40;
-  localparam [5:0]   CG_RESTORE_LAST = CG_RESTORE_LEN - 6'd1;
-  localparam [12:0]  CG_TABLE_LEN_ADDR = 13'h400;
-  function automatic [12:0] cg_restore_addr(input [5:0] idx);
-    begin
-      if (idx < 6'd14)       cg_restore_addr = CG_RECORD_ADDR + {9'd0, idx[3:0]};
-      else if (idx < 6'd26)  cg_restore_addr = 13'h040 + {7'd0, (idx - 6'd14)};
-      else if (idx < 6'd38)  cg_restore_addr = 13'h050 + {7'd0, (idx - 6'd26)};
-      else                   cg_restore_addr = CG_TABLE_LEN_ADDR + {12'd0, idx[0]};
-    end
-  endfunction
-  // Cell 0x51's odd-parity bit (BANK4@0x4843-0x4847 `test al,0xff / jpo / xor al,0x10`).
-  wire [7:0] cg_mirror_851e = {setup_cfg[7:5], ~(^(setup_cfg[7:0] & 8'hEF)), setup_cfg[3:0]};
-  function automatic [7:0] cg_restore_byte(input [5:0] idx);
-    reg [31:0] pos;
-    begin
-      if (idx < 6'd14) begin
-        cg_restore_byte = cg_record_byte(idx[3:0]);
-      end else if (idx >= 6'd38) begin
-        cg_restore_byte = 8'h00;
-      end else begin
-        pos = (idx < 6'd26) ? {26'd0, (idx - 6'd14)} : {26'd0, (idx - 6'd26)} + 32'd16;
-        // The ITF copies this mirror into the ports at power-on (BANK4@0x4439-0x4465).
-        if (idx == 6'd29)      cg_restore_byte = setup_cfg[15:8];
-        else if (idx == 6'd28) cg_restore_byte = setup_cfg[23:16];
-        else if (idx == 6'd27) cg_restore_byte = cg_mirror_851e;
-        else              cg_restore_byte = CG_MIRROR_BYTES[pos*8 +: 8];
-      end
-    end
-  endfunction
-
-  reg         cg_rec_busy;
-  reg  [5:0]  cg_rec_idx;
-  /* verilator lint_off PROCASSINIT */
-  initial begin
-    cg_rec_busy = 1'b0;
-    cg_rec_idx  = 6'd0;
-  end
-  /* verilator lint_on PROCASSINIT */
-  wire        cg_rec_step = cg_rec_busy && !cg_we && !cg_rd_win && !io_rd;
-  wire [12:0] cg_rec_addr = cg_restore_addr(cg_rec_idx);
-  wire  [7:0] cg_rec_data = cg_restore_byte(cg_rec_idx);
-
-  always @(posedge clk_sys) begin
-    if (cg_record_restore) begin
-      cg_rec_busy <= 1'b1;
-      cg_rec_idx  <= 6'd0;
-    end else if (cg_rec_step) begin
-      if (cg_rec_idx == CG_RESTORE_LAST) cg_rec_busy <= 1'b0;
-      else                               cg_rec_idx  <= cg_rec_idx + 6'd1;
-    end
-  end
-
-  // The ITF's CG RAM test wipes the store (@0xF8061-0xF80F4) before it reads CPU mode (@0xF95F3) and memory size
-  // (@0xF8BD7, @0xF8ECD-0xF8F02) from it. The machine's record survives that, so it is written again.
-  localparam [4:0] CFG_SEED_LEN = 5'd20;
-  wire [7:0] cfg_mib8 = {1'b0, cfg_ram_mib_eff};
-  function automatic [12:0] cfg_seed_addr(input [4:0] idx);
-    reg [3:0] rec_idx;
-    begin
-      case (idx)
-        5'd0: cfg_seed_addr = 13'h0497;
-        5'd1: cfg_seed_addr = 13'h1CA7;
-        5'd2: cfg_seed_addr = 13'h1C67;
-        5'd3: cfg_seed_addr = 13'h1C6D;
-        5'd4: cfg_seed_addr = 13'h1C6E;
-        5'd5: cfg_seed_addr = 13'h1C6F;
-        default: begin
-          rec_idx = idx[3:0] - 4'd6;
-          cfg_seed_addr = CG_RECORD_ADDR + {9'd0, rec_idx};
-        end
-      endcase
-    end
-  endfunction
-  function automatic [7:0] cfg_seed_byte(input [4:0] idx);
-    reg [3:0] rec_idx;
-    begin
-      case (idx)
-        5'd0: cfg_seed_byte = 8'h01;
-        5'd1: cfg_seed_byte = 8'h28;
-        5'd2: cfg_seed_byte = (cfg_ram_mib_eff >= 7'd16) ? 8'hF0
-                                                      : ((cfg_mib8 - 8'd1) << 4);
-        5'd3: cfg_seed_byte = (cfg_ram_mib_eff >= 7'd16) ? 8'h78
-                                                      : ((cfg_mib8 - 8'd1) << 3);
-        5'd4: cfg_seed_byte = (cfg_ram_mib_eff > 7'd16) ? (cfg_mib8 - 8'd16) : 8'h00;
-        5'd5: cfg_seed_byte = (cfg_ram_mib_eff > 7'd16) ? ((cfg_mib8 - 8'd16) >> 8) : 8'h00;
-        default: begin
-          rec_idx = idx[3:0] - 4'd6;
-          cfg_seed_byte = cg_record_byte(rec_idx);
-        end
-      endcase
-    end
-  endfunction
-
-  function automatic [5:0] cfg_seed_dec(input [12:0] a);
-    begin
-      if ((a[12:4] == CG_RECORD_ADDR[12:4]) && (a[3:0] <= 4'd13))
-        cfg_seed_dec = {1'b1, 1'b0, a[3:0]} + 6'd6;
-      else begin
-        case (a)
-          13'h0497: cfg_seed_dec = {1'b1, 5'd0};
-          13'h1CA7: cfg_seed_dec = {1'b1, 5'd1};
-          13'h1C67: cfg_seed_dec = {1'b1, 5'd2};
-          13'h1C6D: cfg_seed_dec = {1'b1, 5'd3};
-          13'h1C6E: cfg_seed_dec = {1'b1, 5'd4};
-          13'h1C6F: cfg_seed_dec = {1'b1, 5'd5};
-          default:  cfg_seed_dec = 6'd0;
-        endcase
-      end
-    end
-  endfunction
-  wire [5:0] cfg_seed_rd = cfg_seed_dec(cg_rd_addr);
-  reg [CFG_SEED_LEN-1:0] cfg_wt_written;
-  wire [5:0] cfg_seed_wr = cfg_seed_dec(cg_wr_addr);
-  /* verilator lint_off PROCASSINIT */
-  initial begin
-    cfg_wt_written = {CFG_SEED_LEN{1'b0}};
-  end
-  /* verilator lint_on PROCASSINIT */
-  always @(posedge clk_sys) begin
-    if (!rst_n_sys || cfg_seed_reload) begin
-      cfg_wt_written <= {CFG_SEED_LEN{1'b0}};
-    end else if (cg_we && cfg_seed_en) begin
-      if (cfg_seed_wr[5]) cfg_wt_written[cfg_seed_wr[4:0]] <= 1'b1;
-    end
-  end
-  wire [4:0] cfg_seed_sel = cfg_seed_rd[4:0];
-  /* verilator lint_off PROCASSINIT */
-  reg        cfg_seed_hit_q = 1'b0;
-  reg  [7:0] cfg_seed_read_q = 8'd0;
-  /* verilator lint_on PROCASSINIT */
-  /* verilator lint_off PROCASSINIT */
-  reg        cfg_wt_hit_q = 1'b0;
-  /* verilator lint_on PROCASSINIT */
-  always @(posedge clk_sys) begin
-    cfg_seed_hit_q  <= cfg_seed_en && cfg_seed_rd[5];
-    cfg_seed_read_q <= cfg_seed_byte(cfg_seed_sel);
-    cfg_wt_hit_q    <= cfg_wt_written[cfg_seed_sel];
-  end
-  assign cg_ram_q = (cfg_seed_hit_q && !cfg_wt_hit_q) ? cfg_seed_read_q : cg_ram_read;
+  pc9821_itf_setup u_itf_setup (
+      .clk_sys          (clk_sys),
+      .rst_n_sys        (rst_n_sys),
+      .cg_record_restore(cg_record_restore),
+      .setup_cfg        (setup_cfg),
+      .cfg_ram_mib      (cfg_ram_mib),
+      .cfg_seed_en      (cfg_seed_en),
+      .cfg_seed_reload  (cfg_seed_reload),
+      .restore_can_step (!cg_we && !cg_rd_win && !io_rd),
+      .rd_addr          (cg_rd_addr),
+      .wr_addr          (cg_wr_addr),
+      .wr_en            (cg_we),
+      .ram_rd_data      (cg_ram_read),
+      .rec_busy         (cg_rec_busy),
+      .rec_step         (cg_rec_step),
+      .rec_addr         (cg_rec_addr),
+      .rec_data         (cg_rec_data),
+      .ovl_rd_data      (cg_ram_q)
+  );
 
   wire        cg_do_write = cg_we;
   wire        cg_port_we   = cg_do_write || cg_rec_step;
@@ -432,11 +388,11 @@ module pc9821_cg (
       .AW(13),
       .DW(8),
       .INIT_EN(1'b1),
-      .INIT_BYTES({144'd0, CG_RECORD_INIT}),
+      .INIT_BYTES({144'd0, pc9821_itf_setup_pkg::CG_RECORD_INIT}),
       .INIT_LEN(14),
-      .INIT_OFFSET(13'h810),
+      .INIT_OFFSET(pc9821_itf_setup_pkg::CG_RECORD_ADDR),
       .INIT2_EN(1'b1),
-      .INIT2_BYTES({32'd0, CG_MIRROR_BYTES}),
+      .INIT2_BYTES({32'd0, pc9821_itf_setup_pkg::CG_MIRROR_BYTES}),
       .INIT2_LEN(28),
       .INIT2_OFFSET(13'h040)
   ) u_cg_ram (
@@ -446,31 +402,73 @@ module pc9821_cg (
       .data_b(8'h00), .wren_b(1'b0), .q_b(cg_ram_vid_q)
   );
 
-  wire [4:0]  cg_blk_idx     = {cg_lr, cg_line[3:0]};
-  wire        cg_win_blk_pg  = cg_ver078 ? 1'b0 : (cg_wide ? cg_lr : win_page);
-  wire [4:0]  cg_win_blk_idx = {cg_win_blk_pg, win_row};
-  reg  [31:0] cg_port_word_q, cg_win_word_q;
-  reg  [1:0]  cg_port_byte_q, cg_win_byte_q;
+  localparam integer JIS_ROWS  = 92;
+  localparam integer ANK_WORDS = 2048;
+  localparam integer ANK_AW    = $clog2(ANK_WORDS);
+  wire font_ld_ank16 = font_ld_we && (font_ld_addr[17:ANK_AW] == 7'd0);
+  wire font_ld_ank8  = font_ld_we && (font_ld_addr[17:10] == 8'b0000_0010);
+
+  wire [4:0]  cg_blk_idx      = {cg_lr, cg_line[3:0]};
+  wire        cg_win_blk_pg   = cg_ver078 ? 1'b0 : (cg_wide ? cg_lr : win_page);
+  wire [4:0]  cg_win_blk_idx  = {cg_win_blk_pg, win_row};
+  wire [4:0]  cg_blk_sel      = cg_rd_win ? cg_win_blk_idx : cg_blk_idx;
+  wire        cg_blk_wr       = fnt_act && font_word_valid;
+  wire        cg_blk_sel_port = !cg_rd_win && !io_wr && !cg_blk_wr;
+  reg  [31:0] cg_blk_word_q;
+  reg  [1:0]  cg_blk_byte_q;
+  reg         cg_blk_live, cg_blk_have;
+  reg  [7:0]  cg_blk_hold_r;
+  wire  [7:0] cg_blk_byte     = cg_blk_word_q[{cg_blk_byte_q, 3'b000} +: 8];
   always @(posedge clk_sys) begin
-    cg_port_word_q <= cg_blkm[cg_blk_idx[4:2]];
-    cg_port_byte_q <= cg_blk_idx[1:0];
-    cg_win_word_q  <= cg_blkm[cg_win_blk_idx[4:2]];
-    cg_win_byte_q  <= cg_win_blk_idx[1:0];
+    cg_blk_word_q <= cg_blkm[cg_blk_sel[4:2]];
+    cg_blk_byte_q <= cg_blk_sel[1:0];
+    if (!rst_n_sys) begin
+      cg_blk_live   <= 1'b0;
+      cg_blk_have   <= 1'b0;
+      cg_blk_hold_r <= 8'd0;
+    end else begin
+      cg_blk_live <= cg_blk_sel_port;
+      cg_blk_have <= (cg_blk_live || cg_blk_have) && !io_wr && !cg_blk_wr;
+      if (cg_blk_live) cg_blk_hold_r <= cg_blk_byte;
+    end
   end
   // The machine takes about 826 ns here (docs/probes/IO.TXT, 61-port arm; 0xA9 itself is not in it).
   reg blk_wr_q;
-  always @(posedge clk_sys) blk_wr_q <= fnt_act && font_word_valid;
-  wire  [7:0] cg_port_blk_byte = cg_port_word_q[{cg_port_byte_q, 3'b000} +: 8];
-  wire  [7:0] cg_win_blk_byte  = cg_win_word_q[{cg_win_byte_q, 3'b000} +: 8];
-  wire        cg_blk_here = cg_jis && !fnt_act && (fnt_base_r == cg_jis_base);
+  always @(posedge clk_sys) blk_wr_q <= cg_blk_wr;
+  wire  [7:0] cg_port_blk_byte = cg_blk_live ? cg_blk_byte : cg_blk_hold_r;
+  wire  [7:0] cg_win_blk_byte  = cg_blk_byte;
+  wire        cg_blk_here      = cg_jis && !fnt_act && (fnt_base_r == cg_jis_base);
   wire  [7:0] cg_jis_port_data = cg_port_blk_byte;
-  assign cg_rd_hold = (cg_jis && (!cg_blk_here || blk_wr_q)) ||
-                      (cg_gaiji && (io_addr == 8'hA9) && !cg_port_live && !cg_port_have);
+
+  // u_ank / u_ank8 port A is shared with cg_rd_win; mirror u_cg_ram's live/have hold discipline.
+  wire        cg_ank_ld  = font_ld_ank16 || font_ld_ank8;
+  wire        cg_ank_sel = !cg_rd_win && !io_wr && !cg_ank_ld;
+  reg         font8_q;
+  reg         cg_ank_live, cg_ank_have;
+  reg   [7:0] cg_ank_hold_r;
+  always @(posedge clk_sys) begin
+    if (!rst_n_sys) begin
+      font8_q       <= 1'b0;
+      cg_ank_live   <= 1'b0;
+      cg_ank_have   <= 1'b0;
+      cg_ank_hold_r <= 8'd0;
+    end else begin
+      font8_q     <= font8;
+      cg_ank_live <= cg_ank_sel;
+      cg_ank_have <= (cg_ank_live || (cg_ank_have && (font8 == font8_q))) && !io_wr && !cg_ank_ld;
+      if (cg_ank_live) cg_ank_hold_r <= cg_ank_port_byte;
+    end
+  end
+  wire [7:0] cg_ank_port_data = cg_ank_live ? cg_ank_port_byte : cg_ank_hold_r;
 
   // The user-CG RAM port serves the window too, so the port's own byte is kept, and IN 0xA9 waits while there is none.
-  wire       cg_port_sel = !cg_port_we && !cg_rd_win;
-  reg        cg_port_live, cg_port_have;
-  reg  [7:0] cg_port_byte_r;
+  wire        cg_port_sel = !cg_port_we && !cg_rd_win;
+  reg         cg_port_live, cg_port_have;
+  reg   [7:0] cg_port_byte_r;
+  assign cg_rd_hold = (cg_jis && (!cg_blk_here || blk_wr_q || (!cg_blk_live && !cg_blk_have))) ||
+                      (cg_gaiji && (io_addr == 8'hA9) && !cg_port_live && !cg_port_have) ||
+                      (cg_p_ank && !cg_line[4] && (io_addr == 8'hA9) && !cg_ank_live && !cg_ank_have);
+
   always @(posedge clk_sys) begin
     if (!rst_n_sys) begin
       cg_port_live <= 1'b0;
@@ -484,12 +482,12 @@ module pc9821_cg (
 
   // In cgrom_ia9's branch order (io/cgrom.c:198 `if ((type >= 0x09) && (type < 0x0c))`).
   wire [7:0] cg_pattern = cg_gaiji      ? (cg_port_live ? cg_ram_q : cg_port_byte_r) :
-                          cg_p_ank      ? (cg_line[4] ? 8'h00 : cg_ank_port_byte) :
+                          cg_p_ank      ? (cg_line[4] ? 8'h00 : cg_ank_port_data) :
                           (cg_p_blank || cg_col0) ? 8'h00 :
                                           cg_jis_port_data;
 
-  // Unused low pages read 0x8F or 0xFF by class and row on the Xe10; NP2kai has one dummy page. Table:
-  // docs/dev/cg.md. A one-byte code's odd bytes read 00 where window address bit 5 is set
+  // Unused low pages read 0x8F or 0xFF by class and row on the Xe10; NP2kai has one dummy page.
+  // A one-byte code's odd bytes read 00 where window address bit 5 is set
   // (docs/probes/KIT13-XE10-CG4A.TXT:1456 `block 01: even FF, odd 00`).
   localparam [7:0] CG_LOW_DUMMY = 8'h8F;
   localparam [7:0] CG_LOW_FF    = 8'hFF;
@@ -508,14 +506,17 @@ module pc9821_cg (
     else                   cg_win_byte_r = cg_win_blk_byte;
   end
   assign cg_win_dout = cg_win_byte_r;
-  assign cg_win_byte_hold = cg_jis && !cg_blk_here;
-
-  localparam integer JIS_ROWS  = 92;
-  localparam integer ANK_WORDS = 2048;
-  localparam integer ANK_AW    = $clog2(ANK_WORDS);
+  assign cg_win_byte_hold = cg_jis && (!cg_blk_here || blk_wr_q);
 
   wire [ANK_AW-1:0] font_word_addr = cg_rd_win ? cg_ank_win_addr[11:1]
                                                : cg_ank_port_addr[11:1];
+  wire [15:0] ank16_word, ank8_word;
+
+  // synthesis translate_off
+  always @(posedge clk_sys)
+    if (rst_n_sys && font_ld_we && (font_ld_addr >= ANK_LOAD_MAX))
+      $fatal(1, "pc9821_cg: font_ld_addr 0x%05x >= ANK_LOAD_MAX (0x%05x)", font_ld_addr, ANK_LOAD_MAX);
+  // synthesis translate_on
 
   pc9821_dpram #(
       .AW(ANK_AW),
@@ -523,9 +524,9 @@ module pc9821_cg (
       .DEPTH(ANK_WORDS)
   ) u_ank (
       .clock_a(clk_sys),
-      .address_a(font_ld_we ? font_ld_addr[ANK_AW-1:0] : font_word_addr),
+      .address_a(font_ld_ank16 ? font_ld_addr[ANK_AW-1:0] : font_word_addr),
       .data_a(font_ld_data),
-      .wren_a(font_ld_we && !font_ld_addr[ANK_AW]),
+      .wren_a(font_ld_ank16),
       .q_a(font_cg_word),
       .clock_b(clk_sys),
       .en_b(pixel_ce),
@@ -536,15 +537,14 @@ module pc9821_cg (
   );
 
   // The 8x8 font, loaded at words 0x800-0xBFF.
-  wire [15:0] ank16_word, ank8_word;
   pc9821_dpram #(
       .AW(10),
       .DW(16)
   ) u_ank8 (
       .clock_a(clk_sys),
-      .address_a(font_ld_we ? font_ld_addr[9:0] : {cg_code[7:0], cg_ank_row}),
+      .address_a(font_ld_ank8 ? font_ld_addr[9:0] : {cg_code[7:0], cg_ank_row}),
       .data_a(font_ld_data),
-      .wren_a(font_ld_we && font_ld_addr[ANK_AW]),
+      .wren_a(font_ld_ank8),
       .q_a(font8_cg_word),
       .clock_b(clk_sys),
       .en_b(pixel_ce),
@@ -560,29 +560,34 @@ module pc9821_cg (
   wire [JC_AW-1:0] jc_rd_addr = jc_rd_bank * JC_BANK + {jc_rd_cell, 2'b00} + jc_rd_word;
   /* verilator lint_on WIDTHEXPAND */
   /* verilator lint_on WIDTHTRUNC */
+  wire        jc_rd_en = pixel_ce && (jc_rd_cell < JC_CELLS[6:0]) && (jc_rd_bank < JC_BANKS[1:0]);
   wire [31:0] jc_wr_q_unused;
   pc9821_dpram #(
       .AW(JC_AW), .DW(32), .DEPTH(JC_DEPTH)
   ) u_jis_cache (
       .clock_a(clk_sys), .address_a(wk_wr_addr), .data_a(wk_wr_data),
       .wren_a(wk_wr_en), .q_a(jc_wr_q_unused),
-      .clock_b(clk_sys), .en_b(pixel_ce), .address_b(jc_rd_addr),
+      .clock_b(clk_sys), .en_b(jc_rd_en), .address_b(jc_rd_addr),
       .data_b(32'h0000_0000), .wren_b(1'b0), .q_b(jc_rd_q)
   );
 
   // synthesis translate_off
   always @(posedge clk_sys) begin
-    if (int'(wk_bank_in) >= JC_BANKS || int'(jc_rd_bank) >= JC_BANKS)
+    if (rst_n_sys && (int'(wk_bank_in) >= JC_BANKS || int'(jc_rd_bank) >= JC_BANKS))
       $fatal(1, "pc9821_cg: row-cache bank wk_bank_in %0d / jc_rd_bank %0d outside JC_BANKS", wk_bank_in, jc_rd_bank);
+    if (rst_n_sys && wk_wr_en && (wk_bank == jc_rd_bank))
+      $fatal(1, "pc9821_cg: the row-cache walker wrote the bank the scanout is reading (wk_row=%0d)",
+             wk_row);
+    if (rst_n_sys && cfg_seed_en && (cfg_ram_mib == 7'd0))
+      $fatal(1, "pc9821_cg: cfg_ram_mib must be >= 1 when cfg_seed_en=1 (cfg_ram_mib=%0d)",
+             cfg_ram_mib);
+    if (rst_n_sys && fnt_act && wk_act)
+      $fatal(1, "pc9821_cg: CPU and walker font fetches active simultaneously");
+    if (rst_n_sys && font_ld_we && (cg_win_rd || io_rd))
+      $fatal(1, "pc9821_cg: font_ld_we collided with active CG read (cg_win_rd=%0b io_rd=%0b)",
+             cg_win_rd, io_rd);
   end
   // synthesis translate_on
-
-`ifdef VERILATOR
-  always @(posedge clk_sys)
-    if (wk_wr_en && (wk_bank == jc_rd_bank))
-      $error("pc9821_cg: the row-cache walker wrote the bank the scanout is reading (wk_row=%0d)",
-             wk_row);
-`endif
 
   wire [2:0] adot = hdot[2:0];
   wire wk_two    = |wk_code_hi;

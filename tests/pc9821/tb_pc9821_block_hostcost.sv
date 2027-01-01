@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_BLOCK_HOSTCOST: The host-facing cost of the disk path through the REAL stack the top level wires (pc9821_ata -> pc9821_block_share -> the shared pc9821_block_io engine) counted in the terms the ARM actually pays: HANDSHAKES per sector, 256-word transfers per sector and read-ahead window flushes, for seven realistic guest patterns (a 64-sector READ SECTORS, the DOS per-sector-command read loop, a 64-sector WRITE SECTORS, the per-sector-command write loop, an 8-page EMM386 swap pattern in both command shapes, and the per-sector read loop with a floppy read interleaved every four sectors), with a parameterised host model that charges the measured request-to-ack round trip, the ARM's per-word stream cost and -- for a write -- the FileSeek/FileWriteAdv the ARM performs AFTER its word loop (O_SYNC on the OSD's writable image, user_io.cpp:2151). It prints clk/sector, stall/sector, handshakes/sector and words/sector for every pattern, proves each sector's data is byte-exact in both directions, and pins that a sequential read stays at ~0.2 handshakes/sector, that the per-sector-command read loop keeps its read-ahead run across the EMM386 swap pattern's page writes (the bench FAILS at 24 read handshakes for 64 read sectors before that change and PASSES at 10), that a floppy read interleaved between every four disk sectors costs the disk NEITHER its read-ahead window NOR its handshake amortisation (the bench FAILS at 24 disk handshakes and 15 window losses before the window carried its image's tag, and PASSES at 6 with none), that a floppy-only sequential read is one handshake per block (the bench FAILS at 3 handshakes, 1 of them multi-block), and that the write direction is one host handshake per sector by construction - the drive's buffer holds one sector - with the ARM's own FileSeek/FileWriteAdv of the 512 bytes sitting between one handshake and the next, which the bench sweeps (wr_tail 0 / 1500 / 20000 clk) because that is the only term fewer, larger handshakes could remove. It also runs a BURST-WIDTH SWEEP: pc9821_block_io instances at BURST_SECTORS 1/2/4/8 execute the same 64-sector stream and a mid-tail pattern break under the same host model at word rates 1 and 18 clk/word (18 = 360 ns/word, the rate the 2.9 ms burst-tail claim rests on) and at a no-ARM-cache stress latency, pinning the handshake law 2 + ceil(62/width), the word law 256 x (2 + width x ceil(62/width)) and the pattern-break stall (width-1) x 256 words of tail at the word rate - the laws the width-16/32 [ESTIMATED] figures extrapolate from, because the engine width check refuses to build those.
@@ -41,6 +42,7 @@ module tb_pc9821_block_hostcost;
   wire irq;
   wire [7:0] dbg_state;
   wire [31:0] dbg_cmd;
+  wire [15:0] dbg_sec;
 
   wire hdd_mounted, hdd_readonly;
   wire [31:0] hdd_capacity;
@@ -77,10 +79,11 @@ module tb_pc9821_block_hostcost;
   reg [15:0] sd_buff_dout = 0;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(hdd_mounted), .readonly(hdd_readonly), .capacity(hdd_capacity),
       .block_read(ata_block_read), .block_write(ata_block_write), .block_lba(ata_block_lba),
@@ -88,7 +91,7 @@ module tb_pc9821_block_hostcost;
       .block_buf_we(ata_buf_we), .block_buf_addr(ata_buf_addr),
       .block_buf_data(ata_buf_data),
       .block_rd_addr(ata_rd_addr), .block_rd_data(ata_rd_data),
-      .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd)
+      .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd), .dbg_sec(dbg_sec)
   );
 
   pc9821_block_share share (
@@ -160,6 +163,15 @@ module tb_pc9821_block_hostcost;
           h_blk = hdd_sd_blk_cnt;
           host_rd_reqs   = host_rd_reqs + 1;
           host_rd_blocks = host_rd_blocks + hdd_sd_blk_cnt + 1;
+          if (!last_sd_owner_valid || last_sd_owner_fdd) meta_loads = meta_loads + 1;
+          last_sd_owner_valid = 1'b1;
+          last_sd_owner_fdd   = 1'b0;
+          // Re-fetching an LBA already delivered inside the active disk read-ahead window signals a window loss.
+          if (disk_win_valid && (hdd_sd_lba >= disk_win_lo) && (hdd_sd_lba < disk_win_hi))
+            win_losses = win_losses + 1;
+          disk_win_valid = 1'b1;
+          disk_win_lo    = hdd_sd_lba;
+          disk_win_hi    = hdd_sd_lba + {26'd0, hdd_sd_blk_cnt} + 32'd1;
           if (arm_hit) begin
             repeat (hps_hit_lat) @(negedge clk);
           end else begin
@@ -176,6 +188,11 @@ module tb_pc9821_block_hostcost;
           h_lba = hdd_sd_lba;
           host_wr_reqs   = host_wr_reqs + 1;
           host_wr_blocks = host_wr_blocks + 1;
+          if (!last_sd_owner_valid || last_sd_owner_fdd) meta_loads = meta_loads + 1;
+          last_sd_owner_valid = 1'b1;
+          last_sd_owner_fdd   = 1'b0;
+          if (disk_win_valid && (hdd_sd_lba >= disk_win_lo) && (hdd_sd_lba < disk_win_hi))
+            disk_win_valid = 1'b0;
           repeat (hps_lat) @(negedge clk);
           a_ack   = 1;
           hi      = 0;
@@ -186,6 +203,9 @@ module tb_pc9821_block_hostcost;
           host_fd_reqs   = host_fd_reqs + 1;
           if (fdd_sd_blk_cnt != 6'd0) fd_burst_reqs = fd_burst_reqs + 1;
           host_rd_blocks = host_rd_blocks + fdd_sd_blk_cnt + 1;
+          if (!last_sd_owner_valid || !last_sd_owner_fdd) meta_loads = meta_loads + 1;
+          last_sd_owner_valid = 1'b1;
+          last_sd_owner_fdd   = 1'b1;
           repeat (hps_lat) @(negedge clk);
           b_ack   = 1;
           hi      = 0;
@@ -255,19 +275,14 @@ module tb_pc9821_block_hostcost;
 
   always @(posedge clk) if (fdd_buf_we) fdd_words = fdd_words + 1;
 
-  // ==== the engine's window: what a hand-over costs it ====
+  // ==== the engine's window: observed purely on the public host SD interface ====
   integer meta_loads = 0;
   integer win_losses = 0;
-  reg meta_prev = 0;
-  reg win_live_prev = 0;
-  always @(posedge clk) begin
-    if (rst_n) begin
-      if ((share.arb == 2'd1) && !meta_prev) meta_loads = meta_loads + 1;
-      if (share.arb == 2'd1) meta_prev <= 1'b1; else meta_prev <= 1'b0;
-      if (win_live_prev && (share.engine.win_total == 5'd0)) win_losses = win_losses + 1;
-      win_live_prev <= (share.engine.win_total != 5'd0);
-    end
-  end
+  reg        last_sd_owner_valid = 0;
+  reg        last_sd_owner_fdd = 0;
+  reg        disk_win_valid = 0;
+  reg [31:0] disk_win_lo = 32'd0;
+  reg [31:0] disk_win_hi = 32'd0;
 
   // ==== THE BURST-WIDTH SWEEP (PATTERN 9) ====
   // model and its own stimulus (the `burstwidth_case` module below), running concurrently
@@ -350,9 +365,9 @@ module tb_pc9821_block_hostcost;
       end
       if (!status[3]) begin
         fail("DRQ timeout");
-        $display("  state=%0d cmd=%08x status=%02x sectors_left=%0d pio_byte=%0d blkwrite=%b blkdone=%b hbusy=%0d hstate=%0d",
-                 ata.xfer_state, dbg_cmd, ata.status_reg, ata.sectors_left, ata.pio_byte,
-                 ata_block_write, ata_block_done, share.a_pend, h_state);
+        $display("  state=%0d cmd=%08x status=%02x sec_err=%04x blkwrite=%b blkdone=%b hbusy=%0d hstate=%0d",
+                 dbg_state[4:2], dbg_cmd, status, dbg_sec,
+                 ata_block_write, ata_block_done, hdd_busy, h_state);
       end
     end
   endtask
@@ -508,7 +523,7 @@ module tb_pc9821_block_hostcost;
       fdd_req_read = 1'b1;
       @(negedge clk);
       k = 0;
-      while (!share.b_pend && !fdd_req_done && k < 100000) begin @(negedge clk); k = k + 1; end
+      while (!fdd_busy && !fdd_req_done && k < 100000) begin @(negedge clk); k = k + 1; end
       fdd_req_read = 1'b0;
       k = 0;
       while (!fdd_req_done && k < 100000) begin @(negedge clk); k = k + 1; end
@@ -527,9 +542,25 @@ module tb_pc9821_block_hostcost;
     img_mounted = 1;
     @(negedge clk);
     img_mounted = 0;
-    while (ata.current_cylinders !== 16'd735) @(negedge clk);
     tf_write(16'h0432, 8'h00);
     tf_write(16'h074C, 8'h02);
+    // IDENTIFY stays BSY until geometry division finishes; verify word 54 = 735 current cylinders.
+    begin : wait_geo
+      reg [7:0] lo, hi, st;
+      reg [15:0] cyls;
+      integer w;
+      tf_write(16'h064C, 8'hA0);
+      tf_write(16'h064E, 8'hEC);
+      wait_drq;
+      cyls = 16'd0;
+      for (w = 0; w < 256; w = w + 1) begin
+        lane_read(16'h0640, lo);
+        lane_read(16'h0641, hi);
+        if (w == 54) cyls = {hi, lo};
+      end
+      tf_read(16'h064E, st);
+      if (cyls !== 16'd735) fail("geometry division did not report 735 cylinders");
+    end
 
     $display("PATTERN 1");
     // ==== 1. one READ SECTORS, 64 sectors ====

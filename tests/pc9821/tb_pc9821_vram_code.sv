@@ -44,7 +44,7 @@ module tb_pc9821_vram_code;
       .ext_mem_busy(1'b0),
       .ext_mem0_addr(ext_mem0_addr), .ext_mem0_din(ext_mem0_din),
       .ext_mem0_dout(ext_mem0_dout), .ext_mem0_resp_valid(ext_mem0_resp_valid),
-      .ext_mem0_be(ext_mem0_be), .ext_mem0_burstcount(ext_mem0_burstcount),
+      .ext_mem0_be(ext_mem0_be), .ext_mem0_burst(ext_mem0_burstcount),
       .ext_mem0_ready(ext_mem0_ready),
       .ext_mem0_valid(ext_mem0_valid), .ext_mem0_write(ext_mem0_write),
       .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
@@ -286,6 +286,7 @@ module tb_pc9821_vram_code;
     repeat (10) @(posedge clk_sys);
     @(negedge clk_sys);
     reset = 0;
+    repeat (2) @(negedge clk_sys);
     ioctl_download = 1;
     for (i = 0; i < 16'h4000; i = i + 1)
       send_word(i * 2, pack_words[i]);

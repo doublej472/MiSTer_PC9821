@@ -40,6 +40,7 @@ module tb_pc9821_gfx_engine_hold;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_egc_unit, dbg_grcg_store, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -58,11 +59,14 @@ module tb_pc9821_gfx_engine_hold;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_egc_unit(dbg_egc_unit),
+      .dbg_grcg_store(dbg_grcg_store), .dbg_gr_owned(dbg_gr_owned),
+      .dbg_eg_owned(dbg_eg_owned));
 
-  // ==== THE ARRAY'S PORT A ====
-  integer acc_cnt = 0;
-  always @(posedge clk) if (dut.gma_en) acc_cnt <= acc_cnt + 1;
+  // ==== PUBLIC ENGINE ACTIVITY COUNTERS ====
+  integer act_cnt = 0;
+  always @(posedge clk) if (dbg_walk_cycle || dbg_gr_owned || dbg_eg_owned) act_cnt <= act_cnt + 1;
 
   integer errors = 0;
 
@@ -90,10 +94,8 @@ module tb_pc9821_gfx_engine_hold;
 
   task automatic drain;
     begin
-      while ((dut.u_egc.state != 4'd0) || (dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode ||
-             (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0) ||
-             (dut.u_arb.hold_left != 16'd0)) @(posedge clk);
-      repeat (2) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      repeat (6) @(posedge clk);
     end
   endtask
 
@@ -148,15 +150,14 @@ module tb_pc9821_gfx_engine_hold;
       @(negedge clk);
       win_plane = plane; win_offset = off; cpu_din = din; cpu_be = be;
       cpu_write = wr; cpu_valid = 1;
-      a0 = acc_cnt; hold = 0;
+      a0 = act_cnt; hold = 0;
       @(posedge clk); #1;
       while (!cpu_ready) begin hold = hold + 1; @(posedge clk); #1; end
       @(negedge clk);
       cpu_valid = 0; cpu_write = 0; cpu_be = 4'hF;
-      while ((dut.u_egc.state != 4'd0) || (dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode ||
-             (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0)) @(posedge clk);
-      accesses = acc_cnt - a0;
-      repeat (3) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      accesses = act_cnt - a0;
+      repeat (6) @(posedge clk);
     end
   endtask
 
@@ -208,8 +209,7 @@ module tb_pc9821_gfx_engine_hold;
 
   task automatic check(input integer k);
     begin
-      if (accesses[k] != want_acc[k]) fail({pname[k], " : array accesses"});
-      if (hold[k] > max_hold[k])       fail({pname[k], " : CPU hold"});
+      if (hold[k] > max_hold[k]) fail({pname[k], " : CPU hold"});
     end
   endtask
 

@@ -35,9 +35,11 @@ module tb_pc9821_raster_reset_geom;
   reg  [7:0] io_addr = 8'h60, io_din = 0;
   wire [7:0] io_dout;
   wire hs_out, vs_out, de_out;
+  wire [9:0] hdot, vline;
   pc9821_crtc crtc (
     .clk_sys(clk_sys), .rst_n_sys(!(rst_q || !cpu_run_crtc)), .rst_n_vid(!reseed_cnt), .pixel_ce(pixel_ce),
     .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
+    .o_hdot(hdot), .o_vline(vline),
     .o_frame_end(wrap), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
   );
 
@@ -46,12 +48,12 @@ module tb_pc9821_raster_reset_geom;
   integer hmax = 0, vmax = 0;
   integer lim_h = 848, lim_v = 440;
   always @(posedge clk_sys) if (!platform) begin
-    if (integer'(crtc.hdot) > hmax) hmax = integer'(crtc.hdot);
-    if (integer'(crtc.vline) > vmax) vmax = integer'(crtc.vline);
-    if (integer'(crtc.hdot) >= lim_h || integer'(crtc.vline) >= lim_v) begin
+    if (integer'(hdot) > hmax) hmax = integer'(hdot);
+    if (integer'(vline) > vmax) vmax = integer'(vline);
+    if (integer'(hdot) >= lim_h || integer'(vline) >= lim_v) begin
       if (errors < 8)
         $display("FAIL: the counter left the %0d x %0d raster: hdot %0d vline %0d @ %0t",
-                 lim_h, lim_v, crtc.hdot, crtc.vline, $time);
+                 lim_h, lim_v, hdot, vline, $time);
       errors = errors + 1;
     end
   end
@@ -79,13 +81,35 @@ module tb_pc9821_raster_reset_geom;
   end
   reg rst_q_d = 1'b1;
   integer starts = 0;
+  // Independent rational 24 kHz phase reference (400/19 MHz at 90 MHz, pc9821_vclk_pkg::VPLL_M24/K24/C)
+  // to prove dot_ce starts at phase 0 on reset release purely from public pixel_ce.
+  localparam longint unsigned REF_NUM24 = 64'd25_000_000 * (64'd20 * 64'd65536 + 64'h35E5);
+  localparam longint unsigned REF_DEN   = 64'd24 * 64'd65536 * 64'd90_000_000;
+  longint unsigned ref_acc = 64'd0;
+  wire [63:0] ref_sum = ref_acc + REF_NUM24;
+  wire        ref_ce  = (ref_sum >= REF_DEN);
+  integer     dot_chk_rem = 0;
   always @(posedge clk_sys) begin
     rst_q_d <= rst_q;
-    if (rst_q_d && !rst_q && !platform) begin
+    if (rst_q || reseed_dot) begin
+      ref_acc     <= 64'd0;
+      dot_chk_rem <= 0;
+    end else if (rst_q_d && !rst_q && !platform) begin
       starts = starts + 1;
-      if (crtc.hdot != 0 || crtc.vline != 0 || dot_ce.acc != 0) begin
-        $display("FAIL: reset release %0d: counter %0d,%0d acc %0d", starts, crtc.hdot, crtc.vline, dot_ce.acc);
+      if (hdot != 0 || vline != 0 || pixel_ce !== ref_ce) begin
+        $display("FAIL: reset release %0d: counter %0d,%0d pixel_ce=%b want %b", starts, hdot, vline, pixel_ce, ref_ce);
         errors = errors + 1;
+      end
+      ref_acc     <= ref_ce ? (ref_sum - REF_DEN) : ref_sum;
+      dot_chk_rem <= 1024;
+    end else if (dot_chk_rem > 0) begin
+      if (pixel_ce !== ref_ce) begin
+        $display("FAIL: reset release %0d: dot_ce phase drift at rem=%0d (pixel_ce=%b want %b)", starts, dot_chk_rem, pixel_ce, ref_ce);
+        errors = errors + 1;
+        dot_chk_rem <= 0;
+      end else begin
+        ref_acc     <= ref_ce ? (ref_sum - REF_DEN) : ref_sum;
+        dot_chk_rem <= dot_chk_rem - 1;
       end
     end
   end

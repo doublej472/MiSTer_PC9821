@@ -5,14 +5,14 @@
 
 
 module tb_pc9821_sdram_preact;
-  localparam integer FREQ = 100_000_000;
-  localparam integer CYCLE_NS = 10;
+  localparam integer FREQ = 90_000_000;
+  localparam real    HALF_NS = 1e9 / (2.0 * FREQ);
   localparam integer T_RCD = 2;
-  localparam integer T_RC  = 6;
-  localparam integer CAS   = 3;
+  localparam integer T_RC  = 7;
+  localparam integer CAS   = 2;
 
   reg clk = 0;
-  always #(CYCLE_NS/2) clk = ~clk;
+  always #(HALF_NS) clk = ~clk;
   reg resetn = 0;
 
   integer cyc = 0;
@@ -40,9 +40,9 @@ module tb_pc9821_sdram_preact;
 
   sdram #(
       .SYS_CLOCK_HZ(FREQ),
-      .FAST_GRADE(1'b1)
+      .FAST_GRADE(1'b0)
   ) dut (
-      .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
+      .clk(clk), .resetn(resetn), .warm_reset(1'b0), .nce(1'b0), .refresh_allowed(1'b1),
       .busy(busy), .sdram_size(sdram_size),
       .valid0(valid0), .ready0(ready0), .wr0(wr0), .addr0(addr0), .din0(din0),
       .din0_hi(32'd0),
@@ -63,7 +63,7 @@ module tb_pc9821_sdram_preact;
   );
 
   // T_WR = ns_to_cycles(12) = 2 -- sourced from the JEDEC minima, not fitted to the RTL.
-  sdram_chip_model #(.CAS(CAS), .T_RP(2), .T_WR(2), .FREQ_HZ(FREQ), .GRADE(6)) chip (
+  sdram_chip_model #(.CAS(CAS), .T_RP(2), .T_WR(2), .FREQ_HZ(FREQ), .GRADE(7)) chip (
       .clk(clk), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );

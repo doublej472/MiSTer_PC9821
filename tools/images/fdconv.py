@@ -3,8 +3,8 @@
 the core does not mount) into one it does: a raw .hdm when the disk is a plain uniform one of a
 size the core knows, else a D88.
 
-The input format is recognised from the file's contents. Each reader follows NP2kai's; the
-layouts and what a D88 can hold: docs/dev/floppy-formats.md. The input is only read; the output is
+The input format is recognised from the file's contents. Each reader follows NP2kai's
+floppy-image handlers (`diskimage/fd/`). The input is only read; the output is
 read back and compared sector by sector before it is renamed into place.
 
 Usage:
@@ -356,7 +356,10 @@ def read_d88(buf):
             c, h, r, n, nsec, mfm, ddam, st = struct.unpack_from(
                 "<4BH3B", _need(buf, pos, 16, "D88 track %d" % t))
             size = struct.unpack_from("<H", buf, pos + 14)[0]
-            count = nsec if count is None else count
+            if count is None:
+                count = nsec
+                if count == 0:
+                    break
             data = _need(buf, pos + 16, size, "D88 track %d sector %d" % (t, k))
             disk.add(t, Sector(c, h, r, n, data, not (mfm & 0x40), bool(ddam & 0x10), st,
                                1 if rpm and buf[pos + 13] == 1 else 0 if rpm else None))
@@ -728,7 +731,10 @@ def _d88_walk(buf, pos, t):
     count, k, end = None, 0, pos
     while count is None or k < count:
         hdr = _need(buf, end, 16, "D88 track %d" % t)
-        count = struct.unpack_from("<H", hdr, 4)[0] if count is None else count
+        if count is None:
+            count = struct.unpack_from("<H", hdr, 4)[0]
+            if count == 0:
+                break
         end += 16 + struct.unpack_from("<H", hdr, 14)[0]
         k += 1
     return end - pos
@@ -1295,6 +1301,18 @@ def _selftest_repad():
     check(len(notes) == 1 and "8x1024" in notes[0], "repad: the lowered room names 8x1024: %s"
           % notes)
     check(same_sectors(read_d88(src), read_d88(out)), "repad (lowered): every sector identical")
+    # Empty/unformatted D88 track declaring nsec == 0 must emit no phantom sector.
+    zero_track = _d88_image({0: [(0, 0, 1, 2, 0, 0, 0, 0, 0, b"")],
+                             1: [(0, 1, 1, 2, 1, 0, 0, 0, 0, _pattern(1, 1, 512))]})
+    zdisk = read_d88(zero_track)
+    check(len(zdisk.tracks.get(0, [])) == 0 and len(zdisk.tracks.get(1, [])) == 1,
+          "D88 track with nsec == 0 emits 0 sectors (got %d on t0, %d on t1)"
+          % (len(zdisk.tracks.get(0, [])), len(zdisk.tracks.get(1, []))))
+    check(_d88_walk(zero_track, ptrs(zero_track)[0], 0) == 0,
+          "_d88_walk on nsec == 0 track returns 0")
+    zrepad = repad_bytes(zero_track)[0]
+    check(len(read_d88(zrepad).tracks.get(0, [])) == 0,
+          "repad preserves empty nsec == 0 track")
     # Refusals.
     for what, buf in (
             ("not a D88", b"\0" * 4000),

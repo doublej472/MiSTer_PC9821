@@ -13,7 +13,7 @@ module tb_pc9821_tram_bridge;
   reg cpu_line_read = 0, cpu_valid = 0, cpu_write = 0;
   wire [31:0] cpu_dout;
   wire [31:0] cpu_line_word;
-  wire cpu_ready, cpu_resp_valid, cpu_line_word_valid;
+  wire cpu_ready, cpu_resp_valid, cpu_line_word_valid, cpu_busy;
   wire [13:0] tram_addr;
   wire [7:0] tram_din;
   wire tram_we;
@@ -48,8 +48,8 @@ module tb_pc9821_tram_bridge;
   always @(posedge clk) begin
     if (tram_we) begin
       ram[tram_addr] <= tram_din;
-      tram_dout <= tram_din;
-    end else tram_dout <= ram[tram_addr];
+      tram_dout <= (tram_addr[13] && tram_addr[0]) ? 8'hFF : tram_din;
+    end else tram_dout <= (tram_addr[13] && tram_addr[0]) ? 8'hFF : ram[tram_addr];
   end
   // ==== STIMULUS ====
 
@@ -92,7 +92,8 @@ module tb_pc9821_tram_bridge;
       cpu_write = 0;
       cpu_line_read = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      while (cpu_busy) @(negedge clk);
+      @(negedge clk);
     end
   endtask
   // ==== CHECKS ====

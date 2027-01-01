@@ -31,7 +31,7 @@ module tb_pc9821_snd86_pcm_level;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, irq;
+  wire       io_rd_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   reg  [5:0] joystick = 6'b111111;
   reg  signed [15:0] pcm_l = 16'sd0, pcm_r = 16'sd0;
@@ -39,27 +39,29 @@ module tb_pc9821_snd86_pcm_level;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(1'b0),
     .joystick(joystick),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
   wire signed [17:0] pcm_wl = 18'(pcm_l), pcm_wr = 18'(pcm_r);
   wire signed [19:0] out_l, out_r;
   pc9821_snd86_analog ana (
-    .clk(clk), .cen(dut.cen), .pcm_a_l(pcm_wl), .pcm_a_r(pcm_wr), .pcm_b_l(pcm_wl), .pcm_b_r(pcm_wr),
+    .clk(clk), .cen(cen_out), .pcm_a_l(pcm_wl), .pcm_a_r(pcm_wr), .pcm_b_l(pcm_wl), .pcm_b_r(pcm_wr),
     .pcm_phase(12'd0), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h0), .pcm_att(4'h0),
     .out_l(out_l), .out_r(out_r)
   );
-  // The bus the join summed, read in the cycle of each strobe's edge, before it replaces it
-  // (pc9821_snd86_analog s0, the line-out stage's input).
-  wire tick = dut.cen && (ana.cdiv == 4'd15);
-  assign sum_l = ana.s0_l;
-  assign sum_r = ana.s0_r;
+  // Sample the public line-out words at the 499.2 kHz analog strobe cadence (cen_out / 16).
+  reg [3:0] cdiv = 4'd0;
+  always @(posedge clk) if (cen_out) cdiv <= cdiv + 4'd1;
+  wire tick = cen_out && (cdiv == 4'd15);
+  assign sum_l = out_l;
+  assign sum_r = out_r;
 
   integer errors = 0;
   task automatic fail(input [8*200-1:0] message);
@@ -86,7 +88,7 @@ module tb_pc9821_snd86_pcm_level;
       n = 0;
       while (n < ncens) begin
         @(posedge clk);
-        if (dut.cen) n = n + 1;
+        if (cen_out) n = n + 1;
       end
     end
   endtask
@@ -98,7 +100,7 @@ module tb_pc9821_snd86_pcm_level;
       sl = 0.0; sr = 0.0; cnt = 0; nt = 0; swing_lo = 1_000_000; swing_hi = -1_000_000;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) cnt = cnt + 1;
+        if (cen_out) cnt = cnt + 1;
         if (tick) begin
           nt = nt + 1;
           sl = sl + $itor(sum_l) * $itor(sum_l);
@@ -116,7 +118,7 @@ module tb_pc9821_snd86_pcm_level;
       cnt = 0; vabsmax = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) cnt = cnt + 1;
+        if (cen_out) cnt = cnt + 1;
         if (tick) begin
           if (sum_l > vabsmax) vabsmax = sum_l;
           if (-sum_l > vabsmax) vabsmax = -sum_l;
@@ -177,7 +179,8 @@ module tb_pc9821_snd86_pcm_level;
   initial begin
     repeat (40) @(posedge clk);
     @(negedge clk); reset = 0;
-    repeat (2000) @(posedge clk);
+    // Allow op_rst and the resetless analog line-out filter to settle completely to zero.
+    run_cen(10_000);
 
     // ---- CHK-1
     absmax = 0; peak(50_000, absmax);

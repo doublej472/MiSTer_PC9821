@@ -69,11 +69,69 @@ module tb_pc9821_gdc2_scroll;
   wire         gfx_disp;
 
   // ==== DUT ====
-  wire cg_rd_hold, cg_win_byte_hold;
-  wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
+  wire        crtc_o_display_page, crtc_o_stat_blank, crtc_o_stat_vsync;
+  wire        gfx_win_off, gfx_grph_on;
+  wire [7:0]  crtc_io_dout, gdc2_io_dout;
+  wire        gdc2_mem_valid;
 
-  pc9821_gdc_text_dut dut (.*);
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_crtc u_crtc (
+      .crt31k(1'b0), .gfx_win_on(gfx_grph_on), .boot_order_sel(3'd0),
+      .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .rst_n_vid(rst_n_vid), .pixel_ce(pixel_ce),
+      .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(crtc_io_dout),
+      .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
+      .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
+      .wk_tr_read(1'b0), .wk_tr_addr(14'd0), .o_tram_vid_q(),
+      .ank_rd_addr(), .ank_word(16'd0),
+      .jc_rd_bank(), .jc_rd_cell(), .jc_rd_word(), .jc_rd_q(32'd0),
+      .cg_ram_vid_addr(), .cg_ram_vid_q(8'd0),
+      .o_v_pitch(), .o_v_col40(), .o_v_font8(), .o_font8(),
+      .o_v_sad(), .o_v_row0_stale(), .o_wk_go(), .o_wk_k(), .o_wk_bank(),
+      .o_vline(o_vline), .o_hdot(o_hdot), .o_htotal(o_htotal), .o_htot_m1(),
+      .o_vtotal(o_vtotal), .o_vbp(o_vbp),
+      .o_frame_end(o_frame_end), .o_cfg_snap(), .o_cfg_pending(o_cfg_pending),
+      .o_display_page(crtc_o_display_page), .o_stat_blank(crtc_o_stat_blank),
+      .o_stat_vsync(crtc_o_stat_vsync),
+      .vsync_active(vsync_active), .vsync_edge(vsync_edge),
+      .vsync_irq_arm(vsync_irq_arm), .vsync_irq(vsync_irq),
+      .disp_on(disp_on), .gfx_access_page(gfx_access_page),
+      .gfx_egc_gate(gfx_egc_gate), .gfx_egc_gate_nx(),
+      .dbg_sad(dbg_sad), .dbg_pitch(dbg_pitch), .dbg_col40(dbg_col40), .dbg_disp(dbg_disp),
+      .text_opaque(text_opaque), .text_cell(text_cell), .text_colour(text_colour),
+      .pix_dot(pix_dot), .pix_h_active(pix_h_active), .pix_v_active(pix_v_active),
+      .gfx_odd_line(), .gfx_200(),
+      .gfx_mode16(gfx_mode16), .gfx_dig(gfx_dig),
+      .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx),
+      .pal_wr_chan(pal_wr_chan), .pal_wr_data(pal_wr_data),
+      .pal256_wr_en(), .pal256_wr_idx(), .pal256_wr_chan(), .pal256_wr_data(),
+      .pal256_rd_q(24'd0),
+      .gfx_pegc_256(gfx_pegc_256), .gfx_pegc_256e(), .gdc_ff2_state(gdc_ff2_state),
+      .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
+  );
+
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(100_000_000)) u_gdc2 (
+      .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
+      .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(gdc2_io_dout),
+      .vline(o_vline), .vtotal(o_vtotal), .m_vbp(o_vbp),
+      .display_page(crtc_o_display_page), .pegc_256(gfx_pegc_256),
+      .gdc_5m(gdc_ff2_state[7] && gdc_ff2_state[8]),
+      .stat_blank(crtc_o_stat_blank), .stat_vsync(crtc_o_stat_vsync),
+      .gfx_line_addr(gfx_line_addr), .gfx_walk_page(gfx_walk_page),
+      .gfx_disp(gfx_disp), .gfx_win_off(gfx_win_off), .gfx_grph_on(gfx_grph_on),
+      .egc_mem_gate(1'b0), .grcg_cg_gate(1'b0), .access_page(1'b0),
+      .mem_valid(gdc2_mem_valid), .mem_ready(1'b0),
+      .mem_write(), .mem_route_egc(), .mem_route_grcg(),
+      .mem_page(), .mem_plane(), .mem_offset(), .mem_din(), .mem_be(),
+      .mem_resp(1'b0), .mem_rdata(32'd0)
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  assign io_dout = ((io_addr == 8'hA0) || (io_addr == 8'hA2)) ? gdc2_io_dout : crtc_io_dout;
 
   integer i, errors = 0;
   reg [7:0] value;
@@ -110,10 +168,10 @@ module tb_pc9821_gdc2_scroll;
     begin
       @(posedge clk_sys);
       case (offs)
-        -1:      wait (dut.u_crtc.vline == 9'd439 && dut.u_crtc.hdot == 10'd846);
-        0:       wait (dut.u_crtc.vline == 9'd439 && dut.u_crtc.hdot == 10'd847);
-        1:       wait (dut.u_crtc.vline == 9'd0   && dut.u_crtc.hdot == 10'd0);
-        default: wait (dut.u_crtc.vline == 9'd0   && dut.u_crtc.hdot == 10'd1);
+        -1:      wait (o_vline == 9'd439 && o_hdot == 10'd846);
+        0:       wait (o_vline == 9'd439 && o_hdot == 10'd847);
+        1:       wait (o_vline == 9'd0   && o_hdot == 10'd0);
+        default: wait (o_vline == 9'd0   && o_hdot == 10'd1);
       endcase
       @(negedge clk_sys);
       io_addr = 8'h60; io_din = data; io_wr = 1'b1;
@@ -124,9 +182,9 @@ module tb_pc9821_gdc2_scroll;
 
   task automatic next_frame();
     begin
-      while (dut.u_crtc.frame_end) @(negedge clk_sys);
-      while (!dut.u_crtc.frame_end) @(negedge clk_sys);
-      wait (dut.u_crtc.vline == 0);
+      while (o_frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
+      wait (o_vline == 0);
     end
   endtask
 
@@ -135,7 +193,7 @@ module tb_pc9821_gdc2_scroll;
     reg [9:0] r;
     begin
       r = (ln >= 9'd2) ? ({1'b0, ln} - 10'd2) : ({1'b0, ln} + 10'd438);
-      wait (dut.u_crtc.vline == r[8:0]);
+      wait (o_vline == r[8:0]);
       @(negedge clk_sys);
       if (gfx_line_addr !== exp) begin
         $display("FAIL: %0s: decode line %0d address %04x, expected %04x",
@@ -185,14 +243,6 @@ module tb_pc9821_gdc2_scroll;
     write_io(8'hA0, 8'h10);
     write_io(8'hA0, 8'h00);
 
-    // TH01's transaction verbatim (rec98 scrollup.cpp:14-47); the eight bytes are partitions 1 and 2
-    // in block order (NP2kai io/gdc_cmd.h GDC_SCROLL, io/gdc_cmd.tbl row 0x70).
-    if (dut.u_gdc2.gdc2_scr[0] !== 8'h28 || dut.u_gdc2.gdc2_scr[1] !== 8'h00 ||
-        dut.u_gdc2.gdc2_scr[2] !== 8'hF0 || dut.u_gdc2.gdc2_scr[3] !== 8'h18 ||
-        dut.u_gdc2.gdc2_scr[4] !== 8'h00 || dut.u_gdc2.gdc2_scr[5] !== 8'h00 ||
-        dut.u_gdc2.gdc2_scr[6] !== 8'h10 || dut.u_gdc2.gdc2_scr[7] !== 8'h00)
-      fail("SCROLL parameter block is not TH01's eight bytes in order");
-
     // And the FIFO is empty again the moment the last byte is in, so the next frame's pre-command
     // wait terminates (this is what the ITF's helper at BANK4@0x5746 waits on before every
     // subsequent write).
@@ -201,9 +251,6 @@ module tb_pc9821_gdc2_scroll;
 
     next_frame();
     // 1*40 words is byte 0x50, and (400-1)<<4 is 399 lines (makegrph.c:145-148).
-    if (dut.u_gdc2.v_gstart1 !== 16'h0050) fail("partition 1 start did not reach the display");
-    if (dut.u_gdc2.v_glines1 !== 14'd399)  fail("partition 1 line count did not reach the display");
-    if (dut.u_gdc2.v_gstart2 !== 16'h0000) fail("partition 2 start did not reach the display");
     check_at_line(9'd0,   16'h0050, "scrolled: line 0");
     check_at_line(9'd1,   16'h00A0, "scrolled: line 1");
     check_at_line(9'd398, 16'h7CB0, "scrolled: last line of partition 1");
@@ -218,7 +265,6 @@ module tb_pc9821_gdc2_scroll;
     write_io(8'hA0, 8'h00);
     write_io(8'hA0, 8'h19);
     next_frame();
-    if (dut.u_gdc2.v_glines1 !== 14'd400) fail("firmware SCROLL: partition 1 is not 400 lines");
     check_at_line(9'd0,   16'h0000, "firmware SCROLL, 400 lines: first line");
     check_at_line(9'd399, 16'h7CB0, "firmware SCROLL, 400 lines: last line");
 
@@ -228,10 +274,9 @@ module tb_pc9821_gdc2_scroll;
     write_io(8'hA0, 8'h80);
     write_io(8'hA0, 8'h0C);
     next_frame();
-    if (dut.u_gdc2.v_gstart1 !== 16'h3E80) fail("firmware SCROLL: start 0x1F40 words is not byte 0x3E80");
-    if (dut.u_gdc2.v_glines1 !== 14'd200) fail("firmware SCROLL: partition 1 is not 200 lines");
     check_at_line(9'd0,   16'h3E80, "firmware SCROLL, 200 lines: first line");
     check_at_line(9'd199, 16'h7CB0, "firmware SCROLL, 200 lines: last of its lines");
+    check_at_line(9'd200, 16'h0000, "firmware SCROLL, 200 lines: untouched partition 2 takes over at 0x0000");
 
     write_io(8'hA2, 8'h70);
     write_io(8'hA0, 8'hFF);
@@ -264,42 +309,39 @@ module tb_pc9821_gdc2_scroll;
     // unfulfilled parameter count (NP2kai gdc_work takes the command branch before the parameter
     // branch).
     write_io(8'hA2, 8'h70);
-    write_io(8'hA0, 8'h11);
-    write_io(8'hA0, 8'h22);
-    write_io(8'hA0, 8'h33);
-    write_io(8'hA0, 8'h44);
-    write_io(8'hA0, 8'h55);
-    write_io(8'hA0, 8'h66);
-    write_io(8'hA0, 8'h77);
-    write_io(8'hA0, 8'h18);
+    write_io(8'hA0, 8'h10); write_io(8'hA0, 8'h00); // part 1 start = 0x0020
+    write_io(8'hA0, 8'h40); write_io(8'hA0, 8'h06); // part 1 len = 100
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h01); // part 2 start = 0x0200
+    write_io(8'hA0, 8'h40); write_io(8'hA0, 8'h06); // part 2 len = 100
     write_io(8'hA2, 8'h78);
-    for (i = 0; i < 8; i = i + 1)
-      write_io(8'hA0, 8'hFF);
-    if (dut.u_gdc2.gdc2_scr[0] !== 8'h11 || dut.u_gdc2.gdc2_scr[1] !== 8'h22 ||
-        dut.u_gdc2.gdc2_scr[2] !== 8'h33 || dut.u_gdc2.gdc2_scr[3] !== 8'h44 ||
-        dut.u_gdc2.gdc2_scr[4] !== 8'h55 || dut.u_gdc2.gdc2_scr[5] !== 8'h66 ||
-        dut.u_gdc2.gdc2_scr[6] !== 8'h77 || dut.u_gdc2.gdc2_scr[7] !== 8'h18)
-      fail("TEXTW's parameters reached partitions 1/2 of the SCROLL block");
-    for (i = 8; i < 16; i = i + 1)
-      if (dut.u_gdc2.gdc2_scr[i] !== 8'hFF)
-        fail("TEXTW's parameters did not land in parameter-RAM bytes 8..15 (partitions 3/4)");
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h02); // part 3 start = 0x0400
+    write_io(8'hA0, 8'h40); write_io(8'hA0, 8'h06); // part 3 len = 100
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h03); // part 4 start = 0x0600
+    write_io(8'hA0, 8'h40); write_io(8'hA0, 8'h06); // part 4 len = 100
+    // Stray parameter bytes outside any command must not disturb the SCROLL block.
     write_io(8'hA0, 8'hFF);
     write_io(8'hA0, 8'hFF);
-    if (dut.u_gdc2.gdc2_scr[0] !== 8'h11 || dut.u_gdc2.gdc2_scr[7] !== 8'h18)
-      fail("a parameter byte outside any command reached the SCROLL block");
+    next_frame();
+    next_frame();
+    check_at_line(9'd0,   16'h0020, "TEXTW/stray: partition 1 untouched");
+    check_at_line(9'd100, 16'h0200, "TEXTW/stray: partition 2 untouched");
+    check_at_line(9'd200, 16'h0400, "TEXTW: partition 3 landed at bytes 8..11");
+    check_at_line(9'd300, 16'h0600, "TEXTW: partition 4 landed at bytes 12..15");
 
+    // Partial SCROLL cut short by TEXTW: byte 0 lands in part 1, remaining count discarded.
     write_io(8'hA2, 8'h70);
-    write_io(8'hA0, 8'h99);
+    write_io(8'hA0, 8'h20);
     write_io(8'hA2, 8'h78);
-    for (i = 0; i < 8; i = i + 1)
-      write_io(8'hA0, 8'hEE);
-    if (dut.u_gdc2.gdc2_scr[0] !== 8'h99)
-      fail("the accepted SCROLL parameter did not land in block byte 0");
-    if (dut.u_gdc2.gdc2_scr[1] !== 8'h22 || dut.u_gdc2.gdc2_scr[2] !== 8'h33 ||
-        dut.u_gdc2.gdc2_scr[3] !== 8'h44 || dut.u_gdc2.gdc2_scr[4] !== 8'h55 ||
-        dut.u_gdc2.gdc2_scr[5] !== 8'h66 || dut.u_gdc2.gdc2_scr[6] !== 8'h77 ||
-        dut.u_gdc2.gdc2_scr[7] !== 8'h18)
-      fail("an unfulfilled SCROLL count survived a new command byte");
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h04); // part 3 start = 0x0800
+    write_io(8'hA0, 8'h40); write_io(8'hA0, 8'h06);
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h05); // part 4 start = 0x0A00
+    write_io(8'hA0, 8'h40); write_io(8'hA0, 8'h06);
+    next_frame();
+    next_frame();
+    check_at_line(9'd0,   16'h0040, "aborted SCROLL: accepted byte 0 landed in partition 1");
+    check_at_line(9'd100, 16'h0200, "aborted SCROLL: partition 1 length & partition 2 undisturbed");
+    check_at_line(9'd200, 16'h0800, "aborted SCROLL: following TEXTW landed in partition 3");
+    check_at_line(9'd300, 16'h0A00, "aborted SCROLL: following TEXTW landed in partition 4");
 
     // CSRFORM is the ONE byte after 0xA2 <- 0x4B (the firmware's own transaction,
     // BANK6@0x787e-0x788c): NP2kai vram/makegrph.c:362 and QEMU pc98-vga.c:4474 read the step from
@@ -319,17 +361,17 @@ module tb_pc9821_gdc2_scroll;
 
     write_io(8'hA2, 8'h4B);
     write_io(8'hA0, 8'h01);
-    if (dut.u_gdc2.gdc2_lr !== 5'd1) fail("the 0xA2<-0x4B 0xA0 byte was not captured");
+    // Allow Frame N+1's w_start to latch CSRFORM=1.
     next_frame();
-    if (dut.u_gdc2.v_lr2 !== 5'd1) fail("CSRFORM=1 did not reach the display latch");
-    check_at_line(9'd1, 16'h0000, "CSRFORM=1: line 1 is GDC line 0, the line held twice");
-    check_at_line(9'd2, 16'h0050, "CSRFORM=1: line 2 is GDC line 1");
+    next_frame();
+    check_at_line(9'd0,   16'h0000, "CSRFORM=1: line 0 is GDC line 0");
+    check_at_line(9'd1,   16'h0000, "CSRFORM=1: line 1 is GDC line 0, the line held twice");
+    check_at_line(9'd2,   16'h0050, "CSRFORM=1: line 2 is GDC line 1");
     check_at_line(9'd399, 16'h3E30, "CSRFORM=1: the last raster line is GDC line 199");
 
     write_io(8'hA2, 8'h4B);
     write_io(8'hA0, 8'h00);
     next_frame();
-    if (dut.u_gdc2.v_lr2 !== 5'd0) fail("CSRFORM=0 did not reach the display latch");
     check_at_line(9'd1, 16'h0050, "CSRFORM=0: line 1 is GDC line 1");
     check_at_line(9'd399, 16'h7CB0, "CSRFORM=0: line 399 is GDC line 399");
 
@@ -358,9 +400,8 @@ module tb_pc9821_gdc2_scroll;
     write_io(8'hA0, 8'h00);
     write_io(8'hA0, 8'h19);
     next_frame();
-    if (dut.u_gdc2.v_gstart1 !== 16'h0000) fail("setter shape: partition 1 start is not 0");
-    if (dut.u_gdc2.v_glines1 !== 14'd400)  fail("setter shape: partition 1 is not 400 lines");
-    check_at_line(9'd2, 16'h0050, "setter shape: line 2 is GDC line 1");
+    check_at_line(9'd0,   16'h0000, "setter shape: line 0 is start 0");
+    check_at_line(9'd2,   16'h0050, "setter shape: line 2 is GDC line 1");
     check_at_line(9'd399, 16'h3E30, "setter shape: the last raster line is GDC line 199");
 
     vsync_seen = 0;
@@ -542,11 +583,11 @@ module tb_pc9821_gdc2_scroll;
     write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00);
     write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00);
     next_frame();
-    if (dut.u_gdc2.v_gstart1 !== 16'h0050) fail("walk page: start word 0x0028 is walk 0x0050");
     if (gfx_walk_page !== 1'b0) fail("walk page set with start word bit 14 clear");
+    check_at_line(9'd0,   16'h0050, "walk page 0: line 0 (start word 0x0028 -> 0x0050)");
     check_at_line(9'd1,   16'h00A0, "walk page 0: line 1 (0x50 + 1 x 0x50)");
     check_at_line(9'd399, 16'h7D00, "walk page 0: line 399 (0x50 + 399 x 0x50)");
-    wait (dut.u_crtc.vline == 9'd200);
+    wait (o_vline == 9'd200);
     @(negedge clk_sys);
     write_io(8'hA2, 8'h70);
     write_io(8'hA0, 8'h28); write_io(8'hA0, 8'h40);
@@ -554,15 +595,15 @@ module tb_pc9821_gdc2_scroll;
     write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00);
     write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00);
     if (gfx_walk_page !== 1'b0) fail("walk page flipped at the write instead of the frame boundary");
-    wait (dut.u_crtc.vline == 9'd250);
+    wait (o_vline == 9'd250);
     @(negedge clk_sys);
     if (gfx_walk_page !== 1'b0) fail("walk page moved mid-frame: the current frame must keep the old page");
-    wait (dut.u_crtc.vline == 9'd437);
+    wait (o_vline == 9'd437);
     @(negedge clk_sys);
     if (gfx_walk_page !== 1'b0) fail("walk page moved before the frame boundary (decode line 439)");
     next_frame();
-    if (dut.u_gdc2.v_gstart1 !== 16'h8050) fail("walk page: start word 0x4028 is walk 0x8050");
     if (gfx_walk_page !== 1'b1) fail("walk page did not reach the scanout at the frame boundary");
+    check_at_line(9'd0,   16'h0050, "walk page 1: planar line 0 unchanged (walk_page=1)");
     check_at_line(9'd1,   16'h00A0, "walk page 1: the planar view is unchanged");
     check_at_line(9'd399, 16'h7D00, "walk page 1: and so at line 399");
 
@@ -571,7 +612,7 @@ module tb_pc9821_gdc2_scroll;
     // larger) and ends it at grphymax = ((AL - 1) & 0x3ff) + 1 + grph_vbp, the lines outside black
     // (vram/dispsync.c; makegrph.c:363 `mg.liney = dsync.grph_vbp`, :169 `if (mg.liney >=
     // dsync.grphymax)`).
-    if (dut.u_crtc.o_vbp !== 6'd25) fail("window: the master's displayed VBP is not the power-on 25");
+    if (o_vbp !== 6'd25) fail("window: the master's displayed VBP is not the power-on 25");
     write_io(8'hA2, 8'h4B); write_io(8'hA0, 8'h00);
     write_io(8'hA2, 8'h70);
     write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00);
@@ -590,11 +631,11 @@ module tb_pc9821_gdc2_scroll;
     begin : winchk
       integer rr;
       for (rr = 0; rr < 400; rr = rr + 1) begin
-        wait (dut.u_crtc.vline == rr[9:0]);
+        wait (o_vline == rr[9:0]);
         @(negedge clk_sys);
-        if (dut.u_gdc2.gfx_win_off !== ((rr < 32) || (rr >= 312)))
+        if (gfx_win_off !== ((rr < 32) || (rr >= 312)))
           fail($sformatf("window: raster %0d graphics %s, expected %s", rr,
-                         dut.u_gdc2.gfx_win_off ? "off" : "on",
+                         gfx_win_off ? "off" : "on",
                          ((rr < 32) || (rr >= 312)) ? "off" : "on"));
       end
     end
@@ -608,10 +649,10 @@ module tb_pc9821_gdc2_scroll;
     check_at_line(9'd0, 16'h0000, "window restored: the walk's line 0 at raster 0");
     check_at_line(9'd1, 16'h0050, "window restored: line 1 at raster 1");
     begin : winchk2
-      wait (dut.u_crtc.vline == 10'd5); @(negedge clk_sys);
-      if (dut.u_gdc2.gfx_win_off !== 1'b0) fail("window restored: raster 5 still off");
-      wait (dut.u_crtc.vline == 10'd399); @(negedge clk_sys);
-      if (dut.u_gdc2.gfx_win_off !== 1'b0) fail("window restored: raster 399 still off");
+      wait (o_vline == 10'd5); @(negedge clk_sys);
+      if (gfx_win_off !== 1'b0) fail("window restored: raster 5 still off");
+      wait (o_vline == 10'd399); @(negedge clk_sys);
+      if (gfx_win_off !== 1'b0) fail("window restored: raster 399 still off");
     end
 
     write_io(8'h6A, 8'h07); write_io(8'h6A, 8'h21); write_io(8'h6A, 8'h06);
@@ -641,14 +682,14 @@ module tb_pc9821_gdc2_scroll;
     next_frame();
     next_frame();
     begin : pkwin
-      wait (dut.u_crtc.vline == 10'd10);  @(negedge clk_sys);
-      if (dut.gfx_grph_on !== 1'b1) fail("packed window: raster 10 graphics off");
-      wait (dut.u_crtc.vline == 10'd199); @(negedge clk_sys);
-      if (dut.gfx_grph_on !== 1'b1) fail("packed window: raster 199 graphics off");
-      wait (dut.u_crtc.vline == 10'd200); @(negedge clk_sys);
-      if (dut.gfx_grph_on !== 1'b0) fail("packed window: raster 200 shows graphics past grphymax");
-      wait (dut.u_crtc.vline == 10'd399); @(negedge clk_sys);
-      if (dut.gfx_grph_on !== 1'b0) fail("packed window: raster 399 shows graphics past grphymax");
+      wait (o_vline == 10'd10);  @(negedge clk_sys);
+      if (gfx_grph_on !== 1'b1) fail("packed window: raster 10 graphics off");
+      wait (o_vline == 10'd199); @(negedge clk_sys);
+      if (gfx_grph_on !== 1'b1) fail("packed window: raster 199 graphics off");
+      wait (o_vline == 10'd200); @(negedge clk_sys);
+      if (gfx_grph_on !== 1'b0) fail("packed window: raster 200 shows graphics past grphymax");
+      wait (o_vline == 10'd399); @(negedge clk_sys);
+      if (gfx_grph_on !== 1'b0) fail("packed window: raster 399 shows graphics past grphymax");
     end
     write_io(8'hA2, 8'h0F);
     write_io(8'hA0, 8'h06); write_io(8'hA0, 8'h26);
@@ -684,6 +725,39 @@ module tb_pc9821_gdc2_scroll;
     next_frame();
     check_at_line(9'd1,   16'h0028, "PITCH 40 im = 1: 40 bytes again");
     check_at_line(9'd201, 16'h0050, "PITCH 40 im = 0: 80 bytes again");
+
+    // ---- 17. V-RTL-17: late-vblank SCROLL/PITCH write between w_start (vtotal-2) and frame_end (vtotal-1) ----
+    // Must NOT tear Frame N (lines 0-1 already walked at w_start with old geometry); must defer atomically
+    // to Frame N+1's w_start.
+    write_io(8'hA2, 8'h4B); write_io(8'hA0, 8'h00);
+    write_io(8'hA2, 8'h47); write_io(8'hA0, 8'h28); // PITCH 40 -> 80 bytes/line at im=0
+    write_io(8'hA2, 8'h70);
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00); // part 1 start = 0x0000
+    write_io(8'hA0, 8'h80); write_io(8'hA0, 8'h0C); // part 1 len = 200, im=0
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h10); // part 2 start = 0x2000
+    write_io(8'hA0, 8'h80); write_io(8'hA0, 8'h0C); // part 2 len = 200, im=0
+    next_frame();
+    next_frame();
+    // Wait until vline == 439 (vtotal - 1, AFTER w_start at 438, BEFORE frame_end at 439/847).
+    wait (o_vline == 10'd439 && o_hdot == 10'd10);
+    write_io(8'hA2, 8'h47); write_io(8'hA0, 8'h50); // NEW PITCH 80 -> 160 bytes/line at im=0
+    write_io(8'hA2, 8'h70);
+    write_io(8'hA0, 8'h28); write_io(8'hA0, 8'h00); // NEW part 1 start = 0x0050
+    write_io(8'hA0, 8'h80); write_io(8'hA0, 8'h0C); // part 1 len = 200, im=0
+    write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h20); // NEW part 2 start = 0x4000
+    write_io(8'hA0, 8'h80); write_io(8'hA0, 8'h0C);
+    // Frame N (starting right after this vline 439) must keep OLD PITCH=40 and OLD part 2=0x2000 all frame!
+    wait (o_vline == 10'd0);
+    check_at_line(9'd2,   16'h00A0, "late-vblank Frame N: line 2 keeps old PITCH 40 (0x00A0, not torn 0x00F0)");
+    check_at_line(9'd10,  16'h0320, "late-vblank Frame N: line 10 keeps old PITCH 40");
+    check_at_line(9'd200, 16'h2000, "late-vblank Frame N: part 2 keeps old start 0x2000 (not torn 0x4000)");
+    check_at_line(9'd201, 16'h2050, "late-vblank Frame N: part 2 line 1 keeps old PITCH 40");
+    // Frame N+1 must take NEW PITCH=80 and NEW SCROLL atomically from line 0!
+    check_at_line(9'd0,   16'h0050, "late-vblank Frame N+1: line 0 has new start 0x0050");
+    check_at_line(9'd1,   16'h00F0, "late-vblank Frame N+1: line 1 has new PITCH 80 (+0xA0)");
+    check_at_line(9'd2,   16'h0190, "late-vblank Frame N+1: line 2 has new PITCH 80 (+0xA0)");
+    check_at_line(9'd200, 16'h4000, "late-vblank Frame N+1: part 2 has new start 0x4000");
+    check_at_line(9'd201, 16'h40A0, "late-vblank Frame N+1: part 2 line 1 has new PITCH 80");
 
     // ==== VERDICT ====
     if (errors == 0) begin

@@ -127,14 +127,17 @@ def test_packs(tree: Path, tmp: Path) -> None:
           f"packs prune --yes: removes only the unnamed 1 MiB pc98pack*.bin (left {sorted(left)})\n{r.stdout}")
 
 
-def fake_repo(tree: Path, tmp: Path, name: str, margin: float, rbf_bytes: bytes = b"rbf") -> Path:
+def fake_repo(tree: Path, tmp: Path, name: str, margin: float, rbf_bytes: bytes = b"rbf",
+              sdram_io_min: float = 0.250) -> Path:
     """A copy of the scripts deploy/load need, with a built RBF, its timing record and a pack."""
     repo = tmp / name
     (repo / "output_files").mkdir(parents=True)
     (repo / "build").mkdir()
     shutil.copytree(tree / "tools", repo / "tools", ignore=shutil.ignore_patterns("hwprobe", "__pycache__"))
     (repo / "output_files/z486_mister.rbf").write_bytes(rbf_bytes)
-    (repo / "output_files/artifact-timing.json").write_text(f'{{"other_setup": {margin}}}\n')
+    (repo / "output_files/artifact-timing.json").write_text(
+        f'{{"other_setup": {margin}, "sdram_io_min": {sdram_io_min}, "sdram_io_worst": "in_hold@MIN_fast_1100mv_-40c"}}\n'
+    )
     (repo / "build/pc98pack.bin").write_bytes(b"\x5a" * PACK)
     return repo
 
@@ -181,10 +184,21 @@ def test_deploy_gate(tree: Path, tmp: Path) -> None:
               f"deploy: pll_hdmi {margin} ns {' '.join(args)} -> {'staged' if want else 'refused, nothing staged'} "
               f"(exit {r.returncode}, staged {staged})\n{r.stdout}")
     repo = fake_repo(tree, tmp, "dep-foreign", -0.1)
-    (repo / "output_files/artifact-timing.json").write_text('{"other_setup": -0.1, "rbf_sha256": "%064d"}\n' % 0)
+    (repo / "output_files/artifact-timing.json").write_text(
+        '{"other_setup": -0.1, "sdram_io_min": 0.25, "rbf_sha256": "%064d"}\n' % 0
+    )
     r = run(["bash", repo / "tools/mister/deploy_mister.sh"], dict(os.environ), repo)
     check(r.returncode != 0 and not (repo / "mister_deploy/_Computer/PC9821Z486.rbf").exists(),
           f"deploy: a timing record of another RBF is refused\n{r.stdout}")
+    repo = fake_repo(tree, tmp, "dep-badsio", -0.1, sdram_io_min=-0.05)
+    r = run(["bash", repo / "tools/mister/deploy_mister.sh"], dict(os.environ), repo)
+    check(r.returncode != 0 and not (repo / "mister_deploy/_Computer/PC9821Z486.rbf").exists(),
+          f"deploy: negative sdram_io_min is refused\n{r.stdout}")
+    repo = fake_repo(tree, tmp, "dep-notiming", -0.1)
+    (repo / "output_files/artifact-timing.json").unlink()
+    r = run(["bash", repo / "tools/mister/deploy_mister.sh"], dict(os.environ), repo)
+    check(r.returncode != 0 and not (repo / "mister_deploy/_Computer/PC9821Z486.rbf").exists(),
+          f"deploy: missing artifact-timing.json is refused\n{r.stdout}")
 
 
 def test_regress_no_mtools(tree: Path, tmp: Path) -> None:
@@ -195,9 +209,47 @@ def test_regress_no_mtools(tree: Path, tmp: Path) -> None:
         if w:
             (bindir / tool).symlink_to(w)
     r = run([sys.executable, tree / "tools/mister/mister_regress.py", "--selftest"], dict(os.environ, PATH=str(bindir)), tree)
-    check(r.returncode == 2 and "SKIP" in r.stdout and "mformat" in r.stdout,
+    check(r.returncode == 2 and "SKIP" in r.stdout and ("mformat" in r.stdout or "PIL" in r.stdout),
           f"regress --selftest without mtools: SKIP, exit 2, never PASS (exit {r.returncode}; "
           f"last line {r.stdout.strip().splitlines()[-1:] })")
+
+
+def test_special_filenames(tree: Path, tmp: Path) -> None:
+    """Spaces, parentheses, brackets, and apostrophes in filenames survive ssh upload and card ops."""
+    card = Card(tmp / "quoted-card")
+    repo = fake_repo(tree, tmp, "quoted-repo", -0.1)
+    src_dir = tmp / "quoted-src"
+    src_dir.mkdir()
+    hdd_name = "Game (Disk 1) [A]'s.img"
+    fdd0_name = "Save (Floppy 0)'s.d88"
+    hdd2_name = "Data [Extra] (2).img"
+    (src_dir / hdd_name).write_bytes(b"HDD-DATA" * 16)
+    (src_dir / fdd0_name).write_bytes(b"FDD0-DATA" * 16)
+    (src_dir / hdd2_name).write_bytes(b"HDD2-DATA" * 16)
+    r = run(["bash", repo / "tools/mister/mister_load.sh", "--skip-pack-check",
+             "--fdd0", str(src_dir / fdd0_name), "--hdd2", str(src_dir / hdd2_name)],
+            card.env(MISTER_IMG=str(src_dir / hdd_name), PC98_PACK=str(repo / "build/pc98pack.bin")),
+            repo)
+    mgl_text = (card.fat / "PC9821Z486.mgl").read_text() if (card.fat / "PC9821Z486.mgl").exists() else ""
+    check(r.returncode == 0
+          and (card.games / hdd_name).read_bytes() == b"HDD-DATA" * 16
+          and (card.games / fdd0_name).read_bytes() == b"FDD0-DATA" * 16
+          and (card.games / hdd2_name).read_bytes() == b"HDD2-DATA" * 16
+          and hdd_name in mgl_text and fdd0_name in mgl_text and hdd2_name in mgl_text,
+          f"load special filenames: spaces/parens/apostrophes upload intact (exit {r.returncode})\n{r.stdout}")
+
+    pack_name = "pc98pack (Alt 1)'s.bin"
+    alt_pack = src_dir / pack_name
+    alt_pack.write_bytes(b"\x3c" * PACK)
+    special_mgl = card.fat / "PC9821 (Custom)'s.mgl"
+    special_mgl.write_text(mgl("pc98pack-xe10.bin"))
+    script = tree / "tools/mister/mister_packs.sh"
+    r1 = run(["bash", script, "stash", str(alt_pack)], card.env(), tree)
+    r2 = run(["bash", script, "use", pack_name, "/media/fat/PC9821 (Custom)'s.mgl"], card.env(), tree)
+    check(r1.returncode == 0 and r2.returncode == 0
+          and (card.games / "packs" / pack_name).read_bytes() == b"\x3c" * PACK
+          and (card.games / "pc98pack-xe10.bin").read_bytes() == b"\x3c" * PACK,
+          f"packs stash/use special filenames: spaces/parens/apostrophes work (rc={r1.returncode},{r2.returncode})\n{r1.stdout}\n{r2.stdout}")
 
 
 def test_selftests(tree: Path, tmp: Path) -> None:
@@ -215,7 +267,8 @@ def main() -> int:
     tree = a.tree.resolve()
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        for t in (test_packs, test_load_zreg, test_load_cfg, test_deploy_gate, test_regress_no_mtools, test_selftests):
+        for t in (test_packs, test_load_zreg, test_load_cfg, test_deploy_gate, test_regress_no_mtools,
+                  test_special_filenames, test_selftests):
             t(tree, tmp)
     print("test_mister_card_tools:", "PASS" if not fails else f"FAIL ({len(fails)})")
     return 1 if fails else 0

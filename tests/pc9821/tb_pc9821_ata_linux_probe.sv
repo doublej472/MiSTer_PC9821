@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_LINUX_PROBE: The Linux/98 IDE driver's probe (pc98_ide.c, pc98ide_init + pc98ide_identify), which boots on the real Xe10, replayed port for port against the REAL pc9821_ata -> pc9821_block_share -> pc9821_block_io stack with the one disk image mounted at bank 0 (the core's fixed position, bank 0's master, so pc98ide_init's own `outb(0, PC98IDE_BANK)` reaches it unchanged): the bank select, SRST through 0x74C, then for unit 0 the 0xE0 select, four alternate-status reads, STATUS neither 0x00 nor 0xFF, IDENTIFY with STATUS non-zero, DRQ and words 60/61 = the image's capacity; and for unit 1 the 0xF0 select, which must read STATUS = ALTSTATUS = 0x00 (ATA-3 r6 s.9.5.1, an absent device 1), so the driver gives the unit up - and an IDENTIFY written anyway must leave STATUS 0x00 with no DRQ and no IRQ (a command for the absent device is not executed), EXECUTE DEVICE DIAGNOSTIC written with device 1 selected is still executed by device 0 (IRQ; drive/head reads 0x00 and ERROR 0x01 after it, the Xe10's docs/probes/XAUTO-XE10-IDEK.TXT DIAG row and the ATA/ATAPI-4 signature, and ERROR reads 0x0E once device 1 is selected again, as the Xe10's UNIT1 row), and re-selecting 0xE0 must show the master's 0x50 and serve a READ SECTORS of the image's own data. FAIL-FIRST: on ffd1ae9d the absent slave answered 0x50 and IDENTIFY returned the master's page, which is the phantom hdb Linux saw on the MiSTer.
@@ -26,6 +27,7 @@ module tb_pc9821_ata_linux_probe;
   wire [7:0] ata_rd_addr;
   wire [15:0] ata_rd_data;
   wire irq;
+  wire [7:0] dbg_state;
 
   wire hdd_mounted, hdd_readonly;
   wire [31:0] hdd_capacity;
@@ -45,17 +47,19 @@ module tb_pc9821_ata_linux_probe;
   reg [12:0] sd_buff_addr = 0;
   reg [15:0] sd_buff_dout = 0;
 
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din), .io_dout(io_dout),
       .mounted(hdd_mounted), .readonly(hdd_readonly), .capacity(hdd_capacity),
       .block_read(ata_block_read), .block_write(ata_block_write), .block_lba(ata_block_lba),
       .block_done(ata_block_done), .block_error(ata_block_error),
       .block_buf_we(ata_buf_we), .block_buf_addr(ata_buf_addr), .block_buf_data(ata_buf_data),
       .block_rd_addr(ata_rd_addr), .block_rd_data(ata_rd_data),
       .irq(irq),
+      .dbg_state(dbg_state),
       /* verilator lint_off PINCONNECTEMPTY */
-      .dbg_state(), .dbg_cmd(), .dbg_lba(), .dbg_sec()
+      .dbg_cmd(), .dbg_lba(), .dbg_sec()
       /* verilator lint_on PINCONNECTEMPTY */
   );
 
@@ -272,7 +276,7 @@ module tb_pc9821_ata_linux_probe;
     if (irqs != k) fail("L3 IDENTIFY to the absent device 1 raised an interrupt");
     tf_read(16'h064E, st);
     if (st !== 8'h00) fail("L3 IDENTIFY to the absent device 1 changed its STATUS from 0x00");
-    if (ata.xfer_state != 3'd0) fail("L3 IDENTIFY to the absent device 1 started a data phase");
+    if (dbg_state[4:2] != 3'd0) fail("L3 IDENTIFY to the absent device 1 started a data phase");
     tf_write(16'h074C, 8'h02);
 
     k = irqs;

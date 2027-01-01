@@ -19,6 +19,7 @@ Usage: python3 tools/check/check_clock_param.py [--selftest]     (exit 0 = clean
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -27,7 +28,52 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "SYS_CLOCK_HZ"
 OLD_NAMES = ("CLK_HZ", "CLK_SYS_HZ", "SYS_HZ", "LOG_CLK_HZ", "SYS_FREQ", "FREQ", "CLK_FREQ", "clk_freq",
              "CLOCK_RATE_HZ", "CLOCK_RATE_KHZ")
-PARAM = r"\bparameter\b\s*(?:(?:integer|int|longint|unsigned|signed|logic|\[[^\]]*\])\s*)*"
+_PARAM_TYPE = r"(?:(?:integer|int|longint|unsigned|signed|logic|reg|bit|real|\[[^\]]*\])\s*)*"
+PARAM = r"\bparameter\b\s*" + _PARAM_TYPE
+
+
+def module_params(body: str) -> list[tuple[str, str, int]]:
+    """Return (param_name, default_expr, offset_in_body) for every parameter declaration, including comma lists."""
+    out: list[tuple[str, str, int]] = []
+    # Match ANSI header #(...) parameter declarations and body `parameter ... ;` statements.
+    for pm in re.finditer(r"\bparameter\b", body):
+        i = pm.end()
+        # Scan until top-level ';' or ')' (end of #(...) list).
+        depth = 0
+        j = i
+        while j < len(body):
+            c = body[j]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif c == ";" and depth == 0:
+                break
+            j += 1
+        chunk = body[i:j]
+        # Split chunk on top-level commas; each piece may carry an optional `parameter` or type prefix.
+        start = 0
+        depth = 0
+        parts: list[tuple[str, int]] = []
+        for k, c in enumerate(chunk):
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+            elif c == "," and depth == 0:
+                parts.append((chunk[start:k], i + start))
+                start = k + 1
+        parts.append((chunk[start:], i + start))
+        for part, base_off in parts:
+            # Stop if a subsequent comma item started a new `parameter` or `localparam` (handled by its own outer match).
+            if re.match(r"\s*\b(?:parameter|localparam)\b", part):
+                break
+            m = re.match(r"\s*" + _PARAM_TYPE + r"([A-Za-z_]\w*)\s*=\s*(.+?)\s*$", part, re.S)
+            if m:
+                out.append((m.group(1), m.group(2).strip(), base_off + m.start(1)))
+    return out
 
 
 def code(text: str) -> str:
@@ -55,15 +101,17 @@ def scan(design: dict[str, str], benches: dict[str, str]) -> tuple[list[str], in
         for m in re.finditer(r"\bmodule\s+(\w+)\b(.*?)\bendmodule\b", text, re.S):
             def line(k: int) -> int:
                 return text.count("\n", 0, m.start(2) + k) + 1
-            p = re.search(PARAM + NAME + r"\s*=\s*([^,;)\n]+)", m.group(2))
-            if p:
+            params_in_mod = module_params(m.group(2))
+            p_hit = next(((val, off) for pname, val, off in params_in_mod if pname == NAME), None)
+            if p_hit is not None:
                 rated.add(m.group(1))
             if path.startswith("src/opna/") and path != "src/opna/pc9821_opna.sv":
                 continue
-            if p and not re.fullmatch(r"(?:32'd)?0", p.group(1).strip()):
-                bad.append(f"{path}:{line(p.start(1))}: {m.group(1)}'s {NAME} default is {p.group(1).strip()}, want 0")
-            for o in re.finditer(PARAM + r"(" + "|".join(OLD_NAMES) + r")\s*=", m.group(2)):
-                bad.append(f"{path}:{line(o.start(1))}: {m.group(1)} names the rate {o.group(1)}, want {NAME}")
+            if p_hit is not None and not re.fullmatch(r"(?:32'd)?0", p_hit[0]):
+                bad.append(f"{path}:{line(p_hit[1])}: {m.group(1)}'s {NAME} default is {p_hit[0]}, want 0")
+            for pname, _val, off in params_in_mod:
+                if pname in OLD_NAMES:
+                    bad.append(f"{path}:{line(off)}: {m.group(1)} names the rate {pname}, want {NAME}")
     if not rated:
         return ["no module declares " + NAME], 0, 0
     seen = 0
@@ -74,16 +122,18 @@ def scan(design: dict[str, str], benches: dict[str, str]) -> tuple[list[str], in
                 continue
             seen += 1
             params = text[m.end() - 1:close(text, m.end() - 1)] if m.group(2) else ""
-            if not re.search(r"\." + NAME + r"\s*\(\s*[^)\s]", params):
+            pm = re.search(r"\." + NAME + r"\s*\(", params)
+            arg = params[pm.end():close(params, pm.end() - 1)].strip() if pm else ""
+            if not arg or re.fullmatch(r"(?:\d+'[sS]?[dDhHbBoO]\s*)?0+(?:_0+)*", arg):
                 bad.append(f"{path}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(1)} is instanced without "
-                           f".{NAME}()")
+                           f"a non-zero .{NAME}()")
     return bad, len(rated), seen
 
 
 def rated_modules(design: dict[str, str]) -> set[str]:
     return {m.group(1) for t in design.values()
             for m in re.finditer(r"\bmodule\s+(\w+)\b(.*?)\bendmodule\b", code(t), re.S)
-            if re.search(PARAM + NAME + r"\s*=", m.group(2))}
+            if any(pname == NAME for pname, _v, _o in module_params(m.group(2)))}
 
 
 # A bench instance run on purpose at a rate other than its clock's, as a time scale (one cycle is 1/SYS_CLOCK_HZ s),
@@ -92,7 +142,39 @@ SCALED = "time-scaled instance"
 UNIT_S = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
 
 
-def evaluate(expr: str, names: dict[str, float]) -> float | None:
+def _eval_node(node: ast.AST, names: dict[str, int | float]) -> int | float:
+    if isinstance(node, ast.Expression):
+        return _eval_node(node.body, names)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.Name):
+        return names[node.id]
+    if isinstance(node, ast.UnaryOp):
+        v = _eval_node(node.operand, names)
+        if isinstance(node.op, ast.UAdd):
+            return +v
+        if isinstance(node.op, ast.USub):
+            return -v
+        raise ValueError("unsupported unary op")
+    if isinstance(node, ast.BinOp):
+        l = _eval_node(node.left, names)
+        r = _eval_node(node.right, names)
+        if isinstance(node.op, ast.Add):
+            return l + r
+        if isinstance(node.op, ast.Sub):
+            return l - r
+        if isinstance(node.op, ast.Mult):
+            return l * r
+        if isinstance(node.op, ast.Div):
+            # Verilog `/` truncates toward zero when both operands are integer.
+            if isinstance(l, int) and isinstance(r, int):
+                return int(l / r)
+            return float(l) / float(r)
+        raise ValueError("unsupported binop")
+    raise ValueError("unsupported ast node")
+
+
+def evaluate(expr: str, names: dict[str, int | float]) -> int | float | None:
     """A Verilog constant expression of numbers, known names, + - * / ( ), or None."""
     e = re.sub(r"\b\d+'[sS]?[dD]\s*", "", expr.strip())
     e = re.sub(r"(?<=\d)_(?=\d)", "", e)
@@ -101,7 +183,7 @@ def evaluate(expr: str, names: dict[str, float]) -> float | None:
     if not re.fullmatch(r"[\w\s+\-*/().]+", e):
         return None
     try:
-        return float(eval(re.sub(r"\b[A-Za-z_]\w*\b", lambda m: repr(names[m.group(0)]), e), {"__builtins__": {}}))
+        return _eval_node(ast.parse(e, mode="eval"), names)
     except Exception:
         return None
 
@@ -115,7 +197,7 @@ def rate_scan(benches: dict[str, str], rated: set[str]) -> tuple[list[str], int,
         text = code(raw)
         ts = re.search(r"`timescale\s+(\d+)\s*(s|ms|us|ns|ps|fs)", raw)
         unit = int(ts.group(1)) * UNIT_S[ts.group(2)] if ts else 1e-9
-        names: dict[str, float] = {}
+        names: dict[str, int | float] = {}
         for m in re.finditer(r"\b(?:localparam|parameter)\b[^=;]*?\b(\w+)\s*=\s*([^,;]+)[;,]", text):
             v = evaluate(m.group(2), names)
             if v is not None:
@@ -171,8 +253,14 @@ def selftest() -> int:
         ("no parameter list", leaf, "module top(input c);\n  leaf u (.clk(c));\nendmodule\n", 1),
         ("another parameter only", leaf, top.replace(", .SYS_CLOCK_HZ(RATE)", ""), 1),
         ("empty connection", leaf, top.replace("(RATE)", "()"), 1),
+        ("literal zero", leaf, top.replace("(RATE)", "(0)"), 1),
+        ("sized zero", leaf, top.replace("(RATE)", "(32'd0)"), 1),
         ("only in a comment", leaf, top.replace(", .SYS_CLOCK_HZ(RATE)", " /* .SYS_CLOCK_HZ(RATE) */"), 1),
         ("usable default", leaf.replace("= 0", "= 50_000_000"), top, 1),
+        ("comma-continued usable default",
+         "module leaf #(\n    parameter integer W = 8, SYS_CLOCK_HZ = 50_000_000\n)(input clk);\nendmodule\n", top, 1),
+        ("comma-continued old name",
+         "module leaf #(\n    parameter integer SYS_CLOCK_HZ = 0, CLK_HZ = 0\n)(input clk);\nendmodule\n", top, 1),
         ("old name", leaf.replace("SYS_CLOCK_HZ = 0", "SYS_CLOCK_HZ = 0,\n    parameter integer CLK_HZ = 0"), top, 1),
         ("instance in a bench", leaf, top, 1),
     ]
@@ -185,6 +273,7 @@ def selftest() -> int:
     rcases = [
         ("rate matches", "`timescale 1ns/1ps\nmodule tb;\n  reg c; always #5 c = ~c;\n  leaf #(.SYS_CLOCK_HZ(100_000_000)) u (.clk(c));\nendmodule\n", 0),
         ("rate from a localparam", "`timescale 1ns/1ps\nmodule tb;\n  localparam integer HZ = 50_000_000;\n  reg c; always #(1e9/HZ/2) c = ~c;\n  leaf #(.SYS_CLOCK_HZ(HZ)) u (.clk(c));\nendmodule\n", 0),
+        ("integer division truncates", "`timescale 1ns/1ps\nmodule tb;\n  localparam integer C = 11;\n  reg c; always #(C/2) c = ~c;\n  leaf #(.SYS_CLOCK_HZ(90_000_000)) u (.clk(c));\nendmodule\n", 1),
         ("rate twice the clock", "`timescale 1ns/1ps\nmodule tb;\n  reg c; always #10 c = ~c;\n  leaf #(.SYS_CLOCK_HZ(100_000_000)) u (.clk(c));\nendmodule\n", 1),
         ("rate in ps units", "`timescale 1ps/1ps\nmodule tb;\n  reg c; always #5000 c = ~c;\n  leaf #(.SYS_CLOCK_HZ(50_000_000)) u (.clk(c));\nendmodule\n", 1),
     ]

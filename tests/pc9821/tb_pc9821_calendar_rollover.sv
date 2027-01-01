@@ -22,7 +22,8 @@ module tb_pc9821_calendar_rollover;
   integer     errors = 0;
 
   // ==== DUT ====
-  pc9821_calendar #(.SYS_CLOCK_HZ(50_000_000)) dut (
+  localparam integer HZ = 512;
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
     .clk(clk), .rst_n(rst_n),
     .rtc_bcd(rtc_bcd), .rtc_load(rtc_load),
     .cmd_we(cmd_we), .cmd_din(cmd_din),
@@ -92,9 +93,7 @@ module tb_pc9821_calendar_rollover;
 
   task tick_once;
     begin
-      @(negedge clk);
-      dut.hz_wrap_r = 1'b1;
-      @(posedge clk);
+      repeat (HZ + 2) @(posedge clk);
       @(negedge clk);
     end
   endtask

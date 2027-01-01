@@ -18,6 +18,8 @@ module tb_pc9821_cdda_div_reset;
   wire        CDDA_REQ;
   wire        AUDIO_CE;
   wire [15:0] AUDIO_L, AUDIO_R;
+  wire        DIV_TOG;
+  wire [15:0] DIV_CNT;
 
   // ==== DUT ====
   cdda #(.CLK_AUDIO_RATE(CLK_AUDIO_RATE)) dut (
@@ -33,7 +35,9 @@ module tb_pc9821_cdda_div_reset;
       .CLK_AUDIO(CLK_AUDIO),
       .AUDIO_CE(AUDIO_CE),
       .AUDIO_L(AUDIO_L),
-      .AUDIO_R(AUDIO_R)
+      .AUDIO_R(AUDIO_R),
+      .DIV_TOG(DIV_TOG),
+      .DIV_CNT(DIV_CNT)
   );
 
   integer errors = 0;
@@ -53,8 +57,8 @@ module tb_pc9821_cdda_div_reset;
     // ==== 4-STATE X-CHECK ====
     repeat (2) @(posedge CLK_AUDIO);
     @(negedge CLK);
-    if ($isunknown(dut.clk_44100_cnt) || $isunknown(dut.clk_44100)) begin
-      fail("X in the 44.1 kHz divider: clk_44100_cnt/clk_44100 never resolve");
+    if ($isunknown(DIV_CNT) || $isunknown(DIV_TOG)) begin
+      fail("X in the 44.1 kHz divider: DIV_CNT/DIV_TOG never resolve");
     end
     if ($isunknown(AUDIO_CE) || $isunknown(AUDIO_L) || $isunknown(AUDIO_R)) begin
       fail("X in the CLK_AUDIO outputs: AUDIO_CE/AUDIO_L/AUDIO_R never resolve");

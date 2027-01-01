@@ -1,5 +1,0 @@
-# XE10FD batch STATUS.TXT on the Xe10, 2026-12-21, one attended DOS boot from the Xe10's Linux (RUNTEST.BAT): XE10FD.COM sha256 57c876aa (stamp sha=829ea51c80c3b99b), FDWRITE.COM 2c4e4d7e, SCRATCH.FDW 26cc75b0.
-# Drive 1: the FDWRITE scratch disk; drive 2: a reused 2HD disk written by D88W (26 sectors of 256 bytes, MFM), read only.
-# Output as fetched, unedited.
-STARTED
-FINISHED

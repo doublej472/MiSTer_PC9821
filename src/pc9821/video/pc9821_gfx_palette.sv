@@ -1,6 +1,30 @@
 // The graphics palettes: index and colour mode to RGB. A write shows on the next dot, as on the Xe10
 // (docs/probes/XE10T-XE10-RASTER.TXT:27, :28); NP2kai and MAME wait for the next line.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters: single clock clk, no reset port, no parameters. Power-up state:
+//    16-colour MLAB initializes to NEC's itf.rom 0x042F table; 256-colour M10K and read/forward
+//    registers power up to 0. Structural `ifdef VERILATOR branch models the Cyclone V altsyncram
+//    TDP M10K blocks used for synthesis.
+// 2. Handshake: no backpressure; synchronous 1-cycle write strobes we (16-col) and p256_we (256-col)
+//    on posedge clk; continuous lookup on idx, idx256, and p256_widx.
+// 3. Latency & mode asymmetry:
+//    - 16-colour / 8-colour digital (idx, mode16, dig -> colour): 0-clock combinational lookup;
+//      1-cycle write-to-read MLAB hazard is bypassed via *_d forwarding so writes appear next clock.
+//    - 256-colour display lookup (idx256 -> colour256): 1-clock registered read (OLD_DATA mixed-port).
+//    - 256-colour CPU read-back (p256_widx -> p256_rdata): 1-clock registered read with coupled {R,G}
+//      read-enable hold (writing G or R holds both R and G lanes of p256_rdata via shared 256x16 M10K
+//      rden_a = !(we_g || we_r); writing B holds only the B lane via rden_a = !we_b).
+// 4. Packing & valid ranges:
+//    - idx[7:0]: upper nibble idx[7:4] is ignored; mode16=1 uses idx[3:0], mode16=0 uses idx[2:0].
+//    - colour[11:0]    = {R[3:0], G[3:0], B[3:0]}.
+//    - colour256[23:0] = {R[7:0], G[7:0], B[7:0]}.
+//    - p256_rdata[23:0]= {B[7:0], R[7:0], G[7:0]} (distinct from colour256 channel order).
+//    - wchan / p256_wchan: 2'd0 = G, 2'd1 = R, 2'd2 or 2'd3 = B.
+//    - dig[31:0]: swizzled bytes d0=dig[7:0] (idx 0,4), d1=dig[23:16] (idx 1,5), d2=dig[15:8]
+//      (idx 2,6), d3=dig[31:24] (idx 3,7); high nibble [6:4]={G,R,B} -> idx 0..3, low [2:0] -> 4..7.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_gfx_palette (
@@ -56,11 +80,11 @@ module pc9821_gfx_palette (
 
   always @(posedge clk) begin
     if (we_g) pal256_g[p256_widx] <= p256_wdata;
-    else      p256_q_g <= pal256_g[p256_widx];
-  end
-  always @(posedge clk) begin
     if (we_r) pal256_r[p256_widx] <= p256_wdata;
-    else      p256_q_r <= pal256_r[p256_widx];
+    if (!(we_g || we_r)) begin
+      p256_q_g <= pal256_g[p256_widx];
+      p256_q_r <= pal256_r[p256_widx];
+    end
   end
   always @(posedge clk) begin
     if (we_b) pal256_b[p256_widx] <= p256_wdata;
@@ -72,42 +96,65 @@ module pc9821_gfx_palette (
   end
 `else
   // Instantiated: Quartus 17.0 infers this read-enable hold beside a mixed-port OLD_DATA read only as two copies per
-  // lane.
-  wire [2:0] lane_we = {we_b, we_r, we_g};
-  wire [7:0] lane_qa [0:2];
-  wire [7:0] lane_qb [0:2];
-  genvar l;
-  generate
-    for (l = 0; l < 3; l = l + 1) begin : g_lane
-      altsyncram #(
-          .operation_mode("BIDIR_DUAL_PORT"),
-          .intended_device_family("Cyclone V"),
-          .lpm_type("altsyncram"),
-          .ram_block_type("M10K"),
-          .numwords_a(256), .widthad_a(8), .width_a(8), .width_byteena_a(1),
-          .numwords_b(256), .widthad_b(8), .width_b(8), .width_byteena_b(1),
-          .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
-          .address_reg_b("CLOCK0"), .indata_reg_b("CLOCK0"), .wrcontrol_wraddress_reg_b("CLOCK0"),
-          .read_during_write_mode_mixed_ports("OLD_DATA"),
-          .read_during_write_mode_port_a("NEW_DATA_NO_NBE_READ"),
-          .read_during_write_mode_port_b("NEW_DATA_NO_NBE_READ"),
-          .power_up_uninitialized("FALSE"),
-          .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
-          .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
-          .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS")
-      ) u_lane (
-          .clock0(clk), .clock1(1'b1),
-          .address_a(p256_widx), .data_a(p256_wdata), .wren_a(lane_we[l]), .rden_a(!lane_we[l]),
-          .q_a(lane_qa[l]),
-          .address_b(idx256), .data_b(8'h00), .wren_b(1'b0), .rden_b(1'b1), .q_b(lane_qb[l]),
-          .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
-          .byteena_a(1'b1), .byteena_b(1'b1),
-          .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
-      );
-    end
-  endgenerate
-  assign p256_rdata = {lane_qa[2], lane_qa[1], lane_qa[0]};
-  assign colour256  = {lane_qb[1], lane_qb[0], lane_qb[2]};
+  // lane. Packing {R, G} into one 256x16 TDP M10K with byte enables uses 2 M10Ks instead of 3.
+  wire        we_rg = we_r || we_g;
+  wire [15:0] rg_qa, rg_qb;
+  wire  [7:0] b_qa, b_qb;
+
+  altsyncram #(
+      .operation_mode("BIDIR_DUAL_PORT"),
+      .intended_device_family("Cyclone V"),
+      .lpm_type("altsyncram"),
+      .ram_block_type("M10K"),
+      .numwords_a(256), .widthad_a(8), .width_a(16), .width_byteena_a(2),
+      .numwords_b(256), .widthad_b(8), .width_b(16), .width_byteena_b(1),
+      .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
+      .address_reg_b("CLOCK0"), .indata_reg_b("CLOCK0"), .wrcontrol_wraddress_reg_b("CLOCK0"),
+      .read_during_write_mode_mixed_ports("OLD_DATA"),
+      .read_during_write_mode_port_a("NEW_DATA_NO_NBE_READ"),
+      .read_during_write_mode_port_b("NEW_DATA_NO_NBE_READ"),
+      .power_up_uninitialized("FALSE"),
+      .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
+      .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
+      .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS")
+  ) u_rg (
+      .clock0(clk), .clock1(1'b1),
+      .address_a(p256_widx), .data_a({p256_wdata, p256_wdata}), .wren_a(we_rg), .rden_a(!we_rg),
+      .q_a(rg_qa),
+      .address_b(idx256), .data_b(16'h0000), .wren_b(1'b0), .rden_b(1'b1), .q_b(rg_qb),
+      .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+      .byteena_a({we_r, we_g}), .byteena_b(1'b1),
+      .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
+  );
+
+  altsyncram #(
+      .operation_mode("BIDIR_DUAL_PORT"),
+      .intended_device_family("Cyclone V"),
+      .lpm_type("altsyncram"),
+      .ram_block_type("M10K"),
+      .numwords_a(256), .widthad_a(8), .width_a(8), .width_byteena_a(1),
+      .numwords_b(256), .widthad_b(8), .width_b(8), .width_byteena_b(1),
+      .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
+      .address_reg_b("CLOCK0"), .indata_reg_b("CLOCK0"), .wrcontrol_wraddress_reg_b("CLOCK0"),
+      .read_during_write_mode_mixed_ports("OLD_DATA"),
+      .read_during_write_mode_port_a("NEW_DATA_NO_NBE_READ"),
+      .read_during_write_mode_port_b("NEW_DATA_NO_NBE_READ"),
+      .power_up_uninitialized("FALSE"),
+      .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
+      .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
+      .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS")
+  ) u_b (
+      .clock0(clk), .clock1(1'b1),
+      .address_a(p256_widx), .data_a(p256_wdata), .wren_a(we_b), .rden_a(!we_b),
+      .q_a(b_qa),
+      .address_b(idx256), .data_b(8'h00), .wren_b(1'b0), .rden_b(1'b1), .q_b(b_qb),
+      .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+      .byteena_a(1'b1), .byteena_b(1'b1),
+      .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
+  );
+
+  assign p256_rdata = {b_qa, rg_qa[15:8], rg_qa[7:0]};
+  assign colour256  = {rg_qb[15:8], rg_qb[7:0], b_qb};
 `endif
 
   // An MLAB read of an entry written at the last edge is undefined for that clock, so the *_d registers answer it.
@@ -119,7 +166,7 @@ module pc9821_gfx_palette (
   reg [1:0]  wchan_d;
   reg [3:0]  wdata_d;
 
-  // NEC's 16-colour power-on table, itf.rom 0x042F, packed {G,R,B}. A function, because Quartus 17.0.2 rejects an
+  // NEC's 16-colour power-on table, itf.rom 0x042F, packed {R,G,B}. A function, because Quartus 17.0.2 rejects an
   // aggregate parameter.
   function [11:0] pal_power_on(input [3:0] e);
     case (e)

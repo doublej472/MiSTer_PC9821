@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_TEXT_FONT8: With MODE FF1 bit 3 set every text cell draws its 16-line glyph; with it clear, from the next frame on, each glyph line covers two raster lines: a one-byte code draws the 8x8 font's eight lines, and a kanji, a user glyph and both halves of a pair draw the upper half of their 16 lines, while simple graphics is the same in both (UNDOC98 port 0x68 FONT SEL; NP2kai vram/maketext.c:162, :262-303, :354-356), over the 25-line default and the 20-line row; and the CG window and port 0xA9 read a one-byte code in the font bit 3 selects at once, the 8x8 font giving its glyph in rows 0-7 and the code's simple-graphics blocks in rows 8-15 (docs/probes/KIT14-XE10-FF1C.TXT W06: a9lo is the 8x8 glyph's CRC-32, a9hi the blocks', the window equal to 0xA9). FAIL-FIRST: the core read the 8x16 font on 0xA9 in both settings (NP2kai io/cgrom.c:218-227) and repeated the 8x8 glyph in the window's rows 8-15. 'A' is FONT.ROM's own in both sizes.
+// TB_PC9821_TEXT_FONT8: With MODE FF1 bit 3 set every text cell draws its 16-line glyph; with it clear, from the next frame on, each glyph line covers two raster lines: a one-byte code draws the 8x8 font's eight lines, and a kanji, a user glyph and both halves of a pair draw the upper half of their 16 lines, while simple graphics is the same in both (UNDOC98 port 0x68 FONT SEL; NP2kai vram/maketext.c:162, :262-303, :354-356), over the 25-line default and the 20-line row; and the CG window and port 0xA9 read a one-byte code in the font selected by 0x68 writes 0x06/0x07 or CG-only 0x16/0x17 at once (the 8x8 font giving its glyph in rows 0-7 and simple-graphics blocks in rows 8-15, docs/probes/KIT14-XE10-FF1C.TXT W06; 0x16/0x17 update only the CG font without changing port 0x68 readback or text display scanout, while other 0x10..0x1F and >=0x20 writes are ignored, docs/probes/LNX-XE10-P68EXT.TXT, LNX-XE10-P68EXT2.TXT). FAIL-FIRST: port 0x68 dropped writes with bits 7:4 nonzero (NP2kai io/gdc.c:485), breaking real Xe10 BIOS INT 18h AH=14h 8x8 font reads (BANK7@0xFEB1A OUT 0x68,0x16). 'A' is FONT.ROM's own in both sizes.
 
 module tb_pc9821_text_font8;
   reg clk_sys = 0;
@@ -52,9 +52,18 @@ module tb_pc9821_text_font8;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (.*);
@@ -182,13 +191,13 @@ module tb_pc9821_text_font8;
   // ==== CHECKS ====
   task automatic at_dot(input integer y, input integer d);
     begin
-      while (!((dut.u_crtc.vline == y[9:0]) && (dut.u_crtc.hdot == d[9:0]))) @(negedge clk_sys);
+      while (!((o_vline == y[9:0]) && (o_hdot == d[9:0]))) @(negedge clk_sys);
     end
   endtask
   task automatic next_frame;
     begin
       @(negedge clk_sys);
-      while (!dut.u_crtc.frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
       @(negedge clk_sys);
     end
   endtask
@@ -261,6 +270,20 @@ module tb_pc9821_text_font8;
     end
   endtask
 
+  task automatic check_p68_read(input [7:0] want_val, input [8*24-1:0] ctx);
+    reg [7:0] got;
+    begin
+      @(negedge clk_sys); io_addr = 8'h68; io_rd = 1;
+      #1 got = io_dout;
+      @(negedge clk_sys); io_rd = 0;
+      checks = checks + 1;
+      if (got !== want_val) begin
+        errors = errors + 1;
+        $display("MISMATCH %0s port 0x68 read: got %02x, want %02x", ctx, got, want_val);
+      end
+    end
+  endtask
+
   initial begin
     repeat (8) @(negedge clk_sys);
     rst_n_sys = 1;
@@ -311,6 +334,209 @@ module tb_pc9821_text_font8;
     write_io(8'h68, 8'h06);
     next_frame; next_frame;
     check_rows("8x8, 20-line rows", 20, 2, 1, 1);
+
+    // Real Xe10 port 0x68 extended writes 0x16/0x17 (docs/probes/LNX-XE10-P68EXT.TXT,
+    // LNX-XE10-P68EXT2.TXT; Xe10 BIOS INT 18h AH=14h BANK7@0xFEB1A..0xFEB9C):
+    // 0x16 selects 8x8 and 0x17 selects 8x16 for CG window + port 0xA9 ONLY, without
+    // changing port 0x68 readback or live text scanout; other 0x10..0x1F and >=0x20 writes
+    // are ignored; 0x06/0x07 update both display mode1[3] and CG font.
+    gcmd(8'h4B); gpar(8'h0F); gpar(8'h20); gpar(8'h7B);
+    write_io(8'h70, 8'h00); write_io(8'h72, 8'h0F); write_io(8'h74, 8'h10);
+    put(6, 8'h9C, 8'h00, 8'hE1);
+    put(7, 8'hF2, 8'h00, 8'hE1);
+    write_io(8'h68, 8'h00); // SG off
+    write_io(8'h68, 8'h07); // 8x16 display + CG
+    next_frame; next_frame;
+    check_p68_read(8'h18, "before W16");
+    check_window(0);
+
+    // W16: CG switches to 8x8 immediately, port 0x68 readback stays 0x18, display stays 8x16.
+    write_io(8'h68, 8'h16);
+    check_p68_read(8'h18, "after W16");
+    check_window(1);
+    next_frame; next_frame;
+    check_rows("8x16 display under W16", 16, 0, 0, 0);
+
+    // W10..W15, W18..W1D after W16: no-op on both mode1 and CG (CG stays 8x8).
+    write_io(8'h68, 8'h10);
+    check_p68_read(8'h18, "after W10");
+    check_window(1);
+    write_io(8'h68, 8'h11);
+    write_io(8'h68, 8'h13);
+    write_io(8'h68, 8'h15);
+    write_io(8'h68, 8'h18);
+    write_io(8'h68, 8'h1B);
+    write_io(8'h68, 8'h1D);
+    check_p68_read(8'h18, "after W11..W1D");
+    check_window(1);
+
+    // Unrelated 0x0x writes (KAC 0x0B/0x0A) do not disturb the 0x16 CG latch.
+    write_io(8'h68, 8'h0B);
+    check_p68_read(8'h98, "W0B under W16");
+    check_window(1);
+    write_io(8'h68, 8'h0A);
+    check_p68_read(8'h18, "W0A under W16");
+    check_window(1);
+
+    // W17 restores CG to 8x16; W16 -> W07 also restores CG to 8x16.
+    write_io(8'h68, 8'h17);
+    check_p68_read(8'h18, "after W17");
+    check_window(0);
+    write_io(8'h68, 8'h16);
+    check_window(1);
+    write_io(8'h68, 8'h07);
+    check_p68_read(8'h18, "after W07");
+    check_window(0);
+
+    // W06 -> W17: display stays 8x8 (p68=0x10), CG switches to 8x16; W10 keeps 8x16; W06 back to 8x8.
+    write_io(8'h68, 8'h06);
+    write_io(8'h68, 8'h17);
+    check_p68_read(8'h10, "W06 then W17");
+    check_window(0);
+    next_frame; next_frame;
+    check_rows("8x8 display under W06+W17", 16, 0, 1, 0);
+    write_io(8'h68, 8'h10);
+    check_p68_read(8'h10, "W10 after W06+W17");
+    check_window(0);
+    write_io(8'h68, 8'h06);
+    check_window(1);
+    write_io(8'h68, 8'h07);
+
+    // Upper bits >=0x20 (0x26, 0x36, 0x46, 0x86, 0xF6) are ignored.
+    write_io(8'h68, 8'h26);
+    write_io(8'h68, 8'h36);
+    write_io(8'h68, 8'h46);
+    write_io(8'h68, 8'h86);
+    write_io(8'h68, 8'hF6);
+    check_p68_read(8'h18, "after W26..WF6");
+    check_window(0);
+
+    // Real Xe10 port 0x6A (MODE FF2) wren gating and extended commands
+    // (docs/probes/LNX-XE10-P6AEXT.TXT, LNX-XE10-P6AQ20.TXT):
+    // - 0x68/0x69 (mode2_256e, gdc_ff2_state[10]) IS gated by mode2_wren (0x06/0x07).
+    // - 0x40/0x41 (mode2_textshift, gdc_ff2_state[6]) is NOT gated by mode2_wren.
+    // - 0x80/0x81 does NOT alias mode2_textshift (gdc_ff2_state[6] unchanged).
+    // - 0x44/0x45 (gated by mode2_wren): 0x45 makes 0x6A read 0xFF, 0x44 restores 0x00.
+    // - 0x86/0x87 (gated by mode2_wren): 0x6A still reads 0x00.
+    begin : chk_p6a_xe10
+      reg [7:0] got6a;
+      // 1) mode2_256e (0x68/0x69) gated by mode2_wren
+      write_io(8'h6A, 8'h06);
+      write_io(8'h6A, 8'h69);
+      checks = checks + 1;
+      if (gdc_ff2_state[10] !== 1'b0) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x69 with wren=0 set mode2_256e");
+      end
+      write_io(8'h6A, 8'h07);
+      write_io(8'h6A, 8'h69);
+      checks = checks + 1;
+      if (gdc_ff2_state[10] !== 1'b1) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x69 with wren=1 did not set mode2_256e");
+      end
+      write_io(8'h6A, 8'h06);
+      write_io(8'h6A, 8'h68);
+      checks = checks + 1;
+      if (gdc_ff2_state[10] !== 1'b1) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x68 with wren=0 cleared mode2_256e");
+      end
+      write_io(8'h6A, 8'h07);
+      write_io(8'h6A, 8'h68);
+      checks = checks + 1;
+      if (gdc_ff2_state[10] !== 1'b0) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x68 with wren=1 did not clear mode2_256e");
+      end
+      write_io(8'h6A, 8'h06);
+
+      // 2) 0x40/0x41 ungated; 0x80/0x81 does NOT alias mode2_textshift (gdc_ff2_state[6])
+      write_io(8'h6A, 8'h41);
+      checks = checks + 1;
+      if (gdc_ff2_state[6] !== 1'b1) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x41 with wren=0 did not set mode2_textshift");
+      end
+      write_io(8'h6A, 8'h80);
+      checks = checks + 1;
+      if (gdc_ff2_state[6] !== 1'b1) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x80 with wren=0 cleared mode2_textshift");
+      end
+      write_io(8'h6A, 8'h07);
+      write_io(8'h6A, 8'h80);
+      checks = checks + 1;
+      if (gdc_ff2_state[6] !== 1'b1) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x80 with wren=1 cleared mode2_textshift");
+      end
+      write_io(8'h6A, 8'h06);
+      write_io(8'h6A, 8'h40);
+      checks = checks + 1;
+      if (gdc_ff2_state[6] !== 1'b0) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x40 with wren=0 did not clear mode2_textshift");
+      end
+      write_io(8'h6A, 8'h81);
+      checks = checks + 1;
+      if (gdc_ff2_state[6] !== 1'b0) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x81 with wren=0 set mode2_textshift");
+      end
+      write_io(8'h6A, 8'h07);
+      write_io(8'h6A, 8'h81);
+      checks = checks + 1;
+      if (gdc_ff2_state[6] !== 1'b0) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A 0x81 with wren=1 set mode2_textshift");
+      end
+      write_io(8'h6A, 8'h80);
+      write_io(8'h6A, 8'h06);
+
+      // 3) 0x44/0x45 gated by mode2_wren: 0x45 makes 0x6A read 0xFF, 0x44 restores 0x00;
+      //    0x86/0x87 keeps 0x6A reading 0x00.
+      write_io(8'h6A, 8'h45);
+      @(negedge clk_sys); io_addr = 8'h6A; io_rd = 1; #1 got6a = io_dout; @(negedge clk_sys); io_rd = 0;
+      checks = checks + 1;
+      if (got6a !== 8'h00) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A read after 0x45 (wren=0): got %02x, want 00", got6a);
+      end
+      write_io(8'h6A, 8'h07);
+      write_io(8'h6A, 8'h45);
+      @(negedge clk_sys); io_addr = 8'h6A; io_rd = 1; #1 got6a = io_dout; @(negedge clk_sys); io_rd = 0;
+      checks = checks + 1;
+      if (got6a !== 8'hFF) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A read after 0x45 (wren=1): got %02x, want FF", got6a);
+      end
+      write_io(8'h6A, 8'h06);
+      write_io(8'h6A, 8'h44);
+      @(negedge clk_sys); io_addr = 8'h6A; io_rd = 1; #1 got6a = io_dout; @(negedge clk_sys); io_rd = 0;
+      checks = checks + 1;
+      if (got6a !== 8'hFF) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A read after 0x44 (wren=0): got %02x, want FF", got6a);
+      end
+      write_io(8'h6A, 8'h07);
+      write_io(8'h6A, 8'h44);
+      @(negedge clk_sys); io_addr = 8'h6A; io_rd = 1; #1 got6a = io_dout; @(negedge clk_sys); io_rd = 0;
+      checks = checks + 1;
+      if (got6a !== 8'h00) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A read after 0x44 (wren=1): got %02x, want 00", got6a);
+      end
+      write_io(8'h6A, 8'h87);
+      @(negedge clk_sys); io_addr = 8'h6A; io_rd = 1; #1 got6a = io_dout; @(negedge clk_sys); io_rd = 0;
+      checks = checks + 1;
+      if (got6a !== 8'h00) begin
+        errors = errors + 1;
+        $display("MISMATCH 0x6A read after 0x87 (wren=1): got %02x, want 00", got6a);
+      end
+      write_io(8'h6A, 8'h86);
+      write_io(8'h6A, 8'h06);
+    end
 
     // ==== VERDICT ====
     $display("NOTE text_font8: %0d checks, %0d mismatch(es)", checks, errors);

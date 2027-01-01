@@ -199,8 +199,9 @@ module tb_pc9821_dma_storeq_coherency;
 
     store_queued(X, V_CPU);
     checks = checks + 1;
-    if (u_mem.cache_unit_inst.dcache_stores_drained) begin
-      $display("FAIL phaseA setup: the store had already drained - the queued-store case proves nothing");
+    if (backend.mem[X[22:2]] !== STALE_A) begin
+      $display("FAIL phaseA setup: the store had already drained to memory (%08x) - the queued-store case proves nothing",
+               backend.mem[X[22:2]]);
       errors = errors + 1;
     end
     dma_write_line(X, V_DMA);
@@ -208,8 +209,8 @@ module tb_pc9821_dma_storeq_coherency;
     chk(rdv, V_CPU, "phaseA the read after the queued store + external write");
     repeat (200) @(posedge clk);
     checks = checks + 1;
-    if (!u_mem.cache_unit_inst.dcache_stores_drained) begin
-      $display("FAIL phaseA: the store queue never drained");
+    if (m_valid) begin
+      $display("FAIL phaseA: the store queue never finished draining (m_valid still high)");
       errors = errors + 1;
     end
     checks = checks + 1;

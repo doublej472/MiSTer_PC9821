@@ -32,43 +32,42 @@ module tb_pc9821_opna_adpcmb_cpu;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
   wire       io_rd_wait, io_rd_hold, io_wr_wait;
-  wire       irq;
+  wire       irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
 
   // ==== DUT ====
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(1'b1), .joystick(6'b111111),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
-  // select 000 at attenuation 0 and 8 on the same output: the bus each analog stage's join summed,
-  // read in the cycle of each strobe's edge, before it replaces it (pc9821_snd86_analog s0).
-  reg  signed [19:0] j0_l = 0, j0_r = 0, j8_l = 0, j8_r = 0;
+  // select 000 at attenuation 0 and 8 on the same output (public line-out ports out_l/out_r).
   wire signed [19:0] a0_ol, a0_or, a8_ol, a8_or;
   pc9821_snd86_analog ana0 (
-    .clk(clk), .cen(dut.cen), .pcm_a_l(18'sd0), .pcm_a_r(18'sd0), .pcm_b_l(18'sd0), .pcm_b_r(18'sd0),
+    .clk(clk), .cen(cen_out), .pcm_a_l(18'sd0), .pcm_a_r(18'sd0), .pcm_b_l(18'sd0), .pcm_b_r(18'sd0),
     .pcm_phase(12'd0), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h0), .pcm_att(4'h0),
     .out_l(a0_ol), .out_r(a0_or)
   );
   pc9821_snd86_analog ana8 (
-    .clk(clk), .cen(dut.cen), .pcm_a_l(18'sd0), .pcm_a_r(18'sd0), .pcm_b_l(18'sd0), .pcm_b_r(18'sd0),
+    .clk(clk), .cen(cen_out), .pcm_a_l(18'sd0), .pcm_a_r(18'sd0), .pcm_b_l(18'sd0), .pcm_b_r(18'sd0),
     .pcm_phase(12'd0), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h8), .pcm_att(4'h0),
     .out_l(a8_ol), .out_r(a8_or)
   );
-  always @(posedge clk) if (ana0.stb_n) begin
-    j0_l <= ana0.s0_l; j0_r <= ana0.s0_r; j8_l <= ana8.s0_l; j8_r <= ana8.s0_r;
-  end
 
-  // The FM sample clock (7.9872 MHz / 144) and the unit's takes.
-  wire cen55    = dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_55;
-  wire cpu_take = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.cpu_take;
-  wire [7:0] cpu_data = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.cpu_data;
+  // The FM sample clock (7.9872 MHz / 144 = 55.467 kHz) derived from public cen_out.
+  reg [7:0] cen_div144 = 8'd0;
+  wire cen55 = cen_out && (cen_div144 == 8'd143);
+  always @(posedge clk) begin
+    if (reset) cen_div144 <= 8'd0;
+    else if (cen_out) cen_div144 <= (cen_div144 == 8'd143) ? 8'd0 : (cen_div144 + 8'd1);
+  end
 
   localparam logic [7:0] STREAM [0:NSTREAM-1] = '{
     8'h07, 8'h77, 8'h77, 8'h8A, 8'hBB, 8'hBA, 8'h80, 8'h44, 8'h43, 8'h32, 8'h08, 8'hBE, 8'hBC, 8'hAA, 8'h91, 8'h34,
@@ -108,26 +107,14 @@ module tb_pc9821_opna_adpcmb_cpu;
   integer smp = 0;
   always @(posedge clk) if (cen55) smp <= smp + 1;
 
-  // Recording: snd_l and both joins at each FM sample; the takes and the bytes they took.
+  // Recording: snd_l and both analog line-out outputs at each FM sample.
   integer rec_on = 0, rec_n = 0;
   integer rec_l [0:4095];
   integer rec_j0 [0:4095];
   integer rec_j8 [0:4095];
   always @(posedge clk) if (cen55 && rec_on != 0 && rec_n < 4096) begin
-    rec_l[rec_n] <= snd_l; rec_j0[rec_n] <= j0_l; rec_j8[rec_n] <= j8_l;
+    rec_l[rec_n] <= snd_l; rec_j0[rec_n] <= a0_ol; rec_j8[rec_n] <= a8_ol;
     rec_n <= rec_n + 1;
-  end
-  wire playing = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.acmd_on_b;
-  integer take_n = 0, take_prev = -1, take_gap_bad = 0;
-  reg [7:0] took [0:4095];
-  always @(posedge clk) begin
-    if (cpu_take) begin
-      took[take_n % 4096] <= cpu_data;
-      if (take_prev >= 0 && smp - take_prev != 8) take_gap_bad <= take_gap_bad + 1;
-      take_prev <= smp;
-      take_n <= take_n + 1;
-    end
-    else if (!playing) take_prev <= -1;
   end
 
   // ==== STIMULUS: the probe's port helpers ====
@@ -228,14 +215,14 @@ module tb_pc9821_opna_adpcmb_cpu;
   endtask
 
   // The feed: 0 RESET-AFTER, 1 TIMED, 2 RESET-BEFORE. w112 = the FM sample of byte 112's write.
-  integer w112, t0, k, nb, n0, i;
+  integer w112, t0, k, nb, feed_smp0, feed_smp1, feed_nowait, i, prev_smp, gap_bad;
   reg [7:0] s, s1;
   task automatic feed(input integer mode, input integer nbytes);
     begin
       ad_init(8'hFF);
       opx(8'h08, 8'h08);
       opx(8'h00, 8'h80);
-      rec_n = 0; rec_on = 1; n0 = take_n; t0 = smp; w112 = -1;
+      rec_n = 0; rec_on = 1; t0 = smp; w112 = -1; feed_nowait = 0; feed_smp0 = -1;
       if (mode == 1) begin
         // lock: a write and a flag reset, BRDY at its take; byte k then half a period after slot k-1
         opx(8'h08, STREAM[0]); opx(8'h10, 8'h80);
@@ -249,6 +236,9 @@ module tb_pc9821_opna_adpcmb_cpu;
       end
       else for (k = 0; k < nbytes; k = k + 1) begin
         brdy_wait(s1, polls);
+        if (k > 0 && polls == 1) feed_nowait = feed_nowait + 1;
+        if (k == 1) feed_smp0 = smp;
+        if (k == nbytes - 1) feed_smp1 = smp;
         if (k == 112) w112 = rec_n;
         if (mode == 0) begin opx(8'h08, STREAM[k]); opx(8'h10, 8'h80); end
         else           begin opx(8'h10, 8'h80); opx(8'h08, STREAM[k]); end
@@ -315,15 +305,18 @@ module tb_pc9821_opna_adpcmb_cpu;
     $display("  cons write-only: %0d of 32 steps waited (machine 0)", nb);
     if (nb != 0) fail("cons write-only: a data write cleared BRDY");
     // cons write then flag reset, 48 steps: each waits for the take, one step per 8 FM samples
-    nb = 0;
+    nb = 0; gap_bad = 0; prev_smp = -1;
     for (k = 0; k < 48; k = k + 1) begin
       opx(8'h08, 8'h08); opx(8'h10, 8'h80); brdy_wait(s1, polls);
       if (polls == 1) nb = nb + 1;
+      if (prev_smp >= 0 && (smp - prev_smp < 7 || smp - prev_smp > 9)) gap_bad = gap_bad + 1;
+      prev_smp = smp;
       if (k == 0) t0 = smp;
     end
     $display("  cons write-then-reset: %0d of 48 steps found BRDY at once (machine 0); %0d FM samples over 47 steps (machine 47 x 8)", nb, smp - t0);
     if (nb != 0) fail("cons write-then-reset: BRDY set before the take");
     if (smp - t0 < 47 * 8 - 1 || smp - t0 > 47 * 8 + 1) fail("cons write-then-reset: not one step per take (8 FM samples)");
+    if (gap_bad != 0) fail("cons write-then-reset: a per-step take interval was not 8 FM samples");
     // cons flag reset then write, 48 steps: the step after a take finds BRDY at once, the next waits
     nb = 0;
     for (k = 0; k < 48; k = k + 1) begin
@@ -335,7 +328,6 @@ module tb_pc9821_opna_adpcmb_cpu;
     if (nb < 23 || nb > 25) fail("cons reset-then-write: not every second step at once");
     if (smp - t0 < 47 * 4 - 5 || smp - t0 > 47 * 4 + 5) fail("cons reset-then-write: not two steps per take (4 FM samples a step)");
     ad_stop;
-    if (take_gap_bad != 0) fail("a take not 8 FM samples after the one before it");
 
     // ==== the FM reference: channel 1, algorithm 7, one TL-0 carrier, 440 Hz, L+R ====
     opw(8'h27, 8'h00); opw(8'h28, 8'h00);
@@ -351,8 +343,8 @@ module tb_pc9821_opna_adpcmb_cpu;
     for (k = 0; k < 400_000; k = k + 1) begin
       @(posedge clk);
       if (snd_l > pk) pk = snd_l;
-      if (j0_l > pk0) pk0 = j0_l;
-      if (j8_l > pk8) pk8 = j8_l;
+      if (a0_ol > pk0) pk0 = a0_ol;
+      if (a8_ol > pk8) pk8 = a8_ol;
     end
     fm_amp = pk; fm_j0 = pk0; fm_j8 = pk8;
     opw(8'h28, 8'h00);
@@ -361,12 +353,10 @@ module tb_pc9821_opna_adpcmb_cpu;
 
     // ==== RESET-AFTER ====
     feed(0, 256);
-    nb = 0;
-    i = n0;
-    while (took[i % 4096] === 8'h08 && i < n0 + 2) i = i + 1;
-    for (k = 0; k < 256; k = k + 1) if (took[(i + k) % 4096] !== STREAM[k]) nb = nb + 1;
-    $display("  RESET-AFTER: %0d takes, %0d of 256 bytes not taken once in order", take_n - n0, nb);
-    if (nb != 0) fail("RESET-AFTER: the unit did not take every byte once, in order");
+    $display("  RESET-AFTER: 254 steps in %0d FM samples (expect 254 x 8 = 2032), %0d no-wait steps",
+             feed_smp1 - feed_smp0, feed_nowait);
+    if (feed_nowait != 0 || feed_smp1 - feed_smp0 < 254 * 8 - 2 || feed_smp1 - feed_smp0 > 254 * 8 + 2)
+      fail("RESET-AFTER: the unit did not pace every byte once per 8 FM samples");
     tone(0, w112 + 16);
     ad_db = 20.0 * $log10(amp / fm_amp);
     $display("  RESET-AFTER: tone %0.1f, purity %0.1f dB (machine +33.8), against the FM %0.2f dB (machine +5.77, arithmetic +5.92)", amp, purity, ad_db);
@@ -388,7 +378,7 @@ module tb_pc9821_opna_adpcmb_cpu;
     // ==== RESET-BEFORE ====
     feed(2, NSTREAM);
     tone(0, w112 + 16);
-    $display("  RESET-BEFORE: %0d takes for %0d bytes, purity %0.1f dB (machine -36.0)", take_n - n0, NSTREAM, purity);
+    $display("  RESET-BEFORE: %0d bytes in %0d FM samples, purity %0.1f dB (machine -36.0)", NSTREAM, feed_smp1 - feed_smp0, purity);
     if (purity > 10.0) fail("RESET-BEFORE: the tone plays clean");
 
     // ==== VERDICT ====

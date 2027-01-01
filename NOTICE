@@ -11,9 +11,9 @@ specific language governing permissions and limitations under the License.
 
 What the Apache License 2.0 covers: the code and documentation written for this
 project - its own RTL (src/pc9821/, src/pcm86/, src/memory/, src/soc/,
-src/common/ and the glue in src/opna/ that docs/dev/opna-vendoring.md marks as
-written here), tools/, tests/, docs/ and the build files - except the parts
-listed below.
+src/common/, and this project's own files in src/opna/: src/opna/pc9821_opna.sv,
+src/opna/rhythm_rom/RHYTHM_ROM.v and src/opna/opna.qip), tools/, tests/, docs/
+and the build files - except the parts listed below.
 
 What it does not cover: the parts listed below keep their own licences, stated
 in each part, and this project does not relicense them. A file of part 1, 2, 3,
@@ -39,13 +39,11 @@ This project is built on, and redistributes, work by others:
    x87_qemu_special.asm, are ported from QEMU's tests and carry their own
    header, SPDX GPL-2.0-or-later; they are test inputs, not in the bitstream.
    Four CPU test programs in src/z486/tests/programs/ (divtest_ref.asm,
-   flags_restore.asm, cs_indirect_call.asm and div_edges.asm) and
-   tools/hwprobe/cpusuite/triage/tri_div_edges.asm, a variant of the last, are
-   adapted from Zet98_486_MiSTer
-   (https://github.com/Elrinth/Zet98_486_MiSTer, commit d4a3789), GNU General
-   Public License version 3 or (at your option) any later version; the GPL
-   version 3 text is in src/opna/jt12/LICENSE. They are test inputs, not in the
-   bitstream.
+   flags_restore.asm, cs_indirect_call.asm and div_edges.asm) are adapted from
+   Zet98_486_MiSTer (https://github.com/Elrinth/Zet98_486_MiSTer, commit
+   d4a3789), GNU General Public License version 3 or (at your option) any later
+   version; the GPL version 3 text is in src/opna/jt12/LICENSE. They are test
+   inputs, not in the bitstream.
    src/z486/tests/dhrystone/ holds the Dhrystone 2.1 benchmark by Reinhold P.
    Weicker (dhry.h, dhry_1.c, dhry_2.c, with its header kept); a test program,
    not in the bitstream.
@@ -74,13 +72,42 @@ This project is built on, and redistributes, work by others:
    JT12 and JT49, Copyright Jose Tejada Gomez (jotego),
    https://github.com/jotego/jt12 and https://github.com/jotego/jt49,
    as carried (with the YM2608 fork jt08) by
-   https://github.com/MiSTer-devel/PC88_MiSTer at the commit pinned in
-   docs/dev/opna-vendoring.md.
+   https://github.com/MiSTer-devel/PC88_MiSTer rtl/sound/, pinned at commit
+   09e56f54b6d36b23a154fd3390d3f36160fce661.
    GNU General Public License, version 3 or later (src/opna/jt12/LICENSE,
-   src/opna/jt49/LICENSE). Local changes are listed in
-   docs/dev/opna-vendoring.md and marked in each file.
+   src/opna/jt49/LICENSE).
    src/opna/jtopna.v is PC88_MiSTer's wrapper; it has no per-file header and is
    covered by that repository's notice, GNU GPL version 2 or later.
+   Original Apache License 2.0 files in src/opna/ (not vendored from
+   PC88_MiSTer):
+     src/opna/pc9821_opna.sv
+     src/opna/rhythm_rom/RHYTHM_ROM.v
+     src/opna/opna.qip
+   Every file under src/opna/jt12/ and src/opna/jt49/ plus src/opna/jtopna.v is
+   a byte-identical copy of the pinned PC88_MiSTer commit except the seventeen
+   files with marked LOCAL CHANGE / LOCAL FIX / LOCAL PATCH blocks (checked by
+   tools/check/check_opna_vendor_diff.py):
+     src/opna/jtopna.v
+     src/opna/jt12/hdl/jt08.v
+     src/opna/jt12/hdl/jt12_top.v
+     src/opna/jt12/hdl/jt08_acc.v
+     src/opna/jt12/hdl/adpcm/jt08_adpcm_drvA.v
+     src/opna/jt12/hdl/adpcm/jt08_adpcm_acc.v
+     src/opna/jt12/hdl/jt12_timers.v
+     src/opna/jt12/hdl/jt12_mmr.v
+     src/opna/jt12/hdl/jt12_div.v
+     src/opna/jt12/hdl/jt12_rst.v
+     src/opna/jt12/hdl/adpcm/jt08_adpcm_drvB.v
+     src/opna/jt12/hdl/jt12_lfo.v
+     src/opna/jt12/hdl/jt12_eg.v
+     src/opna/jt12/hdl/jt12_eg_final.v
+     src/opna/jt12/hdl/adpcm/jt08_adpcm_gain.v
+     src/opna/jt12/hdl/adpcm/jt10_adpcmb.v
+     src/opna/jt49/hdl/jt49_exp.v
+   Frozen upstream JT12 reference copies kept for bench equivalence checks,
+   under the same GPL version 3 or later terms:
+     tests/pc9821/jt12_div_ref.v (from src/opna/jt12/hdl/jt12_div.v)
+     tests/pc9821/jt12_rst_ref.v (from src/opna/jt12/hdl/jt12_rst.v)
    The YM2608 rhythm sample ROM is NOT included.
 
 --------------------------------------------------------------------------------
@@ -153,10 +180,10 @@ This project is built on, and redistributes, work by others:
      z486_mister.qsf, z486_mister.qpf, z486_mister.clk_sys_top_setup.tcl,
      backend.qip, tools/profile/pll_0002.qip (installed as rtl/pll/pll_0002.qip),
      Makefile, .gitignore, build_profile.py,
-     tools/profile/z486_mister.sdc.in, tools/fit/fit_metrics.py,
+     tools/profile/z486_mister.sdc.in, tools/profile/fit_metrics.py,
      tools/check/check_sdram_pins.py,
-     src/memory/sdram.v, src/memory/split_sdram_backend.sv,
-     src/memory/sdram_sync_bridge.sv, src/common/uart_tx_V2.v,
+     src/memory/sdram.v, src/memory/sdram_backend.sv,
+     src/common/uart_tx_V2.v,
      src/pc9821/interrupts/pc9821_inta_bridge.sv
 
 --------------------------------------------------------------------------------
@@ -213,11 +240,9 @@ This project is built on, and redistributes, work by others:
    - the raw floppy image geometry rows (supportxdf, diskimage/fd/fdd_xdf.c)
      in src/pc9821/storage/pc9821_fdd_media.sv and its simulation reference
      tests/pc9821/pc9821_fdd_media_ref.sv;
-   - the port sets of the word-read table (io/iocore16.tbl) in
-     tools/hwprobe/xe10t/xe10t_decode.py (AU_NP2_TERM) and
-     tools/hwprobe/xe10t/sec_audit.inc; src/pc9821/core/pc9821_iobus.sv's
-     termination classes (xe10_term_class) list ports of the same classes, with
-     the values the Xe10 capture gives (docs/probes/XE10T-XE10-AUDIT.TXT);
+   - the port sets of the word-read table (io/iocore16.tbl) reflected in
+     src/pc9821/core/pc9821_iobus.sv's termination classes (xe10_term_class),
+     paired with measured Xe10 hardware capture values;
    - the organisation of the EGC's ROP dispatch (the opefn[] classes of
      mem/memegc.c, the 8-bit ROP code indexing the source, destination and
      pattern bits) in src/pc9821/core/pc9821_egc.sv.

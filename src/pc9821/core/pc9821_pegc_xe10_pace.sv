@@ -2,7 +2,27 @@
 // 135-183 (docs/probes/XE10X-XE10-RDLAT1.TXT PKR/PKW rows, XE10W-XE10-MIS2RUN1.TXT). The 0xF00000 aperture costs the
 // same: docs/probes/XE10Y-XE10-RUN3-APER2.TXT:40 `R CELLS PAR_2PA`,
 // docs/probes/XE10Y-XE10-RUN3-APER2.TXT:32 `R CELLS PAW_2PA`.
+//
+// Port-group contract:
+// 1. Clock/Reset: single clock clk, active-high synchronous reset. Parameter
+//    SYS_CLOCK_HZ defaults to 0 and MUST be overridden > 0 (elaboration-guarded).
+// 2. Handshake: combinational valid/ready pass-through gate (in_valid/in_ready <->
+//    out_valid/out_ready). Caller MUST hold in_packed and in_write stable while
+//    in_valid && !in_ready; timing_xe10 is sampled only when !in_valid || accept so a
+//    held request never loses out_valid when timing mode toggles.
+// 3. Latency & mode asymmetry:
+//    - Non-packed (in_packed=0) or Fast mode (timing_xe10_q=0): 0-cycle transparent
+//      pass-through.
+//    - Packed Xe10 reads (!in_write && in_packed): pre-accept pacing — rd_armed loads
+//      rd_left on presentation and stalls out_valid/in_ready until rd_left==0.
+//      XE10_PK_CPU_CYC (18) fixed core round-trip cycles are subtracted from the table.
+//    - Packed Xe10 writes (in_write && in_packed): post-accept pacing — first store
+//      passes when st_left==0, then accept loads st_left to pace the following store.
+// 4. Packing & valid ranges:
+//    - xe10_mode: 0=24k/16c, 1=31k/16c, 2=31k/256c, 3=24k/256c.
+//    - gfx_scan_on: 1 during active graphics scanlines, 0 during blanking.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_pegc_xe10_pace #(
@@ -21,6 +41,10 @@ module pc9821_pegc_xe10_pace #(
     input  wire       out_ready
 );
   import pc9821_xe10_timing_pkg::*;
+
+  generate if (SYS_CLOCK_HZ <= 0) begin : g_bad_sysclk
+    pc9821_pegc_xe10_pace_requires_nonzero_sys_clock_hz bad_sysclk ();
+  end endgenerate
 
   // Measured on the core: docs/probes/core/XE10X-CORE-h6-85942c3c-s3-FAST-RDLAT1.TXT:114-120, PKR_24O, 17.3-18.3
   // clocks.
@@ -83,6 +107,22 @@ module pc9821_pegc_xe10_pace #(
       else if (rd_left != {PK_BITS{1'b0}})    rd_left <= rd_left - 1'b1;
     end
   end
+
+  // synthesis translate_off
+  reg       sim_held_q;
+  reg [1:0] sim_attr_q;
+  always @(posedge clk) begin
+    if (reset) begin
+      sim_held_q <= 1'b0;
+      sim_attr_q <= 2'd0;
+    end else begin
+      if (sim_held_q && in_valid && ({in_packed, in_write} != sim_attr_q))
+        $fatal(1, "pc9821_pegc_xe10_pace: in_packed/in_write changed while in_valid held without in_ready");
+      sim_held_q <= in_valid && !in_ready;
+      if (in_valid && !in_ready) sim_attr_q <= {in_packed, in_write};
+    end
+  end
+  // synthesis translate_on
 endmodule
 
 `default_nettype wire

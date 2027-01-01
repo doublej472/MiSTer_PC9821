@@ -7,7 +7,7 @@ Find what you see in the tables, then try the fix. Limits of the core itself are
 
 | what you see | what to do |
 |---|---|
-| Black screen when the core starts | Check that `games/PC9821/boot0.rom` exists and is exactly 1,048,576 bytes, then [check the pack](setup.md#checking-a-pack). |
+| Black screen when the core starts | Check that `games/PC9821/boot0.rom` exists and is exactly 1,048,576 bytes, then [check the pack](setup.md#checking-a-pack). Also check that **RAM Size** is `2M` or larger (`1M` cannot boot the Xe10 BIOS). |
 | Black screen or "insert system disk" with a hard disk mounted | The image has another disk layout. [Convert it](images.md#converting-hard-disk-images). |
 | `No system files`, or a black screen, after the memory count | A floppy that is not a boot disk is in drive 1. [Eject it](images.md#ejecting-an-image) and reset, or set **Boot order** to `SASI1`. |
 | An HDI image does not boot | [Convert it](images.md#converting-hard-disk-images). |
@@ -128,7 +128,9 @@ Find what you see in the tables, then try the fix. Limits of the core itself are
 
 - In MiSTer release 20261010, the `_` (ろ) key of a Japanese keyboard switches kana input on or off. Release
   20261203 has the fix.
-- VF3, VF4, VF5 and APP have no key. VF2 is on F12, which also opens the MiSTer menu.
+- By default, VF3, VF4, VF5 and APP have no key, and VF2 is on F12 (which also opens the MiSTer menu).
+  A [custom `.kmp` keymap](input.md#custom-keymaps-kmp) can bind VF2-VF5 and APP to any key or controller
+  button.
 - The Windows key did not open the Start menu in the Windows 95 installation tried.
 - The keyboard identifies itself as a model with Windows keys, which the Xe10's own keyboard does not have.
 - A few titles ignore input at their first menu. The [compatibility list](compatibility.md) says which.

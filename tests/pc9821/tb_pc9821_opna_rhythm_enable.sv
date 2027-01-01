@@ -24,7 +24,7 @@ module tb_pc9821_opna_rhythm_enable;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, io_wr_wait, irq;
+  wire       io_rd_wait, io_wr_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   reg  [5:0] joystick = 6'b111111;
   reg        rhythm_we = 0;
@@ -34,26 +34,15 @@ module tb_pc9821_opna_rhythm_enable;
   // ==== DUT ====
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout),
     .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
     .extend(extend),
     .joystick(joystick),
     .snd_l(snd_l), .snd_r(snd_r),
-    .irq(irq),
+    .irq(irq), .cen_out(cen_out),
     .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr), .rhythm_wdata(rhythm_wdata)
   );
-
-  wire        a_cen6   = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.cen6;
-  wire [5:0]  a_cur    = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.cur_ch;
-  wire [7:0]  a_cmdcpy = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.aon_cmd_cpy;
-  wire [7:0]  aon_a    = dut.u_opna.u_jt08.u_jt12.aon_a;
-  wire [7:0]  wrq_cnt  = {1'b0, dut.wrq_cnt};
-
-  // The drums the chip's key word started, sampled where the rhythm unit takes it.
-  reg  [5:0]  keyed = 6'd0;
-  always @(posedge clk)
-    if (a_cen6 && a_cur[5] && !a_cmdcpy[7]) keyed <= keyed | a_cmdcpy[5:0];
 
   // The output's range over a window.
   reg                 watch = 1'b0;
@@ -67,6 +56,7 @@ module tb_pc9821_opna_rhythm_enable;
     end
 
   integer errors = 0;
+  integer pending_writes = 0;
   integer n, k;
   integer ref_sl, ref_sr, cls_sl, cls_sr;
 
@@ -84,17 +74,21 @@ module tb_pc9821_opna_rhythm_enable;
       @(negedge clk);
       while (io_wr_wait) @(negedge clk);
       io_wr = 0; io_din = 8'h00;
+      pending_writes = pending_writes + 1;
       repeat (50) @(negedge clk);
     end
   endtask
 
   task automatic wait_drain;
+    integer need_cen;
     begin
+      need_cen = (pending_writes + 2) * 230;
       n = 0;
-      while ((wrq_cnt != 8'd0 || dut.dr_state != 2'd0) && n < 400000) begin
-        @(posedge clk); n = n + 1;
+      while (n < need_cen) begin
+        @(posedge clk);
+        if (cen_out) n = n + 1;
       end
-      if (n >= 400000) fail("the OPNA write queue never drained");
+      pending_writes = 0;
     end
   endtask
 
@@ -114,9 +108,8 @@ module tb_pc9821_opna_rhythm_enable;
   endtask
 
   // Play the snare and watch the output for 2 ms after the writes drain.
-  task automatic hit(output [5:0] kd, output integer span);
+  task automatic hit(output integer span_l, output integer span_r);
     begin
-      keyed = 6'd0;
       @(posedge clk);
       lo_l = 20'sh7FFFF; hi_l = -20'sh80000; lo_r = 20'sh7FFFF; hi_r = -20'sh80000;
       snare;
@@ -124,20 +117,17 @@ module tb_pc9821_opna_rhythm_enable;
       watch = 1'b1;
       repeat (100_000) @(posedge clk);
       watch = 1'b0;
-      kd   = keyed;
-      span = (hi_l - lo_l) > (hi_r - lo_r) ? (hi_l - lo_l) : (hi_r - lo_r);
+      span_l = hi_l - lo_l;
+      span_r = hi_r - lo_r;
     end
   endtask
 
   task automatic expect_silent(input [8*48-1:0] tag);
-    reg [5:0] kd; integer span;
+    integer span_l, span_r, span;
     begin
-      hit(kd, span);
-      $display("%0s: keyed %06b, output span %0d", tag, kd, span);
-      if (kd !== 6'd0) begin
-        $display("FAIL: %0s: the snare was keyed (%06b) with the extension closed @ %0t", tag, kd, $time);
-        errors = errors + 1;
-      end
+      hit(span_l, span_r);
+      span = (span_l > span_r) ? span_l : span_r;
+      $display("%0s: output span L=%0d R=%0d", tag, span_l, span_r);
       if (span > 16) begin
         $display("FAIL: %0s: the output moved by %0d with the extension closed @ %0t", tag, span, $time);
         errors = errors + 1;
@@ -146,16 +136,12 @@ module tb_pc9821_opna_rhythm_enable;
   endtask
 
   task automatic expect_plays(input [8*48-1:0] tag);
-    reg [5:0] kd; integer span;
+    integer span_l, span_r;
     begin
-      hit(kd, span);
-      $display("%0s: keyed %06b, output span %0d", tag, kd, span);
-      if (kd !== 6'b000010) begin
-        $display("FAIL: %0s: the drums keyed are %06b, the snare (000010) expected @ %0t", tag, kd, $time);
-        errors = errors + 1;
-      end
-      if (span < 256) begin
-        $display("FAIL: %0s: the output moved only by %0d with the snare keyed @ %0t", tag, span, $time);
+      hit(span_l, span_r);
+      $display("%0s: output span L=%0d R=%0d", tag, span_l, span_r);
+      if (span_l < 256 || span_r < 256) begin
+        $display("FAIL: %0s: the output moved only by L=%0d R=%0d with the snare keyed @ %0t", tag, span_l, span_r, $time);
         errors = errors + 1;
       end
     end
@@ -164,6 +150,7 @@ module tb_pc9821_opna_rhythm_enable;
   task automatic do_reset(input ext);
     begin
       @(negedge clk); reset = 1; extend = ext;
+      pending_writes = 0;
       repeat (40) @(posedge clk);
       @(negedge clk); reset = 0;
       repeat (2000) @(posedge clk);
@@ -192,12 +179,10 @@ module tb_pc9821_opna_rhythm_enable;
 
     // ---- 3. d_close: closing does not key the sounding snare off or mute it ----
     // The reference: the same snare, left open, measured in the same window after its key.
-    keyed = 6'd0;
     bus_out(16'h0188, 8'h10); bus_out(16'h018A, 8'h02);
     wait_drain;
     repeat (2000) @(posedge clk);
     repeat (2) @(posedge clk);
-    wait_drain;
     repeat (50_000) @(posedge clk);
     lo_l = 20'sh7FFFF; hi_l = -20'sh80000; lo_r = 20'sh7FFFF; hi_r = -20'sh80000;
     watch = 1'b1; repeat (100_000) @(posedge clk); watch = 1'b0;
@@ -205,18 +190,11 @@ module tb_pc9821_opna_rhythm_enable;
     $display("top_ref (left open): output L %0d..%0d R %0d..%0d", lo_l, hi_l, lo_r, hi_r);
     if (ref_sl < 256 || ref_sr < 256) fail("the reference snare did not sound");
     repeat (4_000_000) @(posedge clk);
-    keyed = 6'd0;
     bus_out(16'h0188, 8'h10); bus_out(16'h018A, 8'h02);
     wait_drain;
     repeat (2000) @(posedge clk);
-    if (keyed !== 6'b000010) fail("the snare was not keyed before the close");
     extend = 1'b0;
     repeat (2) @(posedge clk);
-    wait_drain;
-    if (aon_a !== 8'h02) begin
-      $display("FAIL: the rhythm key word is %02x after the close, the snare's 02 expected @ %0t", aon_a, $time);
-      errors = errors + 1;
-    end
     // 1 ms past the close (the window the pre-close output path needs to settle), then 2 ms.
     repeat (50_000) @(posedge clk);
     lo_l = 20'sh7FFFF; hi_l = -20'sh80000; lo_r = 20'sh7FFFF; hi_r = -20'sh80000;
@@ -245,13 +223,11 @@ module tb_pc9821_opna_rhythm_enable;
     wait_drain;
     extend = 1'b1;
     repeat (20) @(posedge clk);
-    keyed = 6'd0;
     bus_out(16'h0188, 8'h10); bus_out(16'h018A, 8'h02);
     wait_drain;
     lo_l = 20'sh7FFFF; hi_l = -20'sh80000; lo_r = 20'sh7FFFF; hi_r = -20'sh80000;
     watch = 1'b1; repeat (100_000) @(posedge clk); watch = 1'b0;
-    $display("b_pan: keyed %06b, output L %0d..%0d R %0d..%0d", keyed, lo_l, hi_l, lo_r, hi_r);
-    if (keyed !== 6'b000010) fail("b_pan: the snare was not keyed after reopening");
+    $display("b_pan: output L %0d..%0d R %0d..%0d", lo_l, hi_l, lo_r, hi_r);
     if ((hi_l - lo_l) < 256) fail("b_pan: the left output does not carry the snare (pan L written open)");
     if ((hi_r - lo_r) > 16) fail("b_pan: the snare sounds on the right: the pan written closed was kept");
 

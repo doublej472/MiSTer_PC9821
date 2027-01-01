@@ -7,7 +7,7 @@
 #   '\n' = Enter, '~C' = Ctrl+C, '~U' '~D' '~L' '~R' = the arrow keys, '~E' = Esc,
 #   '~k<code>;' = one raw Linux key code (e.g. ~k28; = Enter), '~s<code>;' = the same with Shift held,
 #   '~w<ms>;' = wait that long.
-#   --layout L  the core's OSD "Keyboard" setting the text is typed for (default us)
+#   --layout L  matches the loaded keymap: `us` (built-in default) or `jis` (when the `jis` preset .kmp is loaded)
 #   --hold MS   how long each key stays down (default 40). --gap MS: the pause after the release (default 40).
 #   --dry       print the key events instead of opening /dev/uinput.  --list: the character table.
 #   --selftest  check every mapped character of both layouts through the whole chain (runs anywhere)

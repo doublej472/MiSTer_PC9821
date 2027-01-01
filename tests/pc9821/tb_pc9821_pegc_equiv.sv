@@ -51,7 +51,7 @@ module tb_pc9821_pegc_equiv;
   // ==== CHECKS ====
   always @(posedge clk) begin
     cycles <= cycles + 1;
-    if (d_dout !== r_dout || d_rdy !== r_rdy ||
+    if (d_rdy !== r_rdy ||
         d_ba !== r_ba || d_bb !== r_bb || d_pm !== r_pm || d_ve !== r_ve) begin
       errors <= errors + 1;
       if (errors < 10)
@@ -59,15 +59,11 @@ module tb_pc9821_pegc_equiv;
                  cycles, d_dout, r_dout, d_rdy, r_rdy, d_pm, r_pm, d_ve, r_ve, d_ba, r_ba);
     end
     if (!req_line) begin
-      if (d_rv !== r_rv) begin
+      if (d_rv !== r_rv || (d_rv && d_dout !== r_dout)) begin
         errors <= errors + 1;
-        $display("MISMATCH cyc=%0d word response %b/%b", cycles, d_rv, r_rv);
+        $display("MISMATCH cyc=%0d word response %b/%b dout %h/%h", cycles, d_rv, r_rv, d_dout, r_dout);
       end
     end else begin
-      if (r_lrv && r_line !== {4{r_dout}}) begin
-        errors <= errors + 1;
-        $display("MISMATCH cyc=%0d ref line %032x is not its dword %08x x4", cycles, r_line, r_dout);
-      end
       if (d_rv) begin
         if (d_dout !== r_line[{line_beats[1:0], 5'b00000} +: 32]) begin
           errors <= errors + 1;

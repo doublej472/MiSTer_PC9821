@@ -89,7 +89,7 @@ module tb_pc9821_gvram_contention;
       cpu_write  = 1;
       cpu_valid  = 1;
       took       = 0;
-      under_fetch = dut.u_scan.fetch_active;
+      under_fetch = scan_enable && !line_ready;
       @(posedge clk);
       #1;
       while (!cpu_ready && took < STORE_LIMIT) begin
@@ -164,13 +164,19 @@ module tb_pc9821_gvram_contention;
     $display("  burst: 16 back-to-back stores, %0d presented with the line fetch in flight", n_under);
     if (n_under == 0) fail("CONTENTION: no burst store was presented while the line fetch was in flight");
 
-    scan_line(15'h0080);
-    st_plane = 2'd1; st_off = 15'h0030; st_data = 32'h1234_5678; st_be = 4'hF;
-    cpu_store_timed;
-    if (!under_fetch)
-      fail("CONTENTION: the store across the line tick was presented with no line fetch in flight");
-    if (took > 1000)
-      fail("CONTENTION: a store issued across a line tick took over 1000 cycles");
+    begin : across_tick
+      reg sel_before;
+      repeat (100) @(posedge clk);
+      if (!line_ready) fail("CONTENTION: prior line fetch never became ready before line tick");
+      sel_before = line_sel;
+      scan_line(15'h0080);
+      if (line_sel === sel_before)
+        fail("CONTENTION: line_sel did not swap on the new line tick (new fetch did not start)");
+      st_plane = 2'd1; st_off = 15'h0030; st_data = 32'h1234_5678; st_be = 4'hF;
+      cpu_store_timed;
+      if (took > 1000)
+        fail("CONTENTION: a store issued across a line tick took over 1000 cycles");
+    end
 
     // ==== VERDICT ====
     if (errors == 0) begin

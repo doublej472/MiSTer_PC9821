@@ -57,7 +57,6 @@ module tb_pc9821_video_mixer;
   reg         line_sel = 1'b0;
   wire [6:0]  line_rd_addr;
   wire        line_rd_sel;
-  reg         fold_bypass = 1'b0;
   reg  [7:0]  packed_idx = 8'h0;
   reg  [1:0]  comp_rule = 2'b00;
   reg         grph_disp = 1'b0;
@@ -81,7 +80,7 @@ module tb_pc9821_video_mixer;
       .pal_wr_en(mwe), .pal_wr_idx(mwid), .pal_wr_chan(mwch),
       .pal_wr_data(mwdat),
       .pegc_256(mix_pegc_256),
-      .fold_bypass(fold_bypass), .packed_idx(packed_idx),
+      .packed_idx(packed_idx),
       .pal256_wr_en(m256we), .pal256_wr_idx(m256wid),
       .pal256_wr_chan(m256wch), .pal256_wr_data(m256wdat),
       .comp_rule(comp_rule), .grph_disp(grph_disp), .gfx_odd_line(gfx_odd_line),
@@ -316,26 +315,17 @@ module tb_pc9821_video_mixer;
     end
 
     line_data = 32'h0;
-    fold_bypass = 1'b0;
     packed_idx = 8'h06;
     text_opaque = 1'b0; text_cell = 1'b0; text_colour = 12'h000;
     dot_x = 10'd0;
     h_active = 1'b1; v_active = 1'b1;
     line_ready = 1'b1; grph_disp = 1'b1;
     comp_rule = 2'b00;
-    check_pixel("an unbypassed packed pixel must not reach the palette",
+    check_pixel("in 16-colour mode packed_idx must not bypass the plane fold",
                 expand(defanapal(4'h0)));
-    fold_bypass = 1'b1;
-    check_pixel("a 256-colour packed pixel must reach the palette in place of the fold",
-                expand(defanapal(4'h6)));
-    packed_idx = 8'h16;
-    check_pixel("the deferred PEGC bank bits must not change the 16-entry read",
-                expand(defanapal(4'h6)));
-    fold_bypass = 1'b0;
 
     // NP2kai's power-on table: index 1 is blue, 2 red, 4 green, 8 the intensity bank.
     pal_mode16 = 1'b1;
-    fold_bypass = 1'b0;
     text_opaque = 1'b0; text_cell = 1'b0;
     grph_disp = 1'b1; line_ready = 1'b1;
     h_active = 1'b1; v_active = 1'b1;
@@ -458,7 +448,6 @@ module tb_pc9821_video_mixer;
     set256(8'h06, 8'h34, 8'h12, 8'h56);
     set256(8'h16, 8'hAA, 8'hBB, 8'hCC);
     mix_pegc_256 = 1'b1;
-    fold_bypass = 1'b1;
     packed_idx = 8'h06;
     grph_disp = 1'b1; line_ready = 1'b1;
     h_active = 1'b1; v_active = 1'b1;
@@ -485,6 +474,18 @@ module tb_pc9821_video_mixer;
     sample_pixel("uniform delay: the next dot shows the new GRAPHICS dot",
                  24'hAABBCC);
 
+    // V-RTL-18: blanking/control signals align with the 1-clk 256-colour palette delay too.
+    @(negedge clk);
+    h_active = 1'b0;
+    sample_pixel("uniform delay: h_active fall keeps previous active 256-colour dot on boundary",
+                 24'hAABBCC);
+    @(negedge clk);
+    sample_pixel("uniform delay: next cycle blanks after h_active fall",
+                 24'h000000);
+    h_active = 1'b1;
+    @(negedge clk);
+    @(negedge clk);
+
     // The 200-line interleave is OFF in packed mode (qemu pc98-vga.c:4422-4438
     // copies rows directly; MAME walks them), so gfx_odd_line must not hide the
     // graphics arm here.
@@ -492,7 +493,6 @@ module tb_pc9821_video_mixer;
     check_pixel("packed mode ignores the 200-line odd-line gate",
                 24'hAABBCC);
     mix_pegc_256 = 1'b0;
-    fold_bypass = 1'b0;
     check_pixel("16-colour mode keeps the odd-line gate (text over black)",
                 24'h000000);
     gfx_odd_line = 1'b0;
@@ -513,7 +513,7 @@ module tb_pc9821_video_mixer;
         comp_rule = {1'b0, k[2]};
         grph_disp = k[3];
         h_active = 1'b1; v_active = 1'b1;
-        mix_pegc_256 = 1'b0; fold_bypass = 1'b0; gfx_odd_line = 1'b0;
+        mix_pegc_256 = 1'b0; gfx_odd_line = 1'b0;
         want = want_old_path(eld, 3'(k % 8), k[0], k[1], etc, {1'b0, k[2]},
                              k[3]);
         sample_pixel("16-colour equivalence sweep: the new vector's dot before any clock edge", want);
@@ -552,7 +552,7 @@ module tb_pc9821_video_mixer;
       for (n = 0; n < 16; n = n + 1) grey[n] = {3{4'(n)}};
       load_mixer_table(grey);
       @(negedge clk);
-      pal_mode16 = 1'b1; mix_pegc_256 = 1'b0; fold_bypass = 1'b0; gfx_odd_line = 1'b0;
+      pal_mode16 = 1'b1; mix_pegc_256 = 1'b0; gfx_odd_line = 1'b0;
       text_opaque = 1'b0; text_cell = 1'b0; grph_disp = 1'b1; line_ready = 1'b1;
       h_active = 1'b1; v_active = 1'b1; comp_rule = 2'b00; dot_x = 10'd0;
       for (n = 0; n < 16; n = n + 1) begin

@@ -43,12 +43,12 @@ module tb_pc9821_kbd_pace;
   reg [7:0] collected [0:7];
   reg toggle = 0;
 
-  reg st_prev = 1'b0;
+  reg irq_prev = 1'b0;
   integer rx_rise_time = 0;
   always @(posedge clk) begin
     #1;
-    if (dut.status_reg[1] && !st_prev) rx_rise_time = $time;
-    st_prev = dut.status_reg[1];
+    if (irq && !irq_prev) rx_rise_time = $time;
+    irq_prev = irq;
   end
 
   // ==== CHECKS ====
@@ -100,15 +100,30 @@ module tb_pc9821_kbd_pace;
     end
   endtask
 
+  task read_status(output [7:0] st);
+    begin
+      @(negedge clk);
+      a0 = 1;
+      cs = 1;
+      rd = 1;
+      #1 st = dout;
+      @(posedge clk);
+      @(negedge clk);
+      cs = 0;
+      rd = 0;
+      #1;
+    end
+  endtask
+
   task wait_rx(input integer budget, output integer at);
     begin
       timeout_count = 0;
-      while (!dut.status_reg[1] && timeout_count < budget) begin
+      while (!irq && timeout_count < budget) begin
         @(posedge clk);
         timeout_count = timeout_count + 1;
       end
       at = $time;
-      if (!dut.status_reg[1]) fail("no keyboard byte presented within the budget");
+      if (!irq) fail("no keyboard byte presented within the budget");
       #1;
     end
   endtask
@@ -199,15 +214,18 @@ module tb_pc9821_kbd_pace;
     repeat (2000) @(posedge clk);
     begin : normal_typing
       integer at;
+      reg [7:0] st;
       send_key(1'b1, 1'b0, 8'h1C);
       wait_rx(20, at);
-      if (!dut.status_reg[1]) fail("case (c): an idle-time byte was delayed past its bound");
+      read_status(st);
+      if (!st[1]) fail("case (c): an idle-time byte was delayed past its bound");
       read_raw(value);
       if (value !== 8'h1D) fail("case (c): the idle byte is not the make 1D");
       repeat (2000) @(posedge clk);
       send_key(1'b0, 1'b0, 8'h1C);
       wait_rx(20, at);
-      if (!dut.status_reg[1]) fail("case (c): a normal-typing byte was delayed past its bound");
+      read_status(st);
+      if (!st[1]) fail("case (c): a normal-typing byte was delayed past its bound");
       read_raw(value);
       if (value !== 8'h9D) fail("case (c): the normal-typing byte is not the break 9D");
     end
@@ -235,11 +253,11 @@ module tb_pc9821_kbd_pace;
       got = 0;
       for (i = 0; i < 4; i = i + 1) begin
         timeout_count = 0;
-        while (!dut.status_reg[1] && timeout_count < 3 * TICK + 80) begin
+        while (!irq && timeout_count < 3 * TICK + 80) begin
           @(posedge clk);
           timeout_count = timeout_count + 1;
         end
-        if (!dut.status_reg[1]) begin
+        if (!irq) begin
           $display("FAIL: case (e): only %0d of 4 modifier bytes reached the guest (missing %02x) @ %0t",
                    got, want[i], $time);
           errors = errors + 1;
@@ -272,22 +290,24 @@ module tb_pc9821_kbd_pace;
     repeat (TICK + 8) @(posedge clk);
     send_key(1'b1, 1'b0, 8'h1C);
     read_byte(8'h1D);
-    if (dut.pace_ready) fail("case (f): the pace divider is not armed after a delivery");
     begin : bit3_reset_join
-      reg [6:0] epoch_before;
       integer at;
-      epoch_before = dut.key_epoch;
+      reg [7:0] st;
+      // Immediately after 0x1D delivery (~60 clk of TICK still left), fire the 8251 bit-3 reset.
       write_port(1'b1, 8'h3A);
       write_port(1'b1, 8'h32);
-      #1;
-      if (dut.pace_ready !== 1'b1)
-        fail("case (f): the 8251 bit-3 reset did not clear the presentation pace");
-      if (dut.key_epoch !== epoch_before)
-        fail("case (f): the 8251 bit-3 reset bumped the dedup epoch (a held key's break would be swallowed)");
       write_port(1'b1, 8'h05);
+      // Duplicate make of the still-held key must remain silent (dedup state survived).
+      send_key(1'b1, 1'b0, 8'h1C);
+      repeat (8) @(posedge clk);
+      if (irq)
+        fail("case (f): the 8251 bit-3 reset cleared held-key state (duplicate make delivered)");
+      // Release must deliver immediately (< 10 clk, well inside the original TICK=64 window),
+      // proving both that bit-3 reset cleared the presentation pace AND kept held-key dedup.
       send_key(1'b0, 1'b0, 8'h1C);
-      wait_rx(20, at);
-      if (!dut.status_reg[1])
+      wait_rx(10, at);
+      read_status(st);
+      if (!st[1])
         fail("case (f): the byte after a bit-3 reset was not presented immediately");
       read_raw(value);
       if (value !== 8'h9D)

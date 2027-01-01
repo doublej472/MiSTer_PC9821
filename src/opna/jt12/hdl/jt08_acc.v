@@ -108,7 +108,7 @@ reg pre_pcm_a, pre_pcm_b;   // LOCAL CHANGE (prescaler, below)
 
 // YM2608 mode:
 // ADPCM-A/B channels accumlate 2 cycle later than FM channels 0/4.
-// LOCAL CHANGE (prescaler, PC-98 core; docs/dev/opna-vendoring.md): the ADPCM-A/B terms are summed
+// LOCAL CHANGE (prescaler, PC-98 core; NOTICE part 3): the ADPCM-A/B terms are summed
 // at the first cen after their slot's clk_en, not the second, so they still land between two FM
 // slots when the 0x2F prescaler (YM2608-LLE fmopna_impl.c:395-409) runs clk_en on every second
 // cen; the sum and its order are those of upstream's at /6 and /3. Upstream:

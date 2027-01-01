@@ -39,9 +39,11 @@ module tb_pc9821_raster_hold;
   reg  [7:0] io_addr = 8'h60, io_din = 0;
   wire [7:0] io_dout;
   wire hs_out, vs_out, de_out;
+  wire [9:0] hdot, vline;
   pc9821_crtc crtc (
     .clk_sys(clk_sys), .rst_n_sys(!(rst_q || !cpu_run_crtc)), .rst_n_vid(!reseed_cnt), .pixel_ce(pixel_ce),
     .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
+    .o_hdot(hdot), .o_vline(vline),
     .o_frame_end(wrap), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
   );
 
@@ -88,22 +90,44 @@ module tb_pc9821_raster_hold;
   end
   reg rst_q_d = 1'b1, run_d1 = 1'b0, run_d2 = 1'b0;
   integer starts = 0, runs = 0, start_bad = 0;
+  // Independent rational 24 kHz phase reference (400/19 MHz at 90 MHz, pc9821_vclk_pkg::VPLL_M24/K24/C)
+  // to prove dot_ce starts at phase 0 on reset release purely from public pixel_ce.
+  localparam longint unsigned REF_NUM24 = 64'd25_000_000 * (64'd20 * 64'd65536 + 64'h35E5);
+  localparam longint unsigned REF_DEN   = 64'd24 * 64'd65536 * 64'd90_000_000;
+  longint unsigned ref_acc = 64'd0;
+  wire [63:0] ref_sum = ref_acc + REF_NUM24;
+  wire        ref_ce  = (ref_sum >= REF_DEN);
+  integer     dot_chk_rem = 0;
   always @(posedge clk_sys) begin
     rst_q_d <= rst_q;
     run_d1  <= cpu_run;
     run_d2  <= run_d1;
-    if (rst_q_d && !rst_q && !platform) begin
+    if (rst_q || reseed_dot) begin
+      ref_acc     <= 64'd0;
+      dot_chk_rem <= 0;
+    end else if (rst_q_d && !rst_q && !platform) begin
       starts = starts + 1;
-      if (crtc.hdot != 0 || crtc.vline != 0 || dot_ce.acc != 0) begin
+      if (hdot != 0 || vline != 0 || pixel_ce !== ref_ce) begin
         start_bad = start_bad + 1;
-        $display("RESET RELEASE %0d: counter %0d,%0d acc %0d", starts, crtc.hdot, crtc.vline, dot_ce.acc);
+        $display("RESET RELEASE %0d: counter %0d,%0d pixel_ce=%b want %b", starts, hdot, vline, pixel_ce, ref_ce);
+      end
+      ref_acc     <= ref_ce ? (ref_sum - REF_DEN) : ref_sum;
+      dot_chk_rem <= 1024;
+    end else if (dot_chk_rem > 0) begin
+      if (pixel_ce !== ref_ce) begin
+        start_bad = start_bad + 1;
+        $display("RESET RELEASE %0d: dot_ce phase drift at rem=%0d (pixel_ce=%b want %b)", starts, dot_chk_rem, pixel_ce, ref_ce);
+        dot_chk_rem <= 0;
+      end else begin
+        ref_acc     <= ref_ce ? (ref_sum - REF_DEN) : ref_sum;
+        dot_chk_rem <= dot_chk_rem - 1;
       end
     end
     if (run_d1 && !run_d2) begin
       runs = runs + 1;
-      if (crtc.hdot != 0 || crtc.vline != 0) begin
+      if (hdot != 0 || vline != 0) begin
         start_bad = start_bad + 1;
-        $display("CPU_RUN RISE %0d: counter %0d,%0d one clock after", runs, crtc.hdot, crtc.vline);
+        $display("CPU_RUN RISE %0d: counter %0d,%0d one clock after", runs, hdot, vline);
       end
     end
   end

@@ -29,7 +29,7 @@ module tb_pc9821_opna_regs;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(1'b0),
     .joystick(joystick),
@@ -140,7 +140,8 @@ module tb_pc9821_opna_regs;
 
     // ---- 1b. NP2kai's third SSG shadow seed: register 0x0E = 0xff ---------
     // opna_reset (sound/opna.c:137-139) seeds reg[0x07], reg[0x0E] AND reg[0x0F].
-    if (dut.ssg_reg[14] !== 8'hFF)
+    read_reg(8'h0E, rb);
+    if (rb !== 8'hFF)
       fail("the SSG shadow's register 0x0E is not the reference's reset 0xFF (opna_reset, sound/opna.c:137)");
 
     // master.lib's js_start read-modify-write of register 7 (js_start.asm:67-72): from the

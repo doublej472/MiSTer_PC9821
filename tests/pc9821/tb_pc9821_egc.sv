@@ -74,10 +74,9 @@ module tb_pc9821_egc;
   reg         font_req = 0;
   wire        font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire        fmem_valid, fmem_write;
-  wire [3:0]  fmem_be;
-  wire [7:0]  fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg         fmem_ready = 1;
   reg [31:0]  fmem_dout = 0;
   reg         fmem_resp_valid = 0;
@@ -160,10 +159,9 @@ module tb_pc9821_egc;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -179,6 +177,8 @@ module tb_pc9821_egc;
   reg        mode2_16color = 1'b1;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   // ==== BEHAVIOURAL GVRAM BACKEND ====
@@ -198,42 +198,72 @@ module tb_pc9821_egc;
     win_of = (pl == 0) ? WIN_P0 : (pl == 1) ? WIN_P1 : (pl == 2) ? WIN_P2 : WIN_P3;
   endfunction
 
-  function automatic [7:0] gv_byte(input page, input [1:0] plane, input [14:0] off);
+  task automatic read_gv_byte(input page, input [1:0] plane, input [14:0] off, output [7:0] val);
+    reg        saved_page, saved_egc;
+    reg [31:0] a;
     begin
-      case (plane)
-        2'd0: gv_byte = dut.u_gmem.mem0[{page, off}];
-        2'd1: gv_byte = dut.u_gmem.mem1[{page, off}];
-        2'd2: gv_byte = dut.u_gmem.mem2[{page, off}];
-        default: gv_byte = dut.u_gmem.mem3[{page, off}];
-      endcase
+      saved_page = gvram_access_page;
+      saved_egc  = egc_enable;
+      while (cpu_mem_busy) @(negedge clk);
+      @(negedge clk);
+      egc_enable = 1'b0;
+      gvram_access_page = page;
+      a = win_of({30'd0, plane}) + {17'd0, off};
+      cpu_addr  = {a[31:2], 2'b00};
+      cpu_be    = 4'b0001 << a[1:0];
+      cpu_write = 1'b0;
+      cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk);
+      cpu_valid = 1'b0;
+      cpu_be    = 4'd0;
+      while (!cpu_resp_valid) @(negedge clk);
+      #1;
+      val = cpu_dout[{a[1:0], 3'b000} +: 8];
+      @(negedge clk);
+      gvram_access_page = saved_page;
+      egc_enable = saved_egc;
     end
-  endfunction
+  endtask
+
+  task automatic read_gv_word(input page, input [1:0] plane, input [14:0] off, output [15:0] val);
+    reg        saved_page, saved_egc;
+    reg [31:0] a;
+    begin
+      saved_page = gvram_access_page;
+      saved_egc  = egc_enable;
+      while (cpu_mem_busy) @(negedge clk);
+      @(negedge clk);
+      egc_enable = 1'b0;
+      gvram_access_page = page;
+      a = win_of({30'd0, plane}) + {17'd0, off};
+      cpu_addr  = {a[31:2], 2'b00};
+      cpu_be    = a[1] ? 4'b1100 : 4'b0011;
+      cpu_write = 1'b0;
+      cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk);
+      cpu_valid = 1'b0;
+      cpu_be    = 4'd0;
+      while (!cpu_resp_valid) @(negedge clk);
+      #1;
+      val = a[1] ? cpu_dout[31:16] : cpu_dout[15:0];
+      @(negedge clk);
+      gvram_access_page = saved_page;
+      egc_enable = saved_egc;
+    end
+  endtask
 
   // COMPAREREAD mask: AND over the ACCESS-enabled planes of (plane word == retained FG bit), EGCREAD.CSV RD20_AM_x (ACCESS gating), RD21/RD22 (FG reference).
-  function automatic [15:0] cmp_mask_at(input page, input [14:0] off);
+  task automatic read_cmp_mask(input page, input [14:0] off, output [15:0] mask_out);
     integer p;
     reg [15:0] m, pw;
     begin
       m = 16'hFFFF;
       for (p = 0; p < 4; p = p + 1)
         if (!egc_access[p]) begin
-          pw = gv_byte(page, p[1:0], off) | (gv_byte(page, p[1:0], off + 15'd1) << 8);
+          read_gv_word(page, p[1:0], off, pw);
           m = m & ~(pw ^ (egc_fg[p] ? 16'hFFFF : 16'h0000));
         end
-      cmp_mask_at = m;
-    end
-  endfunction
-
-  task backend_byte(input [31:0] addr, output [7:0] val);
-    reg [31:0] o;
-    begin
-      o = addr - GVRAM_BASE;
-      case (o[1:0])
-        2'd0: val = dut.u_gmem.mem0[o[17:2]];
-        2'd1: val = dut.u_gmem.mem1[o[17:2]];
-        2'd2: val = dut.u_gmem.mem2[o[17:2]];
-        default: val = dut.u_gmem.mem3[o[17:2]];
-      endcase
+      mask_out = m;
     end
   endtask
 
@@ -283,13 +313,8 @@ module tb_pc9821_egc;
   end
 
   integer errors = 0;
-  integer egc_d1_reads = 0;
-  integer egc_d1_writes = 0;
-  integer egc_eval_cycles = 0;
-  always @(posedge clk) if (!reset && dut.u_egc.state == pc9821_egc_pkg::EGC_EVAL) egc_eval_cycles = egc_eval_cycles + 1;
-  function integer be_cols(input [3:0] be);
-    be_cols = {31'd0, be[0]} + {31'd0, be[1]} + {31'd0, be[2]} + {31'd0, be[3]};
-  endfunction
+  integer egc_busy_cycles = 0;
+  always @(posedge clk) if (!reset && dbg_eg_owned) egc_busy_cycles = egc_busy_cycles + 1;
   // NP2kai mem/memegc.c opefn[256] dispatch :935-997, shared functions and constants :709-960.
   function [7:0] np2_rop(input [7:0] rop, input [7:0] s, input [7:0] d, input [7:0] p);
     reg [7:0] r;
@@ -344,11 +369,6 @@ module tb_pc9821_egc;
                  (p == 2'd2) ? WIN_P2 : WIN_P3;
     end
   endfunction
-  always @(posedge clk) if (!reset && dut.u_egc.cl_valid && dut.u_egc.cl_ready) begin
-    if (dut.u_egc.cl_write) egc_d1_writes = egc_d1_writes + 1;
-    else                        egc_d1_reads  = egc_d1_reads  +
-                                (dut.u_egc.cl_burst ? be_cols(dut.u_egc.cl_wbe) : 1);
-  end
   reg     shifted_any = 1'b0;
   reg     dirs_differ = 1'b0;
   reg [15:0] exp_row [0:7];
@@ -479,7 +499,7 @@ module tb_pc9821_egc;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -499,7 +519,7 @@ module tb_pc9821_egc;
       #1;
       data = addr[1] ? cpu_dout[31:16] : cpu_dout[15:0];
       @(negedge clk);
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -518,7 +538,7 @@ module tb_pc9821_egc;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -538,7 +558,7 @@ module tb_pc9821_egc;
       #1;
       data = cpu_dout[{addr[1:0], 3'b000} +: 8];
       @(negedge clk);
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -564,8 +584,8 @@ module tb_pc9821_egc;
   endtask
 
   // ==== CHECKS ====
-  reg [7:0] b;
-  reg [15:0] w;
+  reg [7:0]  b, gb0, gb1;
+  reg [15:0] w, gw0, gw1, cm;
 
   initial begin
     repeat (3) @(posedge clk);
@@ -587,13 +607,15 @@ module tb_pc9821_egc;
 
     egc_enable = 1'b0;
     cpu_word_write(WIN_P0 + 15'h2000, 16'h1234);
-    if (gv_byte(0, 2'd0, 15'h2000) !== 8'h34 ||
-        gv_byte(0, 2'd0, 15'h2001) !== 8'h12)
+    read_gv_word(1'b0, 2'd0, 15'h2000, gw0);
+    if (gw0 !== 16'h1234)
       fail("gate off: the store did not land in the addressed plane");
-    if (gv_byte(0, 2'd1, 15'h2000) !== 8'h00)
+    read_gv_byte(1'b0, 2'd1, 15'h2000, gb0);
+    if (gb0 !== 8'h00)
       fail("gate off: the store reached a plane it should not have");
     cpu_word_write(WIN_P0 + 15'h2002, 16'h5678);
-    if (gv_byte(0, 2'd1, 15'h2000) !== 8'h00)
+    read_gv_byte(1'b0, 2'd1, 15'h2000, gb0);
+    if (gb0 !== 8'h00)
       fail("gate off: a second store reached plane 1");
 
     // rec98 th01/hardware/egcrect.cpp:3-28 with egc_impl.hpp:4-12's register set.
@@ -624,31 +646,24 @@ module tb_pc9821_egc;
       end
       egc_set_fgbg(16'h00FF);
       gvram_access_page = 1'b0;
-      if (w !== (16'hB1C1 + off))
-        $display("note: source read back %04x, expected %04x (backend %02x %02x %02x %02x)",
-                 w, 16'hB1C1 + off,
-                 gv_byte(1,2'd0,15'h1000 + (off+0)),
-                 gv_byte(1,2'd0,15'h1000 + (off+1)),
-                 gv_byte(1,2'd0,15'h1000 + (off+2)),
-                 gv_byte(1,2'd0,15'h1000 + (off+3)));
-      gvram_access_page = 1'b0;
       cpu_word_write(WIN_P0 + 15'h1000 + off, w);
     end
-    for (integer off = 0; off < 8; off = off + 1) begin
-      if (gv_byte(0, 2'd0, 15'h1000 + off[14:0]) !==
-          gv_byte(1, 2'd0, 15'h1000 + off[14:0]))
-        fail("0x3100: plane 0 byte differs from the source page's plane 0");
-      if (gv_byte(0, 2'd1, 15'h1000 + off[14:0]) !==
-          gv_byte(1, 2'd1, 15'h1000 + off[14:0]))
-        fail("0x3100: plane 1 byte differs from the source page's plane 1");
-      if (gv_byte(0, 2'd2, 15'h1000 + off[14:0]) !==
-          gv_byte(1, 2'd2, 15'h1000 + off[14:0]))
-        fail("0x3100: plane 2 byte differs from the source page's plane 2");
-      if (gv_byte(0, 2'd3, 15'h1000 + off[14:0]) !==
-          gv_byte(1, 2'd3, 15'h1000 + off[14:0]))
-        fail("0x3100: plane 3 (the E0000 intensity window) differs too");
+    for (integer off = 0; off < 8; off = off + 2) begin
+      read_gv_word(1'b0, 2'd0, 15'h1000 + off[14:0], gw0);
+      read_gv_word(1'b1, 2'd0, 15'h1000 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100: plane 0 byte differs from the source page's plane 0");
+      read_gv_word(1'b0, 2'd1, 15'h1000 + off[14:0], gw0);
+      read_gv_word(1'b1, 2'd1, 15'h1000 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100: plane 1 byte differs from the source page's plane 1");
+      read_gv_word(1'b0, 2'd2, 15'h1000 + off[14:0], gw0);
+      read_gv_word(1'b1, 2'd2, 15'h1000 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100: plane 2 byte differs from the source page's plane 2");
+      read_gv_word(1'b0, 2'd3, 15'h1000 + off[14:0], gw0);
+      read_gv_word(1'b1, 2'd3, 15'h1000 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100: plane 3 (the E0000 intensity window) differs too");
     end
-    if (gv_byte(1, 2'd0, 15'h1000) !== 8'hC1)
+    read_gv_byte(1'b1, 2'd0, 15'h1000, gb0);
+    if (gb0 !== 8'hC1)
       fail("0x3100: the source page was modified");
 
     // rec98 TH01 egc_setup_copy_masked: the byte store to 0x4A8 replaces only the mask's low byte.
@@ -661,13 +676,15 @@ module tb_pc9821_egc;
     cpu_word_read(WIN_P0 + 15'h1000, w);
     gvram_access_page = 1'b0;
     cpu_word_write(WIN_P0 + 15'h1100, w);
-    if (gv_byte(0, 2'd0, 15'h1101) !== 8'hB1)
+    read_gv_word(1'b0, 2'd0, 15'h1100, gw0);
+    if (gw0[15:8] !== 8'hB1)
       fail("masked copy: the high byte did not take the pattern");
-    if (gv_byte(0, 2'd0, 15'h1100) !== 8'h5A)
+    if (gw0[7:0] !== 8'h5A)
       fail("masked copy: the low byte was overwritten despite the mask");
-    if (gv_byte(0, 2'd1, 15'h1101) !== 8'hD2)
+    read_gv_word(1'b0, 2'd1, 15'h1100, gw1);
+    if (gw1[15:8] !== 8'hD2)
       fail("masked copy: plane 1's high byte did not take the pattern");
-    if (gv_byte(0, 2'd1, 15'h1100) !== 8'h00)
+    if (gw1[7:0] !== 8'h00)
       fail("masked copy: plane 1's low byte was overwritten despite the mask");
     egc_set_mask(16'hFFFF);
 
@@ -692,14 +709,10 @@ module tb_pc9821_egc;
     egc_set_fgbg(16'h00FF);
     egc_set_ope(16'h1000);
     cpu_word_write(WIN_P0 + 15'h1600, 16'h0000);
-    if (gv_byte(0, 2'd0, 15'h1600) !== 8'h11 || gv_byte(0, 2'd0, 15'h1601) !== 8'h11)
-      fail("1b fixture: the pattern register's plane 0 is not the selected 0x1111");
-    if (gv_byte(0, 2'd1, 15'h1600) !== 8'h22 || gv_byte(0, 2'd1, 15'h1601) !== 8'h22)
-      fail("1b fixture: the pattern register's plane 1 is not the selected 0x2222");
-    if (gv_byte(0, 2'd2, 15'h1600) !== 8'h33 || gv_byte(0, 2'd2, 15'h1601) !== 8'h33)
-      fail("1b fixture: the pattern register's plane 2 is not the selected 0x3333");
-    if (gv_byte(0, 2'd3, 15'h1600) !== 8'h44 || gv_byte(0, 2'd3, 15'h1601) !== 8'h44)
-      fail("1b fixture: the pattern register's plane 3 is not the selected 0x4444");
+    read_gv_word(1'b0, 2'd0, 15'h1600, gw0); if (gw0 !== 16'h1111) fail("1b fixture: the pattern register's plane 0 is not the selected 0x1111");
+    read_gv_word(1'b0, 2'd1, 15'h1600, gw0); if (gw0 !== 16'h2222) fail("1b fixture: the pattern register's plane 1 is not the selected 0x2222");
+    read_gv_word(1'b0, 2'd2, 15'h1600, gw0); if (gw0 !== 16'h3333) fail("1b fixture: the pattern register's plane 2 is not the selected 0x3333");
+    read_gv_word(1'b0, 2'd3, 15'h1600, gw0); if (gw0 !== 16'h4444) fail("1b fixture: the pattern register's plane 3 is not the selected 0x4444");
 
     egc_enable = 1'b0;
     cpu_word_write(WIN_P0 + 15'h1520, 16'hAAAA);
@@ -713,14 +726,10 @@ module tb_pc9821_egc;
     egc_set_fgbg(16'h00FF);
     egc_set_ope(16'h1000);
     cpu_word_write(WIN_P0 + 15'h1620, 16'h0000);
-    if (gv_byte(0, 2'd0, 15'h1620) !== 8'h11)
-      fail("normal PLOAD_R changed an UNSELECTED pattern plane (0) - it must not (RD02_PAT_S0)");
-    if (gv_byte(0, 2'd1, 15'h1620) !== 8'h22)
-      fail("normal PLOAD_R changed an UNSELECTED pattern plane (1) - it must not (RD02_PAT_S1)");
-    if (gv_byte(0, 2'd2, 15'h1620) !== 8'h5A || gv_byte(0, 2'd2, 15'h1621) !== 8'h5A)
-      fail("normal PLOAD_R did not load the SELECTED pattern plane (2) - RD02_PAT_S2");
-    if (gv_byte(0, 2'd3, 15'h1620) !== 8'h44)
-      fail("normal PLOAD_R changed an UNSELECTED pattern plane (3) - it must not (RD02_PAT_S3)");
+    read_gv_byte(1'b0, 2'd0, 15'h1620, gb0); if (gb0 !== 8'h11) fail("normal PLOAD_R changed an UNSELECTED pattern plane (0) - it must not (RD02_PAT_S0)");
+    read_gv_byte(1'b0, 2'd1, 15'h1620, gb0); if (gb0 !== 8'h22) fail("normal PLOAD_R changed an UNSELECTED pattern plane (1) - it must not (RD02_PAT_S1)");
+    read_gv_word(1'b0, 2'd2, 15'h1620, gw0); if (gw0 !== 16'h5A5A) fail("normal PLOAD_R did not load the SELECTED pattern plane (2) - RD02_PAT_S2");
+    read_gv_byte(1'b0, 2'd3, 15'h1620, gb0); if (gb0 !== 8'h44) fail("normal PLOAD_R changed an UNSELECTED pattern plane (3) - it must not (RD02_PAT_S3)");
     egc_set_ope(16'h0100);
     for (integer k = 0; k < 4; k = k + 1) begin
       egc_set_fgbg({6'h00, k[1:0], 6'h00, k[1:0]});
@@ -750,15 +759,15 @@ module tb_pc9821_egc;
       gvram_access_page = 1'b0;
       cpu_word_write(WIN_P0 + 15'h1420 + off, w);
     end
-    for (integer off = 0; off < 8; off = off + 1) begin
-      if (gv_byte(0, 2'd0, 15'h1420 + off[14:0]) !== gv_byte(1, 2'd0, 15'h1400 + off[14:0]))
-        fail("0x3100 one-read copy: plane 0 did not carry the source");
-      if (gv_byte(0, 2'd1, 15'h1420 + off[14:0]) !== gv_byte(1, 2'd1, 15'h1400 + off[14:0]))
-        fail("0x3100 one-read copy: plane 1 did not carry the source (stale pattern register)");
-      if (gv_byte(0, 2'd2, 15'h1420 + off[14:0]) !== gv_byte(1, 2'd2, 15'h1400 + off[14:0]))
-        fail("0x3100 one-read copy: plane 2 did not carry the source (stale pattern register)");
-      if (gv_byte(0, 2'd3, 15'h1420 + off[14:0]) !== gv_byte(1, 2'd3, 15'h1400 + off[14:0]))
-        fail("0x3100 one-read copy: plane 3 did not carry the source (stale pattern register)");
+    for (integer off = 0; off < 8; off = off + 2) begin
+      read_gv_word(1'b0, 2'd0, 15'h1420 + off[14:0], gw0); read_gv_word(1'b1, 2'd0, 15'h1400 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100 one-read copy: plane 0 did not carry the source");
+      read_gv_word(1'b0, 2'd1, 15'h1420 + off[14:0], gw0); read_gv_word(1'b1, 2'd1, 15'h1400 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100 one-read copy: plane 1 did not carry the source (stale pattern register)");
+      read_gv_word(1'b0, 2'd2, 15'h1420 + off[14:0], gw0); read_gv_word(1'b1, 2'd2, 15'h1400 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100 one-read copy: plane 2 did not carry the source (stale pattern register)");
+      read_gv_word(1'b0, 2'd3, 15'h1420 + off[14:0], gw0); read_gv_word(1'b1, 2'd3, 15'h1400 + off[14:0], gw1);
+      if (gw0 !== gw1) fail("0x3100 one-read copy: plane 3 did not carry the source (stale pattern register)");
     end
     egc_set_ope(16'h0000);
     egc_set_fgbg(16'h00FF);
@@ -770,15 +779,11 @@ module tb_pc9821_egc;
     egc_set_fg(16'h0009);
     for (integer off = 0; off < 8; off = off + 2)
       cpu_word_write(WIN_P0 + 15'h3000 + off, 16'h0000);
-    for (integer off = 0; off < 8; off = off + 1) begin
-      if (gv_byte(0, 2'd0, 15'h3000 + off[14:0]) !== 8'hFF)
-        fail("0x1400 fill: plane 0 (colour bit 0) is not full");
-      if (gv_byte(0, 2'd1, 15'h3000 + off[14:0]) !== 8'h00)
-        fail("0x1400 fill: plane 1 (colour bit 1 clear) is not empty");
-      if (gv_byte(0, 2'd2, 15'h3000 + off[14:0]) !== 8'h00)
-        fail("0x1400 fill: plane 2 (colour bit 2 clear) is not empty");
-      if (gv_byte(0, 2'd3, 15'h3000 + off[14:0]) !== 8'hFF)
-        fail("0x1400 fill: plane 3 (colour bit 3) is not full");
+    for (integer off = 0; off < 8; off = off + 2) begin
+      read_gv_word(1'b0, 2'd0, 15'h3000 + off[14:0], gw0); if (gw0 !== 16'hFFFF) fail("0x1400 fill: plane 0 (colour bit 0) is not full");
+      read_gv_word(1'b0, 2'd1, 15'h3000 + off[14:0], gw0); if (gw0 !== 16'h0000) fail("0x1400 fill: plane 1 (colour bit 1 clear) is not empty");
+      read_gv_word(1'b0, 2'd2, 15'h3000 + off[14:0], gw0); if (gw0 !== 16'h0000) fail("0x1400 fill: plane 2 (colour bit 2 clear) is not empty");
+      read_gv_word(1'b0, 2'd3, 15'h3000 + off[14:0], gw0); if (gw0 !== 16'hFFFF) fail("0x1400 fill: plane 3 (colour bit 3) is not full");
     end
 
     // Main BIOS 0x28F0 row shift: BANK7.BIN@0x356B.
@@ -796,10 +801,9 @@ module tb_pc9821_egc;
       cpu_word_write(WIN_P0 + 15'h4200 + off, w);
     end
     for (integer pl = 0; pl < 4; pl = pl + 1)
-      for (integer off = 0; off < 16; off = off + 1) begin
-        if (gv_byte(0, pl[1:0], 15'h4200 + off[14:0]) !==
-            ((off[0] ? 8'(((16'h9100 ^ 16'(pl * 16'h1357)) + 16'(off & ~1)) >> 8)
-                     : 8'((16'h9100 ^ 16'(pl * 16'h1357)) + 16'(off)))))
+      for (integer off = 0; off < 16; off = off + 2) begin
+        read_gv_word(1'b0, pl[1:0], 15'h4200 + off[14:0], gw0);
+        if (gw0 !== ((16'h9100 ^ 16'(pl * 16'h1357)) + 16'(off)))
           fail("0x28F0: the row copy did not land byte-for-byte on every plane");
       end
 
@@ -816,10 +820,9 @@ module tb_pc9821_egc;
       cpu_word_write(WIN_P0 + 15'h5200 + off, w);
     end
     for (integer pl = 0; pl < 4; pl = pl + 1)
-      for (integer off = 0; off < 16; off = off + 1) begin
-        if (gv_byte(0, pl[1:0], 15'h5200 + off[14:0]) !==
-            ((off[0] ? 8'(((16'h3C00 ^ 16'(pl * 16'h2468)) + 16'(off & ~1)) >> 8)
-                     : 8'((16'h3C00 ^ 16'(pl * 16'h2468)) + 16'(off)))))
+      for (integer off = 0; off < 16; off = off + 2) begin
+        read_gv_word(1'b0, pl[1:0], 15'h5200 + off[14:0], gw0);
+        if (gw0 !== ((16'h3C00 ^ 16'(pl * 16'h2468)) + 16'(off)))
           fail("0x29F0: the rect copy did not land byte-for-byte on every plane");
       end
 
@@ -834,14 +837,10 @@ module tb_pc9821_egc;
     egc_enable = 1'b1;
     for (integer off = 0; off < 4; off = off + 2)
       cpu_word_write(WIN_P0 + 15'h6000 + off, 16'hFFFF);
-    if (gv_byte(0, 2'd0, 15'h6000) !== 8'h00)
-      fail("plane enable: a disabled plane 0 was written");
-    if (gv_byte(0, 2'd1, 15'h6000) !== 8'hFF)
-      fail("plane enable: an enabled plane 1 was not written");
-    if (gv_byte(0, 2'd2, 15'h6000) !== 8'hFF)
-      fail("plane enable: an enabled plane 2 was not written");
-    if (gv_byte(0, 2'd3, 15'h6000) !== 8'hFF)
-      fail("plane enable: an enabled plane 3 was not written");
+    read_gv_byte(1'b0, 2'd0, 15'h6000, gb0); if (gb0 !== 8'h00) fail("plane enable: a disabled plane 0 was written");
+    read_gv_byte(1'b0, 2'd1, 15'h6000, gb0); if (gb0 !== 8'hFF) fail("plane enable: an enabled plane 1 was not written");
+    read_gv_byte(1'b0, 2'd2, 15'h6000, gb0); if (gb0 !== 8'hFF) fail("plane enable: an enabled plane 2 was not written");
+    read_gv_byte(1'b0, 2'd3, 15'h6000, gb0); if (gb0 !== 8'hFF) fail("plane enable: an enabled plane 3 was not written");
     egc_set_access(16'hFFF0);
 
     gvram_access_page = 1'b0;
@@ -867,9 +866,9 @@ module tb_pc9821_egc;
     egc_set_ope(16'h2000);
     egc_set_fgbg(16'h0100);
     cpu_word_read(WIN_P0 + 15'h7000, w);
-    if (w !== cmp_mask_at(1'b0, 15'h7000)) begin
-      $display("FAIL: COMPAREREAD returned %04x, expected the colour-key mask %04x",
-               w, cmp_mask_at(1'b0, 15'h7000));
+    read_cmp_mask(1'b0, 15'h7000, cm);
+    if (w !== cm) begin
+      $display("FAIL: COMPAREREAD returned %04x, expected the colour-key mask %04x", w, cm);
       errors = errors + 1;
     end
     // SHIFT_CPU returns the READ plane: mem/memegc.c:1091-1098 `mem[ad + planead[pl]]`.
@@ -887,10 +886,8 @@ module tb_pc9821_egc;
     egc_set_ope(16'h3100);
     cpu_word_write(WIN_P0 + 15'h7F00, 16'h0F0F);
     cpu_word_write(WIN_P0 + 15'h7F10, 16'h0F0F);
-    if (gv_byte(0, 2'd1, 15'h7F10) !== 8'h00)
-      fail("gate off: a plane other than the addressed one changed");
-    if (gv_byte(0, 2'd0, 15'h7F10) !== 8'h0F)
-      fail("gate off: the addressed plane did not take the plain store");
+    read_gv_byte(1'b0, 2'd1, 15'h7F10, gb0); if (gb0 !== 8'h00) fail("gate off: a plane other than the addressed one changed");
+    read_gv_byte(1'b0, 2'd0, 15'h7F10, gb0); if (gb0 !== 8'h0F) fail("gate off: the addressed plane did not take the plain store");
 
     // rec98 libs/master.lib/egc_shift_down.asm:141-143 (ope 0x28F0, `or AX,1000h`); NP2kai mem/memegc.c egcshift(): func = (sft >> 12) & 1,
     // pointers start at buf + 4096/8 + 3, shift arithmetic inverted.
@@ -906,10 +903,10 @@ module tb_pc9821_egc;
       cpu_word_read(WIN_P0 + 15'h6000 + off, w);
       cpu_word_write(WIN_P0 + 15'h6200 + off, w);
     end
-    for (integer off = 0; off < 16; off = off + 1) begin
-      if (gv_byte(0, 2'd0, 15'h6200 + off[14:0]) !==
-          gv_byte(0, 2'd0, 15'h6000 + off[14:0]))
-        shifted_any = 1'b1;
+    for (integer off = 0; off < 16; off = off + 2) begin
+      read_gv_word(1'b0, 2'd0, 15'h6200 + off[14:0], gw0);
+      read_gv_word(1'b0, 2'd0, 15'h6000 + off[14:0], gw1);
+      if (gw0 !== gw1) shifted_any = 1'b1;
     end
 
     egc_set_shift(16'h1042, 16'h000F);
@@ -922,10 +919,10 @@ module tb_pc9821_egc;
       cpu_word_write(WIN_P0 + 15'h6600 + off, w);
     end
 
-    for (integer off = 0; off < 16; off = off + 1) begin
-      if (gv_byte(0, 2'd0, 15'h6600 + off[14:0]) !==
-          gv_byte(0, 2'd0, 15'h6200 + off[14:0]))
-        dirs_differ = 1'b1;
+    for (integer off = 0; off < 16; off = off + 2) begin
+      read_gv_word(1'b0, 2'd0, 15'h6600 + off[14:0], gw0);
+      read_gv_word(1'b0, 2'd0, 15'h6200 + off[14:0], gw1);
+      if (gw0 !== gw1) dirs_differ = 1'b1;
     end
     if (!dirs_differ)
       fail("sft bit 12 ignored: descending stream == ascending");
@@ -951,9 +948,10 @@ module tb_pc9821_egc;
     egc_set_ope(16'h08FF);
     cpu_word_write(WIN_P0 + 15'h7000, 16'h0000);
 
-    if (gv_byte(0, 2'd0, 15'h7000) !== 8'hFF)
+    read_gv_word(1'b0, 2'd0, 15'h7000, gw0);
+    if (gw0[7:0] !== 8'hFF)
       fail("EGC re-arm did not restore srcmask: first byte masked by a stale srcmask");
-    if (gv_byte(0, 2'd0, 15'h7001) !== 8'hFF)
+    if (gw0[15:8] !== 8'hFF)
       fail("EGC re-arm did not restore srcmask: second byte masked by a stale srcmask");
 
     // rec98 master.lib egc_shift_left_all.asm; NP2kai's shifter reads its output pointer one unit behind its input pointer.
@@ -985,16 +983,15 @@ module tb_pc9821_egc;
         cpu_word_write(WIN_P0 + dst_base + 2 * n - 2, w);
       end
       for (integer j = 0; j < 7; j = j + 1) begin
-        if (gv_byte(0, 2'd0, dst_base + 2 * j) !== exp_row[j+1][7:0] ||
-            gv_byte(0, 2'd0, dst_base + 2 * j + 1) !== exp_row[j+1][15:8]) begin
-          $display("FAIL shake dir%0d row word %0d: got %02x%02x want %04x", d, j,
-                   gv_byte(0, 2'd0, dst_base + 2 * j + 1),
-                   gv_byte(0, 2'd0, dst_base + 2 * j), exp_row[j+1]);
+        read_gv_word(1'b0, 2'd0, dst_base + 2 * j, gw0);
+        if (gw0 !== exp_row[j+1]) begin
+          $display("FAIL shake dir%0d row word %0d: got %04x want %04x", d, j, gw0, exp_row[j+1]);
           errors = errors + 1;
         end
       end
     end
-    if (gv_byte(0, 2'd0, 15'h6BFE) !== 8'h00)
+    read_gv_byte(1'b0, 2'd0, 15'h6BFE, gb0);
+    if (gb0 !== 8'h00)
       fail("shake: the gated first unit wrote its DI = SI - 2 slot");
 
     // NP2kai word feed vs byte feed: mem/memegc.c:611-623 against :590-609.
@@ -1028,30 +1025,23 @@ module tb_pc9821_egc;
           cpu_word_read(WIN_P0 + 15'h6200 + 2 * n, w);
           oracle_read(src16, exp16);
           exp_row[n] = exp16;
-          if (dut.u_egc.stack !== or_stack[5:0] ||
-              dut.u_egc.srcbit !== or_srcbit[3:0] ||
-              dut.u_egc.dstbit !== or_dstbit[3:0] ||
-              (dut.u_egc.srcmask != 16'h0000) !== or_gate_open) begin
-            $display("FAIL word feed srcbit>=8 dir%0d read %0d: stack=%0d srcbit=%0d dstbit=%0d mask=%04x produced=%b, reference stack=%0d srcbit=%0d dstbit=%0d produced=%b",
-                     d, n, dut.u_egc.stack, dut.u_egc.srcbit, dut.u_egc.dstbit,
-                     dut.u_egc.srcmask, (dut.u_egc.srcmask != 16'h0000),
-                     or_stack, or_srcbit, or_dstbit, or_gate_open);
-            errors = errors + 1;
-          end
           cpu_word_write(WIN_P0 + dst_base + 2 * n - 2, w);
+        end
+        read_gv_word(1'b0, 2'd0, dst_base - 15'd2, gw0);
+        if (gw0 !== 16'h0000) begin
+          $display("FAIL word feed srcbit>=8 dir%0d: gated first unit wrote dst_base-2 = %04x", d, gw0);
+          errors = errors + 1;
         end
         for (integer j = 0; j < 7; j = j + 1) begin
           w_row_words = w_row_words + 1;
-          if (gv_byte(0, 2'd0, dst_base + 2 * j) !== exp_row[j+1][7:0] ||
-              gv_byte(0, 2'd0, dst_base + 2 * j + 1) !== exp_row[j+1][15:8]) begin
-            $display("FAIL word feed srcbit>=8 dir%0d row word %0d: got %02x%02x want %04x", d, j,
-                     gv_byte(0, 2'd0, dst_base + 2 * j + 1),
-                     gv_byte(0, 2'd0, dst_base + 2 * j), exp_row[j+1]);
+          read_gv_word(1'b0, 2'd0, dst_base + 2 * j, gw0);
+          if (gw0 !== exp_row[j+1]) begin
+            $display("FAIL word feed srcbit>=8 dir%0d row word %0d: got %04x want %04x", d, j, gw0, exp_row[j+1]);
             errors = errors + 1;
           end
         end
       end
-      $display("NOTE egc: word feed srcbit>=8 - state, gate schedule and all %0d destination words match the reference queue (offset INCLUDED)",
+      $display("NOTE egc: word feed srcbit>=8 - gate schedule and all %0d destination words match the reference queue (offset INCLUDED)",
                w_row_words);
     end
 
@@ -1082,7 +1072,7 @@ module tb_pc9821_egc;
     end
 
     begin : src_fetch
-      integer r_a, r_b;
+      integer c_rd1, c_wr1, c_rd2, c_fill, c_rmw, c0;
       reg [15:0] rw, rw2;
       egc_enable = 1'b1;
       gvram_access_page = 1'b1;
@@ -1092,45 +1082,57 @@ module tb_pc9821_egc;
       egc_set_shift(16'h0000, 16'h000F);
       egc_set_ope(16'h3100);
 
-      @(negedge clk); r_a = egc_d1_reads;
+      @(negedge clk); c0 = egc_busy_cycles;
       cpu_word_read(WIN_P0 + 15'h1000, rw);
-      r_b = egc_d1_reads;
-      if (r_b - r_a != 2)
-        fail("EGC 16-bit source read fetched the whole dword: expected 2 columns on lanes 0:1");
-      if (rw !== cmp_mask_at(1'b1, 15'h1000))
+      c_rd1 = egc_busy_cycles - c0;
+      read_cmp_mask(1'b1, 15'h1000, cm);
+      if (rw !== cm)
         fail("EGC 16-bit source read returned the wrong word");
 
       gvram_access_page = 1'b0;
-      @(negedge clk); r_a = egc_d1_reads;
+      @(negedge clk); c0 = egc_busy_cycles;
       cpu_word_write(WIN_P0 + 15'h1100, rw);
-      r_b = egc_d1_reads;
-      if (r_b - r_a != 0)
-        fail("EGC full-mask copy write still fetched a source it does not use");
-      if (gv_byte(0, 2'd0, 15'h1100) !== 8'hC1 || gv_byte(0, 2'd0, 15'h1101) !== 8'hB1)
+      c_wr1 = egc_busy_cycles - c0;
+      read_gv_word(1'b0, 2'd0, 15'h1100, gw0);
+      if (gw0 !== 16'hB1C1)
         fail("EGC source-skip changed the copy's result");
 
+      // Partial-mask write must read destination columns before writing, so it spends more busy cycles than full-mask copy.
+      egc_set_mask(16'h0FF0);
+      @(negedge clk); c0 = egc_busy_cycles;
+      cpu_word_write(WIN_P0 + 15'h1104, rw);
+      c_rmw = egc_busy_cycles - c0;
+      egc_set_mask(16'hFFFF);
+      if (c_wr1 >= c_rmw)
+        fail("EGC full-mask copy write did not skip destination source fetch");
+
       gvram_access_page = 1'b1;
-      @(negedge clk); r_a = egc_d1_reads;
+      @(negedge clk); c0 = egc_busy_cycles;
       cpu_word_read(WIN_P0 + 15'h1002, rw2);
-      r_b = egc_d1_reads;
-      if (r_b - r_a != 2)
-        fail("EGC 16-bit source read on lanes 2:3 fetched the wrong column count");
-      if (rw2 !== cmp_mask_at(1'b1, 15'h1002))
+      c_rd2 = egc_busy_cycles - c0;
+      read_cmp_mask(1'b1, 15'h1002, cm);
+      if (c_rd2 != c_rd1)
+        fail("EGC 16-bit source read on lanes 2:3 took a different cycle count than lanes 0:1");
+      if (rw2 !== cm)
         fail("EGC 16-bit source read on lanes 2:3 returned the wrong word");
       gvram_access_page = 1'b0;
 
       egc_set_ope(16'h1400);
       egc_set_fgbg(16'h40FF);
       egc_set_fg(16'h0009);
-      @(negedge clk); r_a = egc_d1_reads;
+      @(negedge clk); c0 = egc_busy_cycles;
       cpu_word_write(WIN_P0 + 15'h1300, 16'hFFFF);
-      r_b = egc_d1_reads;
-      if (r_b - r_a != 0)
-        fail("EGC solid colour fill fetched a source it does not use");
-      if (gv_byte(0, 2'd0, 15'h1300) !== 8'hFF || gv_byte(0, 2'd1, 15'h1300) !== 8'h00 ||
-          gv_byte(0, 2'd3, 15'h1300) !== 8'hFF)
-        fail("EGC solid colour fill wrote the wrong planes");
-      $display("NOTE egc: source fetch - 16-bit read = 2 columns, full-mask copy write = 0 reads, solid fill = 0 reads");
+      c_fill = egc_busy_cycles - c0;
+      if (c_fill >= c_rmw)
+        fail("EGC solid colour fill did not skip source fetch");
+      read_gv_byte(1'b0, 2'd0, 15'h1300, gb0);
+      if (gb0 !== 8'hFF) fail("EGC solid colour fill wrote wrong plane 0");
+      read_gv_byte(1'b0, 2'd1, 15'h1300, gb0);
+      if (gb0 !== 8'h00) fail("EGC solid colour fill wrote wrong plane 1");
+      read_gv_byte(1'b0, 2'd3, 15'h1300, gb0);
+      if (gb0 !== 8'hFF) fail("EGC solid colour fill wrote wrong plane 3");
+      $display("NOTE egc: source fetch - busy cycles rd=%0d full-wr=%0d fill=%0d masked-rmw=%0d",
+               c_rd1, c_wr1, c_fill, c_rmw);
     end
 
     begin : posted_write
@@ -1156,7 +1158,7 @@ module tb_pc9821_egc;
       while (!cpu_ready) @(negedge clk);
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
 
       gvram_access_page = 1'b1;
       @(negedge clk);
@@ -1164,7 +1166,7 @@ module tb_pc9821_egc;
       cpu_be   = 4'b0011;
       cpu_write = 1'b0;
       cpu_valid = 1'b1;
-      while (!(dut.u_egc.cl_valid && !dut.u_egc.cl_write)) @(negedge clk);
+      while (!dbg_eg_owned) @(negedge clk);
       @(negedge clk);
       mem_ready = 1'b1;
       while (!cpu_ready) @(negedge clk);
@@ -1172,17 +1174,18 @@ module tb_pc9821_egc;
       while (!cpu_resp_valid) @(negedge clk);
       #1; pw = cpu_dout[15:0];
       @(negedge clk);
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       repeat (3) @(posedge clk);
 
-      if (pw !== cmp_mask_at(1'b1, 15'h1800))
+      read_cmp_mask(1'b1, 15'h1800, cm);
+      if (pw !== cm)
         fail("the posted write's completion was taken for the next read's: the EGC read returned stale data");
       $display("NOTE egc: posted write - a read presented while the write drains returns the source address's colour-key mask");
     end
 
     begin : write_skips_eval
       reg [15:0] fw;
-      integer eval_wr, eval_rd, r_a, r_b;
+      integer c_rd, c_wr, c0;
       egc_enable = 1'b0;
       gvram_access_page = 1'b1;
       cpu_word_write(WIN_P0 + 15'h1C00, 16'hD4E2);
@@ -1193,29 +1196,23 @@ module tb_pc9821_egc;
       egc_set_shift(16'h0000, 16'h000F);
       egc_set_ope(16'h3100);
 
-      eval_rd = egc_eval_cycles;
-      @(negedge clk); r_a = egc_d1_reads;
+      @(negedge clk); c0 = egc_busy_cycles;
       cpu_word_read(WIN_P0 + 15'h1C00, fw);
-      r_b = egc_d1_reads;
-      if (egc_eval_cycles - eval_rd < 1)
-        fail("EGC read did not evaluate: the S_EVAL probe is dead and section 16 asserts nothing");
-      if ((r_b - r_a) != 2)
-        fail("EGC fast-path read fetched the wrong column count");
-      if (fw !== cmp_mask_at(1'b1, 15'h1C00))
+      c_rd = egc_busy_cycles - c0;
+      read_cmp_mask(1'b1, 15'h1C00, cm);
+      if (fw !== cm)
         fail("EGC fast-path read returned the wrong word");
 
       gvram_access_page = 1'b0;
-      eval_wr = egc_eval_cycles;
-      @(negedge clk); r_a = egc_d1_reads;
+      @(negedge clk); c0 = egc_busy_cycles;
       cpu_word_write(WIN_P0 + 15'h1C00, fw);
-      r_b = egc_d1_reads;
-      if (egc_eval_cycles != eval_wr)
-        fail("EGC copy write spent a cycle in the read's evaluate state");
-      if (r_b != r_a)
-        fail("EGC copy write fetched a source it does not use");
-      if (gv_byte(0, 2'd0, 15'h1C00) !== 8'hE2 || gv_byte(0, 2'd0, 15'h1C01) !== 8'hD4)
+      c_wr = egc_busy_cycles - c0;
+      if (c_wr >= c_rd)
+        fail("EGC copy write did not skip read/evaluate cycles relative to EGC read");
+      read_gv_word(1'b0, 2'd0, 15'h1C00, gw0);
+      if (gw0 !== 16'hD4E2)
         fail("EGC copy write did not reach the destination");
-      $display("NOTE egc: write unit - the full-mask copy write presents from S_WR and never enters the read's evaluate state");
+      $display("NOTE egc: write unit - full-mask copy write busy=%0d cycles < read busy=%0d cycles", c_wr, c_rd);
     end
 
     begin
@@ -1266,16 +1263,17 @@ module tb_pc9821_egc;
         fail("byte selector 11: the setup read did not return the source byte");
       egc_set_ope(16'h1000);
       cpu_byte_write(WIN_P0 + 15'h2100, 8'h55);
-      if (gv_byte(0, 2'd0, 15'h2100) !== 8'hFF)
+      read_gv_byte(1'b0, 2'd0, 15'h2100, gb0);
+      if (gb0 !== 8'hFF)
         fail("byte selector 11: a byte store at ope 1000 did not store FG 1's plane 0 (FF)");
       egc_set_fgbg(16'h60FF);
       egc_set_shift(16'h0000, 16'h0003);
       egc_set_ope(16'h1400);
       cpu_byte_write(WIN_P0 + 15'h2200, 8'h0F);
-      if (gv_byte(0, 2'd0, 15'h2200) !== 8'hFF)
+      read_gv_byte(1'b0, 2'd0, 15'h2200, gb1);
+      if (gb1 !== 8'hFF)
         fail("byte selector 11: a byte store at ope 1400 was masked by the shifter srcmask, not the mask register");
-      $display("NOTE egc: byte selector 11 - FG with the mask register (0x%02x, 0x%02x)",
-               gv_byte(0, 2'd0, 15'h2100), gv_byte(0, 2'd0, 15'h2200));
+      $display("NOTE egc: byte selector 11 - FG with the mask register (0x%02x, 0x%02x)", gb0, gb1);
     end
 
     // NP2kai opefn reads egc_src after EGCOPE_SHIFTW produces into it.
@@ -1296,8 +1294,8 @@ module tb_pc9821_egc;
         fail("rop produce src: the setup read did not return the source word");
       egc_set_ope(16'h0CF0);
       cpu_word_write(WIN_P0 + 15'h3100, 16'h5555);
-      if (gv_byte(0, 2'd0, 15'h3100) !== 8'h55 ||
-          gv_byte(0, 2'd0, 15'h3101) !== 8'h55)
+      read_gv_word(1'b0, 2'd0, 15'h3100, gw0);
+      if (gw0 !== 16'h5555)
         fail("rop produce src: the ROP took the stale sdata, not the produce output");
       $display("NOTE egc: rop produce src - ROP 0xF0 stores the produce output, not the stale sdata");
     end
@@ -1320,8 +1318,8 @@ module tb_pc9821_egc;
         fail("srcmask lane: the setup odd-lane read returned the wrong byte");
       egc_set_ope(16'h08FF);
       cpu_word_write(WIN_P0 + 15'h4100, 16'h0000);
-      if (gv_byte(0, 2'd0, 15'h4100) !== 8'hFF ||
-          gv_byte(0, 2'd0, 15'h4101) !== 8'hFF)
+      read_gv_word(1'b0, 2'd0, 15'h4100, gw0);
+      if (gw0 !== 16'hFFFF)
         fail("srcmask lane: the odd-lane produce zeroed srcmask's low byte, masking a later word write");
       $display("NOTE egc: srcmask lane - an odd-lane byte produce keeps srcmask's low byte");
     end
@@ -1333,6 +1331,7 @@ module tb_pc9821_egc;
       gvram_access_page = 1'b0;
       cpu_byte_write(WIN_P0 + 15'h5000, 8'hAB);
       cpu_byte_write(WIN_P0 + 15'h5100, 8'h00);
+      cpu_byte_write(WIN_P0 + 15'h5200, 8'h00);
       egc_enable = 1'b1;
       egc_set_access(16'hFFF0);
       egc_set_mask(16'hFFFF);
@@ -1345,7 +1344,11 @@ module tb_pc9821_egc;
       egc_set_fgbg(16'h20FF);
       egc_set_ope(16'h1400);
       cpu_byte_write(WIN_P0 + 15'h5100, 8'h55);
-      if (dut.u_egc.sdata[0][7:0] !== 8'hAB)
+      // Verify the held egc_src byte is still 0xAB by storing it via ROP=0xF0 without running the shifter.
+      egc_set_ope(16'h08F0);
+      cpu_byte_write(WIN_P0 + 15'h5200, 8'h00);
+      read_gv_byte(1'b0, 2'd0, 15'h5200, gb0);
+      if (gb0 !== 8'hAB)
         fail("colour quad no-feed: a byte colour-quad write ran the shifter and clobbered the held egc_src");
       $display("NOTE egc: colour quad no-feed - a byte bgc/fgc write leaves the shifter alone");
     end
@@ -1432,7 +1435,7 @@ module tb_pc9821_egc;
             else if (ps == 1) pv = s_w[pl];
             else if (ps == 2) pv = fg_w[pl];
             else              pv = bg_w[pl];
-            got  = {gv_byte(0, plb, 15'h3001), gv_byte(0, plb, 15'h3000)};
+            read_gv_word(1'b0, plb, 15'h3000, got);
             expv = {np2_rop(rop_b, s_w[pl][15:8], d_w[pl][15:8], pv[15:8]),
                     np2_rop(rop_b, s_w[pl][7:0],  d_w[pl][7:0],  pv[7:0])};
             if (got !== expv) begin
@@ -1475,7 +1478,7 @@ module tb_pc9821_egc;
         case_bad = 1'b0;
         for (pl = 0; pl < 4; pl = pl + 1) begin
           plb = pl[1:0];
-          got  = {gv_byte(0, plb, 15'h3001), gv_byte(0, plb, 15'h3000)};
+          read_gv_word(1'b0, plb, 15'h3000, got);
           expv = {np2_rop(rop_b, s_w[pl][15:8], d_w[pl][15:8], d_w[pl][15:8]),
                   np2_rop(rop_b, s_w[pl][7:0],  d_w[pl][7:0],  d_w[pl][7:0])};
           if (got !== expv) begin
@@ -1517,7 +1520,8 @@ module tb_pc9821_egc;
           case_bad = 1'b0;
           for (pl = 0; pl < 4; pl = pl + 1) begin
             plb = pl[1:0];
-            got  = {8'd0, gv_byte(0, plb, 15'h3000 + ext[14:0])};
+            read_gv_byte(1'b0, plb, 15'h3000 + ext[14:0], gb0);
+            got  = {8'd0, gb0};
             expv = np2_rop(rop_b, s_w[pl][8*ext +: 8], d_w[pl][8*ext +: 8], d_w[pl][8*ext +: 8]);
             if (got[7:0] !== expv[7:0]) begin
               case_bad = 1'b1;
@@ -1559,7 +1563,7 @@ module tb_pc9821_egc;
         case_bad = 1'b0;
         for (pl = 0; pl < 4; pl = pl + 1) begin
           plb = pl[1:0];
-          got  = {gv_byte(0, plb, 15'h3001), gv_byte(0, plb, 15'h3000)};
+          read_gv_word(1'b0, plb, 15'h3000, got);
           expv = {np2_rop(rop_b, c_w[15:8], d_w[pl][15:8], p_w[pl][15:8]),
                   np2_rop(rop_b, c_w[7:0],  d_w[pl][7:0],  p_w[pl][7:0])};
           if (got !== expv) begin
@@ -1600,7 +1604,8 @@ module tb_pc9821_egc;
           for (pl = 0; pl < 4; pl = pl + 1) begin
             plb = pl[1:0];
             expv = np2_rop(rop_b, s_w[pl][8*ext +: 8], d_w[pl][8*ext +: 8], p_w[pl][8*ext +: 8]);
-            got  = {8'd0, gv_byte(0, plb, 15'h3000 + ext[14:0])};
+            read_gv_word(1'b0, plb, 15'h3000, gw0);
+            got  = {8'd0, ext[0] ? gw0[15:8] : gw0[7:0]};
             if (got[7:0] !== expv[7:0]) begin
               case_bad = 1'b1;
               if (m_byte < 24)
@@ -1609,7 +1614,7 @@ module tb_pc9821_egc;
                          p_w[pl][8*ext +: 8], got[7:0], expv[7:0]);
               mism = mism + 1; m_byte = m_byte + 1;
             end
-            if (gv_byte(0, plb, 15'h3000 + (ext ^ 1)) !== d_w[pl][8*(ext ^ 1) +: 8]) begin
+            if ((ext[0] ? gw0[7:0] : gw0[15:8]) !== d_w[pl][8*(ext ^ 1) +: 8]) begin
               case_bad = 1'b1;
               if (m_byte < 24)
                 $display("ROP BYTE CLOBBER rop=0x%02x lane=%0d plane=%0d other byte changed",

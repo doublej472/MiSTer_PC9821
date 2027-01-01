@@ -39,7 +39,7 @@ module tb_pc9821_fdc_vfo;
       .media_ready(1'b1), .media_rdy(1'b0), .media_hdrv(1'b0), .media_err(1'b0),
       .media_dout(8'h00), .media_hr(8'h00), .media_hn(8'h00), .media_hs(8'h00),
       .media_adv(), .dma_drq(), .dma_dack(1'b0), .dma_stb(1'b0), .dma_tc(1'b0),
-      .dma_dout(), .dma_we(1'b0), .dma_din(8'h00), .res_done(),
+      .dma_dout(), .dma_we(1'b0), .dma_din(8'h00),
       .dbg_state(), .dbg_cmd(), .dbg_result(), .dbg_chrn()
   );
 

@@ -1,6 +1,33 @@
-// Shifts the SDRAM_CLK phase at run time, for --dbg-sdram-phase builds only (docs/dev/sdram-margin.md). One PHASEEN
+// Shifts the SDRAM_CLK phase at run time, for --dbg-sdram-phase measurement builds only. One PHASEEN
 // pulse is one VCO/8 step (Cyclone V Device Handbook, "Dynamic Phase Shift").
+//
+// Port contract:
+// - Clock / reset: host-side `clk` domain with 2-FF CDC synchronizers on `step_ack_async`
+//   and `fault_async`; internal registers power up to 0. Active-high synchronous `reset`
+//   clears `fault` and sets `target <= 0` so `offset` walks back to 0 via normal steps
+//   while preserving `reverted`, `offset`, `pending`, and toggle CDC state across warm reset.
+// - Handshake: synchronous 1-cycle register write (`cs && wr` on `reg_sel`); combinational
+//   `cs`-independent read mux `dout` selected solely by `reg_sel`; single-in-flight
+//   toggle CDC handshake (`step_req` toggles with `step_up` held stable until `step_ack_async`
+//   toggles to match; `fault_async` is sampled on the synchronized ack edge). Partner CDC
+//   preconditions: at most one step is in flight (`step_ack_async` toggles only in response to
+//   a `step_req` toggle, sim-asserted `$fatal` on unsolicited ack), and `fault_async` must be
+//   settled at least 1 `clk` period before `step_ack_async` toggles (e.g. `pc9821_sdram_dps`
+//   provides `FLT_LEAD=2` scan clocks) so `fault_sync[1]` is stable on the synchronized ack edge.
+// - Latency / mode asymmetry: writes take effect on `posedge clk` (`reset` > `cmd_wr` >
+//   `tgt_wr` > `wdog_fire`). While `armed` (`offset != 0 || target != 0`) with no writes,
+//   the watchdog fires after `WDOG_MS` ms (exact fractional 1000 Hz Bresenham accumulator),
+//   setting `target <= 0` and latching `reverted` (cleared only by command `0x04`, never by
+//   `reset`). A latched `fault` halts stepping until `reset`.
+// - Packing / valid ranges: `SYS_CLOCK_HZ` >= 1000 (elaboration-guarded; default 0 requires
+//   override) and `WDOG_MS` >= 1 (elaboration-guarded). Register map (`reg_sel`):
+//     - `1'b0` (cmd/status) write: 8'h01 = target+1 (sat +127), 8'h02 = target-1 (sat -128),
+//       8'h03 = target=0, 8'h04 = clear `reverted` (other values ignored).
+//     - `1'b1` (target/offset) write: signed 8-bit `target` (-128..+127).
+//     - `1'b1` (target/offset) read:  signed 8-bit current `offset`.
+//     - `1'b0` (cmd/status) read:     `{4'hA, fault, reverted, busy, armed}`.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 /* verilator lint_off PROCASSINIT */
@@ -11,7 +38,7 @@ module pc9821_sdram_phase_ctl #(
     input  wire        clk,
     input  wire        reset,
     input  wire        cs,
-    input  wire [15:0] addr,
+    input  wire        reg_sel,
     input  wire        wr,
     input  wire  [7:0] din,
     output wire  [7:0] dout,
@@ -20,12 +47,47 @@ module pc9821_sdram_phase_ctl #(
     input  wire        step_ack_async,
     input  wire        fault_async
 );
-  localparam integer TICK_DIV = (SYS_CLOCK_HZ + 999) / 1000;
-  localparam integer TICK_W = $clog2(TICK_DIV + 1);
-  localparam integer MS_W = $clog2(WDOG_MS + 1);
+  generate
+    if (SYS_CLOCK_HZ < 1000) begin : g_bad_sysclk
+      pc9821_sdram_phase_ctl_requires_sys_clock_hz_ge_1000 bad_sysclk ();
+    end
+    if (WDOG_MS < 1) begin : g_bad_wdog_ms
+      pc9821_sdram_phase_ctl_requires_wdog_ms_ge_1 bad_wdog_ms ();
+    end
+  endgenerate
 
-  wire cmd_wr = cs && wr && (addr == 16'h5FF0);
-  wire tgt_wr = cs && wr && (addr == 16'h5FF2);
+  localparam integer SYS_CLK_SAFE = (SYS_CLOCK_HZ >= 1000) ? SYS_CLOCK_HZ : 1000;
+  localparam integer WDOG_SAFE    = (WDOG_MS >= 1) ? WDOG_MS : 1;
+
+  function automatic [63:0] tick_gcd(input [63:0] a, input [63:0] b);
+    reg [63:0] x, y, t;
+    begin
+      x = a;
+      y = b;
+      while (y != 64'd0) begin
+        t = y;
+        y = x % y;
+        x = t;
+      end
+      tick_gcd = x;
+    end
+  endfunction
+
+  localparam [63:0]  TICK_HZ_64  = 64'd1000;
+  localparam [63:0]  SYS_CLK_64  = {32'd0, SYS_CLK_SAFE[31:0]};
+  localparam [63:0]  TICK_GCD    = tick_gcd(TICK_HZ_64, SYS_CLK_64);
+  localparam [63:0]  TICK_INC_64 = TICK_HZ_64 / TICK_GCD;
+  localparam [63:0]  TICK_MOD_64 = SYS_CLK_64 / TICK_GCD;
+  localparam integer TICK_W      = ($clog2(TICK_MOD_64 + 64'd1) < 1) ? 1 : $clog2(TICK_MOD_64 + 64'd1);
+  localparam [63:0]  TICK_TH_64  = TICK_MOD_64 - TICK_INC_64;
+  localparam [63:0]  TICK_ADJ_64 = TICK_INC_64 - TICK_MOD_64;
+  localparam [TICK_W-1:0] TICK_INC = TICK_INC_64[TICK_W-1:0];
+  localparam [TICK_W-1:0] TICK_TH  = TICK_TH_64[TICK_W-1:0];
+  localparam [TICK_W-1:0] TICK_ADJ = TICK_ADJ_64[TICK_W-1:0];
+  localparam integer MS_W = ($clog2(WDOG_SAFE + 1) < 1) ? 1 : $clog2(WDOG_SAFE + 1);
+
+  wire cmd_wr = cs && wr && !reg_sel;
+  wire tgt_wr = cs && wr && reg_sel;
   wire any_wr = cmd_wr || tgt_wr;
 
   reg [1:0] ack_sync = 2'b00;
@@ -53,7 +115,8 @@ module pc9821_sdram_phase_ctl #(
     if (ack_edge) begin
       ack_seen <= ack_sync[1];
       pending <= 1'b0;
-      offset <= step_up_q ? offset + 8'sd1 : offset - 8'sd1;
+      if (!fault_sync[1])
+        offset <= step_up_q ? offset + 8'sd1 : offset - 8'sd1;
     end else if (want_step) begin
       step_up_q <= target > offset;
       step_req_q <= ~step_req_q;
@@ -64,17 +127,17 @@ module pc9821_sdram_phase_ctl #(
   wire armed = (offset != 8'sd0) || (target != 8'sd0);
   reg [TICK_W-1:0] tick = '0;
   reg [MS_W-1:0]   ms = '0;
-  wire tick_wrap = (tick == TICK_W'(TICK_DIV - 1));
-  wire wdog_fire = armed && !any_wr && tick_wrap && (ms == MS_W'(WDOG_MS - 1));
+  wire tick_wrap = (tick >= TICK_TH);
+  wire wdog_fire = armed && !any_wr && tick_wrap && (ms == MS_W'(WDOG_SAFE - 1));
   always @(posedge clk) begin
     if (any_wr || !armed || wdog_fire) begin
       tick <= '0;
       ms <= '0;
     end else if (tick_wrap) begin
-      tick <= '0;
+      tick <= tick + TICK_ADJ;
       ms <= ms + 1'b1;
     end else begin
-      tick <= tick + 1'b1;
+      tick <= tick + TICK_INC;
     end
   end
 
@@ -102,7 +165,7 @@ module pc9821_sdram_phase_ctl #(
   end
 
   wire busy = pending || (offset != target);
-  assign dout = (addr == 16'h5FF2) ? offset : {4'hA, fault, reverted, busy, armed};
+  assign dout = reg_sel ? offset : {4'hA, fault, reverted, busy, armed};
 
   // synthesis translate_off
   always @(posedge clk) begin

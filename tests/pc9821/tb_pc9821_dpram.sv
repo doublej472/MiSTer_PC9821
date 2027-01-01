@@ -101,6 +101,17 @@ module tb_pc9821_dpram;
       errors = errors + 1;
     end
 
+    // Port B write with en_b == 0 must still write and update q_b (write-through overrides en_b).
+    @(negedge clk_b);
+    address_b = 6'd22; data_b = 8'h3C; en_b = 1'b0; wren_b = 1'b1;
+    @(posedge clk_b); #1;
+    if (q_b !== 8'h3C) begin
+      $display("FAIL port B wren_b with en_b=0 write-through: q_b=%02x, expected 3C", q_b);
+      errors = errors + 1;
+    end
+    @(negedge clk_b); wren_b = 1'b0;
+    rd_b(6'd22, 8'h3C, "port B write with en_b=0 committed to RAM");
+
   // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_DPRAM: PASS");

@@ -60,7 +60,7 @@ module tb_pc9821_line_doubler;
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n), .pixel_ce(pix_ce),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
       .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
@@ -141,7 +141,7 @@ module tb_pc9821_line_doubler;
   wire [7:0] o_r, o_g, o_b;
   wire       o_hs, o_vs, o_de, o_ce, o_dbl;
   pc9821_line_doubler dbl (
-      .clk(clk_sys), .en(dbl_en), .ce(pix_ce), .ce2(ce2),
+      .clk(clk_sys), .rst(1'b0), .en(dbl_en), .ce(pix_ce), .ce2(ce2),
       .r_in(lfsr[23:16]), .g_in(lfsr[15:8]), .b_in(lfsr[7:0]),
       .hs_in(hs_out), .vs_in(vs_out), .de_in(de_out),
       .r_out(o_r), .g_out(o_g), .b_out(o_b), .hs_out(o_hs), .vs_out(o_vs), .de_out(o_de),

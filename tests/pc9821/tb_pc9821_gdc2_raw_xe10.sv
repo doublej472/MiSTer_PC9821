@@ -28,6 +28,11 @@ module tb_pc9821_gdc2_raw_xe10;
   wire [15:0] egc_leng_v   = 16'hFFFF;
   wire        egc_shift_we_v = 1'b0;
 
+  reg  [1:0]  win_plane = 0;
+  reg  [14:0] win_offset = 0;
+  reg  [31:0] cpu_din = 0;
+  reg  [3:0]  cpu_be = 0;
+  reg         cpu_valid = 0, cpu_write = 0;
   wire [31:0] cpu_dout;
   wire [31:0] cpu_line_word;
   wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid;
@@ -45,7 +50,6 @@ module tb_pc9821_gdc2_raw_xe10;
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
-      .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),
       .vline(10'd0), .vtotal(10'd0), .m_vbp(6'd25), .display_page(1'b0),
       .stat_blank(1'b0), .stat_vsync(1'b0),
       .egc_mem_gate(1'b0), .grcg_cg_gate(grcg_expand),
@@ -62,9 +66,9 @@ module tb_pc9821_gdc2_raw_xe10;
   pc9821_gvram_dut dut (
       .clk(clk_sys), .reset(!rst_n_sys),
       .access_page(1'b0),
-      .win_plane(2'd0), .win_offset(15'd0),
-      .cpu_din(32'd0), .cpu_be(4'd0), .cpu_line_read(1'b0),
-      .cpu_valid(1'b0), .cpu_write(1'b0),
+      .win_plane(win_plane), .win_offset(win_offset),
+      .cpu_din(cpu_din), .cpu_be(cpu_be), .cpu_line_read(1'b0),
+      .cpu_valid(cpu_valid), .cpu_write(cpu_write),
       .cpu_dout(cpu_dout), .cpu_line_word(cpu_line_word),
       .cpu_ready(cpu_ready), .cpu_resp_valid(cpu_resp_valid),
       .cpu_line_word_valid(cpu_line_word_valid),
@@ -123,24 +127,78 @@ module tb_pc9821_gdc2_raw_xe10;
   function automatic [1:0] lane_of(input [1:0] gdc_plane);
     lane_of = gdc_plane - 2'd1;
   endfunction
-  task automatic mem_wr(input [1:0] lane, input [13:0] w, input [15:0] v);
+
+  reg        dirty_map [0:65535];
+  reg [15:0] dirty_list [0:65535];
+  integer    dirty_n = 0;
+
+  task automatic mark_dirty(input [1:0] lane, input [13:0] w);
+    reg [15:0] idx;
     begin
-      case (lane)
-        2'd0: begin dut.u_gmem.mem0[{1'b0, w, 1'b0}] = v[7:0]; dut.u_gmem.mem0[{1'b0, w, 1'b1}] = v[15:8]; end
-        2'd1: begin dut.u_gmem.mem1[{1'b0, w, 1'b0}] = v[7:0]; dut.u_gmem.mem1[{1'b0, w, 1'b1}] = v[15:8]; end
-        2'd2: begin dut.u_gmem.mem2[{1'b0, w, 1'b0}] = v[7:0]; dut.u_gmem.mem2[{1'b0, w, 1'b1}] = v[15:8]; end
-        default: begin dut.u_gmem.mem3[{1'b0, w, 1'b0}] = v[7:0]; dut.u_gmem.mem3[{1'b0, w, 1'b1}] = v[15:8]; end
-      endcase
+      idx = {lane, w};
+      if (!dirty_map[idx]) begin
+        dirty_map[idx] = 1'b1;
+        dirty_list[dirty_n] = idx;
+        dirty_n = dirty_n + 1;
+      end
     end
   endtask
-  function automatic [15:0] mem_rd(input [1:0] lane, input [13:0] w);
-    case (lane)
-      2'd0: mem_rd = {dut.u_gmem.mem0[{1'b0, w, 1'b1}], dut.u_gmem.mem0[{1'b0, w, 1'b0}]};
-      2'd1: mem_rd = {dut.u_gmem.mem1[{1'b0, w, 1'b1}], dut.u_gmem.mem1[{1'b0, w, 1'b0}]};
-      2'd2: mem_rd = {dut.u_gmem.mem2[{1'b0, w, 1'b1}], dut.u_gmem.mem2[{1'b0, w, 1'b0}]};
-      default: mem_rd = {dut.u_gmem.mem3[{1'b0, w, 1'b1}], dut.u_gmem.mem3[{1'b0, w, 1'b0}]};
-    endcase
-  endfunction
+
+  always @(posedge clk_sys) begin
+    if (rst_n_sys && gdc_mem_valid && gdc_mem_ready && gdc_mem_write) begin
+      if (gdc_mem_route_grcg || gdc_mem_route_egc) begin
+        mark_dirty(2'd0, gdc_mem_offset[14:1]);
+        mark_dirty(2'd1, gdc_mem_offset[14:1]);
+        mark_dirty(2'd2, gdc_mem_offset[14:1]);
+        mark_dirty(2'd3, gdc_mem_offset[14:1]);
+      end else begin
+        mark_dirty(gdc_mem_plane, gdc_mem_offset[14:1]);
+      end
+    end
+  end
+
+  task automatic grcg_wr(input [7:0] a, input [7:0] d);
+    begin
+      @(negedge clk_sys); grcg_addr = a; grcg_din = d; grcg_we = 1'b1;
+      @(negedge clk_sys); grcg_we = 1'b0;
+      @(negedge clk_sys);
+    end
+  endtask
+
+  task automatic cpu_wr_dword(input [1:0] plane, input [14:0] off, input [31:0] data);
+    begin
+      @(negedge clk_sys);
+      win_plane = plane; win_offset = {off[14:2], 2'b00};
+      cpu_be = 4'hF; cpu_din = data; cpu_write = 1'b1; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys); cpu_valid = 1'b0; cpu_write = 1'b0;
+    end
+  endtask
+
+  task automatic mem_wr(input [1:0] lane, input [13:0] w, input [15:0] v);
+    begin
+      @(negedge clk_sys);
+      win_plane = lane; win_offset = {w[13:1], 2'b00};
+      cpu_be = w[0] ? 4'b1100 : 4'b0011;
+      cpu_din = w[0] ? {v, 16'h0000} : {16'h0000, v};
+      cpu_write = 1'b1; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys); cpu_valid = 1'b0; cpu_write = 1'b0;
+    end
+  endtask
+
+  task automatic mem_rd(input [1:0] lane, input [13:0] w, output [15:0] v);
+    begin
+      @(negedge clk_sys);
+      win_plane = lane; win_offset = {w[13:1], 2'b00};
+      cpu_be = w[0] ? 4'b1100 : 4'b0011;
+      cpu_din = 32'd0; cpu_write = 1'b0; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys); cpu_valid = 1'b0;
+      while (!cpu_resp_valid) @(negedge clk_sys);
+      v = w[0] ? cpu_dout[31:16] : cpu_dout[15:0];
+    end
+  endtask
 
   task automatic wait_idle(output integer polls);
     reg [7:0] st;
@@ -178,11 +236,22 @@ module tb_pc9821_gdc2_raw_xe10;
     rst_n_sys = 1;
     repeat (4) @(negedge clk_sys);
 
+    grcg_wr(8'h7C, 8'h80);
+    grcg_wr(8'h7E, 8'h00); grcg_wr(8'h7E, 8'h00);
+    grcg_wr(8'h7E, 8'h00); grcg_wr(8'h7E, 8'h00);
+    for (w = 0; w < 8192; w = w + 1) cpu_wr_dword(2'd0, {w[12:0], 2'b00}, 32'd0);
+    grcg_wr(8'h7C, 8'h00);
+    for (k = 0; k < 65536; k = k + 1) dirty_map[k] = 1'b0;
+    dirty_n = 0;
+
     // ==== CHECKS ====
     for (r = 0; r < GR_N; r = r + 1) begin
       gdc_reset;
-      for (l = 0; l < 4; l = l + 1)
-        for (w = 0; w < 16384; w = w + 1) mem_wr(l[1:0], w[13:0], 16'h0000);
+      for (k = 0; k < dirty_n; k = k + 1) begin
+        mem_wr(dirty_list[k][15:14], dirty_list[k][13:0], 16'h0000);
+        dirty_map[dirty_list[k]] = 1'b0;
+      end
+      dirty_n = 0;
       for (w = 0; w < 16384; w = w + 1) exp[w] = 16'h0000;
       for (k = 0; k < GR_EN[r]; k = k + 1) begin
         e = GR_E[GR_EOFF[r] + k];
@@ -206,7 +275,7 @@ module tb_pc9821_gdc2_raw_xe10;
         gdc_reset;
         checks = checks + 1;
         for (w = GR_LO[r]; w < GR_HI[r]; w = w + 1) begin
-          got = mem_rd(2'd1, w[13:0]);
+          mem_rd(2'd1, w[13:0], got);
           if ((got & ~exp[w]) != 16'h0000) begin
             if (bad < 4) $display("MISMATCH %0s: word %04x got %04x, not in the machine's %04x",
                                   id_str(GR_ID[r]), w, got, exp[w]);
@@ -231,7 +300,7 @@ module tb_pc9821_gdc2_raw_xe10;
         end
         checks = checks + 1;
         for (w = GR_LO[r]; w < GR_HI[r]; w = w + 1) begin
-          got = mem_rd(2'd1, w[13:0]);
+          mem_rd(2'd1, w[13:0], got);
           if (got !== exp[w]) begin
             if (bad < 4) $display("MISMATCH %0s: word %04x got %04x machine %04x", id_str(GR_ID[r]), w, got, exp[w]);
             bad = bad + 1;
@@ -249,5 +318,10 @@ module tb_pc9821_gdc2_raw_xe10;
     end else begin
       $fatal(1, "TB_PC9821_GDC2_RAW_XE10: FAIL (%0d errors over %0d checks)", errors, checks);
     end
+  end
+
+  initial begin
+    #500_000_000;
+    $fatal(1, "TB_PC9821_GDC2_RAW_XE10: TIMEOUT");
   end
 endmodule

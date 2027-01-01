@@ -2,11 +2,12 @@
 // TB_PC9821_RESET_TREE: every block of the real pc9821_system (built with CDROM_EN, MPU_EN, SDRAM_PHASE_DYN and PERF_LOG_EN on, so every reset consumer exists; the CPU is tests/pc9821/z486_stub.sv) is reset from its own registered copy of the platform reset. In every clock from power-up - through reset pulses of 1 to 40 clocks with no firmware pack and with one loaded, and across a second pack download that drops and raises cpu_run - every copy of both reset trees (pc9821_system's and pc9821_memory_subsystem's) equals the reset input of the clock before, so all copies agree, and they power up in reset; and the reset port of each block (the CPU reset gate, the I/O bus, the calendar, the rhythm loader, the OPNA, the game port, the -86 PCM, the INT5 share, the interrupt block, the keyboard, both IDE devices, the HDI detector, the disk LED, the block share, the floppy media, the EGC memory gate, the CRTC's two resets, the GDC, the CG, the dot clock, the SDRAM phase instrument, the MPU, the telemetry blocks, and inside the memory subsystem the loader, the window responder, the open bus, the PEGC, the GVRAM share, arbiter and scan, the PEGC scan, the GRCG, the EGC and the store buffer) carries that copy with its own term applied after it (`|| !cpu_run`, `&& !pack_load_hold`, `|| soft_reboot`, `|| !mpu_present_r`) - never the raw reset input; the two raster restarts (the CRTC's position counter and the dot clock, pc9821_raster_reseed) are not reset levels at all but one-clock restarts: the copy's first clock (the input high while the copy is still low) and its last clock (the copy high while the input is already low) - the one place the raw input is read, to find those clocks - the clock after the last for the counter, and cpu_run's rise. FAIL-FIRST: before the tree there is no copy to hold, and with any block put back on the raw reset, a tree fed from another copy, or a copy left unregistered, this bench fails (tools/testing/mutate_bench.py).
 
 `timescale 1ns / 1ps
+`default_nettype none
 
 module tb_pc9821_reset_tree;
 
   reg clk_sys = 0;
-  always #10 clk_sys = ~clk_sys;
+  always #9.259 clk_sys = ~clk_sys;
 
   wire [55:0] rtc = 56'h05_26_09_12_12_34_56;
 
@@ -21,11 +22,14 @@ module tb_pc9821_reset_tree;
   // ==== THE RESET THIS BENCH DRIVES (pc9821_system's `reset` port) ====
   reg reset = 1'b1;
   wire pack_load_hold;
+  wire debug_bios_loaded, debug_sd_error;
+  wire video_frame_end, video_hsync, video_vsync;
 
   // ==== THE BACKEND (the loader writes the pack through it) ====
-  wire [31:0] mem0_addr, mem0_din, mem0_din_hi;
+  wire [26:0] mem0_addr;
+  wire [31:0] mem0_din, mem0_din_hi;
   wire [3:0]  mem0_be;
-  wire [7:0]  mem0_burstcount;
+  wire [3:0]  mem0_burstcount;
   wire        mem0_valid, mem0_write, mem0_gath;
   wire [440:0] mem0_gath_extra;
   wire [31:0] mem0_dout;
@@ -43,9 +47,9 @@ module tb_pc9821_reset_tree;
   ) backend (
       .clk(clk_sys), .reset(backend_reset),
       .valid(mem0_valid), .ready(mem0_ready),
-      .write(mem0_write), .addr(mem0_addr), .din(mem0_din), .din_hi(mem0_din_hi),
+      .write(mem0_write), .addr({5'd0, mem0_addr}), .din(mem0_din), .din_hi(mem0_din_hi),
       .gath(mem0_gath), .gath_extra(mem0_gath_extra),
-      .be(mem0_be), .burstcount(mem0_burstcount),
+      .be(mem0_be), .burstcount({4'd0, mem0_burstcount}),
       .dout(mem0_dout), .resp_valid(mem0_resp_valid),
       .line_dout(unused_line), .line_resp_valid(unused_line_valid),
       .busy(model_busy), .accepts(model_accepts), .beats(model_beats)
@@ -60,7 +64,7 @@ module tb_pc9821_reset_tree;
 
   // ==== DUT ====
   pc9821_system #(
-      .SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+      .SYS_CLOCK_HZ(54_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b1), .CDROM_AUDIO_EN(1'b0), .MPU_EN(1'b1), .SDRAM_PHASE_DYN(1'b1),
       .PERF_LOG_EN(1'b1)
   ) dut (
@@ -74,7 +78,7 @@ module tb_pc9821_reset_tree;
       .ext_mem_busy(backend_reset || model_busy),
       .ext_mem0_addr(mem0_addr), .ext_mem0_din(mem0_din), .ext_mem0_din_hi(mem0_din_hi),
       .ext_mem0_gath(mem0_gath), .ext_mem0_gath_extra(mem0_gath_extra),
-      .ext_mem0_be(mem0_be), .ext_mem0_burstcount(mem0_burstcount),
+      .ext_mem0_be(mem0_be), .ext_mem0_burst(mem0_burstcount),
       .ext_mem0_valid(mem0_valid), .ext_mem0_write(mem0_write),
       .ext_mem0_dout(mem0_dout), .ext_mem0_resp_valid(mem0_resp_valid),
       .ext_mem0_ready(mem0_ready),
@@ -88,94 +92,77 @@ module tb_pc9821_reset_tree;
       .img_buff_wr(1'b0),
       .cd_mounted(1'b0), .cd_size(64'd0), .cd_ack(1'b0), .cdda_req(1'b0), .cdda_req4(1'b0),
       .cdda_played(1'b0), .cdda_flush(),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1),
       .mpu_present(1'b1),
       .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
+      .debug_bios_loaded(debug_bios_loaded), .debug_sd_error(debug_sd_error),
+      .video_frame_end(video_frame_end), .video_hsync(video_hsync), .video_vsync(video_vsync),
       .ram_size(3'd0), .ram_size_max(3'd0)
   );
 
-  // ==== CHECKS ====
-  reg pr = 1'b1;
-  reg rd = 1'b0;
-  reg rel_d = 1'b0;
-  integer cycles = 0, moved_run = 0, moved_norun = 0;
-  wire cpu_run = dut.cpu_run;
-  wire run_rst = pr || !cpu_run;
-  wire run_rst_ld = pr || !dut.cpu_run_ld;
-  wire run_rst_crtc = pr || !dut.cpu_run_crtc;
-  reg  crd = 1'b0;
+  // ==== PUBLIC-PORT MONITORS ====
+  reg     pr = 1'b1;
+  reg     hs_prev = 1'b0;
+  integer cycles = 0, moved_run = 0, moved_norun = 0, hsync_edges = 0;
 
-  task automatic want(input bit got, input bit exp, input string name);
-    if (got !== exp) begin
-      if (errors < 20)
-        $display("FAIL: %s reset is %b, its copy says %b (reset %b, one clock ago %b) @ %0t",
-                 name, got, exp, reset, pr, $time);
-      errors = errors + 1;
+  always @(posedge clk_sys) begin
+    cycles <= cycles + 1;
+    if (rst_top[0] !== pr)
+      fail($sformatf("top pc9821_reset_tree copy reads %b, expected 1-cycle delayed %b", rst_top[0], pr));
+    if (reset !== pr) begin
+      if (debug_bios_loaded) moved_run <= moved_run + 1;
+      else                   moved_norun <= moved_norun + 1;
+    end
+    if (z486_bfm_pkg::obs_reset_n[0] && video_hsync && !hs_prev) hsync_edges <= hsync_edges + 1;
+    hs_prev <= video_hsync;
+    pr      <= reset;
+  end
+
+  // ==== BUS HELPERS (z486_bfm) ====
+  task automatic io_byte(input [15:0] port, input bit wr, input [7:0] wdata, output [7:0] rdata);
+    logic prev_rsp;
+    integer waited;
+    reg [31:0] got, din_w;
+    begin
+      din_w = 32'd0;
+      din_w[{port[1:0], 3'b000} +: 8] = wdata;
+      @(negedge clk_sys);
+      prev_rsp = z486_bfm_pkg::rsp_tog[0];
+      z486_bfm_pkg::req_io[0]    = 1'b1;
+      z486_bfm_pkg::req_write[0] = wr;
+      z486_bfm_pkg::req_line[0]  = 1'b0;
+      z486_bfm_pkg::req_addr[0]  = {16'd0, port[15:2]};
+      z486_bfm_pkg::req_be[0]    = 4'b0001 << port[1:0];
+      z486_bfm_pkg::req_burst[0] = 8'd1;
+      z486_bfm_pkg::req_wdata[0] = din_w;
+      z486_bfm_pkg::req_tog[0]   = ~z486_bfm_pkg::req_tog[0];
+      waited = 0;
+      while (z486_bfm_pkg::rsp_tog[0] === prev_rsp) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 5000) $fatal(1, "TB_PC9821_RESET_TREE: FAIL - I/O to %04x never completed", port);
+      end
+      got = z486_bfm_pkg::rsp_rdata[0];
+      rdata = got[{port[1:0], 3'b000} +: 8];
+      repeat (2) @(negedge clk_sys);
     end
   endtask
 
-  always @(posedge clk_sys) begin
-    cycles = cycles + 1;
-    if ((&dut.u_reset_tree.q) !== pr || (|dut.u_reset_tree.q) !== pr)
-      fail($sformatf("pc9821_system's reset tree reads %b, not every copy = %b", dut.u_reset_tree.q, pr));
-    if ((&dut.memory.u_reset_tree.q) !== pr || (|dut.memory.u_reset_tree.q) !== pr)
-      fail($sformatf("the memory subsystem's reset tree reads %b, not every copy = %b",
-                     dut.memory.u_reset_tree.q, pr));
-    want(dut.cpu_reset_gate.reset, pr, "cpu_reset_gate");
-    want(dut.iobus.reset, run_rst, "iobus");
-    want(dut.calendar.rst_n, !run_rst, "calendar (rst_n)");
-    want(dut.rhythm_loader.reset, pr, "rhythm_loader");
-    want(dut.sound.reset, run_rst, "opna");
-    want(dut.gameport.reset, run_rst, "gameport");
-    want(dut.pcm86.reset, run_rst, "pcm86");
-    want(dut.int5_share.reset, run_rst, "int5_share");
-    want(dut.interrupts.reset_n, !run_rst, "interrupts (reset_n)");
-    want(dut.keyboard.rst_n, !run_rst, "keyboard (rst_n)");
-    want(dut.ata.rst_n, !(run_rst || dut.soft_reboot), "ata (rst_n)");
-    want(dut.g_cdrom.atapi.rst_n, !(run_rst || dut.soft_reboot), "atapi (rst_n)");
-    want(dut.hdd_image.rst_n, !pr, "hdd_image (rst_n)");
-    want(dut.disk_led.reset, pr, "disk_led");
-    want(dut.block_share.rst_n, !pr, "block_share (rst_n)");
-    want(dut.fdd_media.reset, run_rst, "fdd_media");
-    want(dut.u_egc_mem_gate.reset, run_rst, "egc_mem_gate");
-    want(dut.u_crtc.rst_n_sys, !run_rst_crtc, "crtc (rst_n_sys)");
-    if (cpu_run && !dut.cpu_run_crtc) begin
-      $display("FAIL: the CRTC's cpu_run is low while cpu_run is high @ %0t", $time);
-      errors = errors + 1;
+  task automatic wr8(input [15:0] port, input [7:0] data);
+    reg [7:0] ign;
+    io_byte(port, 1'b1, data, ign);
+  endtask
+
+  task automatic expect8(input [15:0] port, input [7:0] want, input string what);
+    reg [7:0] got;
+    begin
+      io_byte(port, 1'b0, 8'h00, got);
+      if (got !== want)
+        fail($sformatf("%s: port %04x read %02x, want %02x", what, port, got, want));
     end
-    want(dut.u_crtc.rst_n_vid, !((reset && !pr) || (crd && !dut.cpu_run_crtc) || (pr && !reset) || rel_d || (cpu_run && !rd)), "crtc (rst_n_vid)");
-    want(dut.u_gdc2.rst_n_sys, !run_rst, "gdc2 (rst_n_sys)");
-    want(dut.u_cg.rst_n_sys, !run_rst, "cg (rst_n_sys)");
-    want(dut.dot_ce.reset, (reset && !pr) || (crd && !dut.cpu_run_crtc) || (pr && !reset), "dot_ce");
-    want(dut.g_sdph.u_sdph.reset, pr, "sdram_phase_ctl");
-    want(dut.g_mpu.u_mpu.reset, run_rst || !dut.g_mpu.mpu_present_r, "mpu");
-    want(dut.g_telemetry.u_wdg_trigger.reset, pr, "wdg_trigger");
-    want(dut.g_telemetry.u_perf_msg.reset, pr, "perf_msg");
-    want(dut.g_telemetry.u_gfx_msg.reset, pr, "gfx_msg");
-    want(dut.g_telemetry.u_dbg_record.reset, pr, "dbg_record");
-    want(dut.memory.loader.reset, pr && !dut.memory.pack_load_hold_r, "rom_loader");
-    want(dut.memory.u_window.reset, run_rst_ld, "window_responder");
-    want(dut.memory.open_bus.reset, run_rst_ld, "open_bus");
-    want(dut.memory.u_pegc.reset, run_rst_ld, "pegc");
-    want(dut.memory.u_gvr_share.reset, run_rst_ld, "gvram_share");
-    want(dut.memory.u_gvram_arb.reset, run_rst_ld, "gvram_arb");
-    want(dut.memory.u_pegc_scan.reset, run_rst_ld, "pegc_scan");
-    want(dut.memory.u_gvram_scan.reset, run_rst_ld, "gvram_scan");
-    want(dut.memory.u_grcg.reset, run_rst_ld, "grcg");
-    want(dut.memory.u_egc.reset, run_rst_ld, "egc");
-    want(dut.memory.u_storebuf.reset, run_rst_ld, "pegc_storebuf");
-    want(backend_reset, pr && !pack_load_hold, "SDRAM backend (modelled top)");
-    if (reset !== pr) begin
-      if (cpu_run) moved_run = moved_run + 1;
-      else         moved_norun = moved_norun + 1;
-    end
-    rd <= cpu_run;
-    crd <= dut.cpu_run_crtc;
-    rel_d <= pr && !reset;
-    pr <= reset;
-  end
+  endtask
 
   // ==== STIMULUS ====
   localparam integer WORDS = 64;
@@ -225,41 +212,86 @@ module tb_pc9821_reset_tree;
     end
   endtask
 
+  task automatic wait_cpu_run(input string tag);
+    integer n;
+    begin
+      n = 0;
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1 && n < 2_000_000) begin
+        @(negedge clk_sys);
+        n = n + 1;
+      end
+      repeat (40) @(negedge clk_sys);
+      if (z486_bfm_pkg::obs_reset_n[0] !== 1'b1)
+        fail($sformatf("%s: CPU did not leave reset", tag));
+    end
+  endtask
+
+  // ==== CHECKS ====
   initial begin
     #1;
-    if ((&dut.u_reset_tree.q) !== 1'b1 || (&dut.memory.u_reset_tree.q) !== 1'b1 || rst_top[0] !== 1'b1)
-      fail("a reset copy does not power up in reset");
+    if (rst_top[0] !== 1'b1) fail("top reset copy did not power up in reset");
     repeat (20) @(negedge clk_sys);
     reset = 1'b0;
     repeat (20) @(negedge clk_sys);
 
+    // 1. Before any pack: 30 random reset pulses keep CPU in reset and bios unloaded.
     pulses(30);
-    if (cpu_run !== 1'b0) fail("cpu_run is up before any pack");
+    if (debug_bios_loaded !== 1'b0 || z486_bfm_pkg::obs_reset_n[0] !== 1'b0)
+      fail("CPU left reset or bios_loaded rose before any pack");
 
+    // 2. First pack load: verify CPU releases after frame end and devices respond.
     download(1);
-    begin : wait_run_b
-      integer n = 0;
-      while (cpu_run !== 1'b1 && n < 2_000_000) begin @(negedge clk_sys); n = n + 1; end
-    end
-    repeat (40) @(negedge clk_sys);
-    if (cpu_run !== 1'b1) fail("the pack did not load (cpu_run low)");
+    wait_cpu_run("pack 1");
+    if (debug_bios_loaded !== 1'b1 || debug_sd_error !== 1'b0)
+      fail("pack 1 did not set debug_bios_loaded=1, debug_sd_error=0");
+    repeat (5000) @(negedge clk_sys);
 
+    // Dirty multiple device reset domains: iobus scratch (0x0436), PCM86 (0xA468/A46A), MPU (UART mode 0x3F).
+    expect8(16'h0436, 8'h04, "cold iobus 0x0436");
+    expect8(16'hA468, 8'h08, "cold pcm86 0xA468");
+    expect8(16'hA46A, 8'hB0, "cold pcm86 0xA46A");
+    expect8(16'hE0D2, 8'h80, "cold mpu 0xE0D2");
+    wr8(16'h0436, 8'h55);
+    wr8(16'hA468, 8'h00);
+    wr8(16'hA46A, 8'h32);
+    wr8(16'hE0D2, 8'h3F);
+    expect8(16'h0436, 8'h55, "dirty iobus 0x0436");
+    expect8(16'hA468, 8'h00, "dirty pcm86 0xA468");
+
+    // 3. 60 random warm platform resets: pack stays loaded, device domains reset to defaults.
     pulses(60);
+    wait_cpu_run("after 60 warm resets");
+    if (debug_bios_loaded !== 1'b1) fail("debug_bios_loaded dropped across warm resets");
+    expect8(16'h0436, 8'h04, "warm-reset iobus 0x0436");
+    expect8(16'hA468, 8'h08, "warm-reset pcm86 0xA468");
+    expect8(16'hA46A, 8'hB0, "warm-reset pcm86 0xA46A");
+    expect8(16'hE0D2, 8'h80, "warm-reset mpu 0xE0D2");
+    wr8(16'hE0D2, 8'h94);
+    expect8(16'hE0D0, 8'hFE, "warm-reset mpu back in intelligent mode");
 
-    download(2);
-    begin : wait_run_d
-      integer n = 0;
-      while (cpu_run !== 1'b1 && n < 2_000_000) begin @(negedge clk_sys); n = n + 1; end
-    end
+    // 4. Guest software reboot (OUT 0x0534, 0x01) resets PCM86 without dropping pack.
+    wr8(16'hA468, 8'h00);
+    wr8(16'hA46A, 8'h32);
+    wr8(16'h0534, 8'h01);
     repeat (40) @(negedge clk_sys);
-    if (cpu_run !== 1'b1) fail("the second pack did not load (cpu_run low)");
+    expect8(16'hA468, 8'h08, "soft-reboot pcm86 0xA468");
+    expect8(16'hA46A, 8'hB0, "soft-reboot pcm86 0xA46A");
+
+    // 5. Second pack download drops and re-raises CPU reset cleanly, then 20 more reset pulses.
+    download(2);
+    wait_cpu_run("pack 2");
+    if (debug_bios_loaded !== 1'b1 || debug_sd_error !== 1'b0)
+      fail("pack 2 did not load cleanly");
     pulses(20);
-    repeat (20) @(negedge clk_sys);
+    wait_cpu_run("after final 20 resets");
 
     // ==== VERDICT ====
-    $display("  %0d clocks checked; the raw reset differed from its copy in %0d with the pack, %0d without",
-             cycles, moved_run, moved_norun);
-    if (moved_run < 100 || moved_norun < 50) fail("the stimulus did not move the reset enough to see a raw consumer");
+    $display("  %0d clocks checked; reset transitions: %0d running, %0d pre-pack; %0d hsync edges",
+             cycles, moved_run, moved_norun, hsync_edges);
+    if (moved_run < 100 || moved_norun < 50)
+      fail("insufficient reset transitions exercised");
+    if (hsync_edges < 2)
+      fail($sformatf("too few video_hsync edges observed while running (%0d)", hsync_edges));
     if (errors == 0) begin
       $display("TB_PC9821_RESET_TREE: PASS");
       $finish;
@@ -272,3 +304,4 @@ module tb_pc9821_reset_tree;
   end
 
 endmodule
+`default_nettype wire

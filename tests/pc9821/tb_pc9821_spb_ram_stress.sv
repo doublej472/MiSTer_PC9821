@@ -43,7 +43,7 @@ module spb_stress_unit #(
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(1'b1), .spb(1'b1),
@@ -57,17 +57,19 @@ module spb_stress_unit #(
   );
 
   wire        sd_valid, sd_ready, sd_write, sd_resp;
-  wire [31:0] sd_addr, sd_din, sd_dout;
+  wire [15:0] sd_word_addr;
+  wire [31:0] sd_addr = {BUF_BASE[31:18], sd_word_addr, 2'b00};
+  wire [31:0] sd_din, sd_dout;
   wire  [3:0] sd_be;
-  wire  [7:0] sd_burst;
+  wire  [7:0] sd_burst = 8'd1;
   pc9821_adpcmb_ram ram (
-    .clk(clk), .reset(reset), .buf_base(BUF_BASE),
+    .clk(clk), .reset(reset),
     .ram_addr(ram_addr), .ram_oe(ram_oe), .ram_wr(ram_wr), .ram_wdata(ram_wdata),
     .ram_din(ram_rdata), .ram_rdy(ram_rdy), .wr_room(ram_wr_room),
     .s_cur(ram_s_cur), .s_nxt(ram_s_nxt), .ready_next(ram_ready_next), .ready_start(ram_ready_start),
-    .sdram_valid(sd_valid), .sdram_ready(sd_ready), .sdram_write(sd_write),
-    .sdram_addr(sd_addr), .sdram_din(sd_din), .sdram_dout(sd_dout),
-    .sdram_resp_valid(sd_resp), .sdram_be(sd_be), .sdram_burstcount(sd_burst)
+    .mem_valid(sd_valid), .mem_ready(sd_ready), .mem_write(sd_write),
+    .mem_word_addr(sd_word_addr), .mem_din(sd_din), .mem_dout(sd_dout),
+    .mem_resp_valid(sd_resp), .mem_be(sd_be)
   );
 
   // ==== the other requesters, at their worst shapes ====
@@ -126,18 +128,17 @@ module spb_stress_unit #(
   wire [15:0] dq; wire [12:0] sa; wire [1:0] ba, dqm;
   wire nwe, nras, ncas, ncs, cke;
   /* verilator lint_off PINCONNECTEMPTY */
-  split_sdram_backend #(.SYS_CLOCK_HZ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
-    .clk(clk), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
-    .mem0_valid(v0), .mem0_ready(r0), .mem0_write(w0), .mem0_addr(a0), .mem0_din(32'hA5A5_5A5A),
+  sdram_backend #(.SYS_CLOCK_HZ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
+    .clk(clk), .reset(reset), .warm_reset(1'b0), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
+    .mem0_valid(v0), .mem0_ready(r0), .mem0_write(w0), .mem0_addr(a0[26:0]), .mem0_din(32'hA5A5_5A5A),
     .mem0_din_hi(32'h0F0F_F0F0), .mem0_gath(g0), .mem0_gath_extra(g0 ? gx_row : 441'd0), .mem0_dout(),
-    .mem0_resp_valid(), .mem0_be(be0), .mem0_burstcount(b0),
-    .mem1_valid(v1), .mem1_ready(r1), .mem1_write(1'b0), .mem1_addr(a1), .mem1_din(32'd0),
-    .mem1_dout(), .mem1_resp_valid(), .mem1_be(4'hF), .mem1_burstcount(8'd8),
-    .mem2_valid(sd_valid), .mem2_ready(sd_ready), .mem2_write(sd_write), .mem2_addr(sd_addr),
+    .mem0_resp_valid(), .mem0_be(be0), .mem0_burst(b0[3:0]),
+    .mem1_valid(v1), .mem1_ready(r1), .mem1_addr(a1[26:0]),
+    .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd8),
+    .mem2_valid(sd_valid), .mem2_ready(sd_ready), .mem2_write(sd_write), .mem2_addr(sd_addr[26:0]),
     .mem2_din(sd_din), .mem2_dout(sd_dout), .mem2_resp_valid(sd_resp), .mem2_be(sd_be),
-    .mem2_burstcount(sd_burst),
-    .mem3_valid(v3), .mem3_ready(r3), .mem3_write(1'b0), .mem3_addr(a3), .mem3_din(32'd0),
-    .mem3_dout(), .mem3_resp_valid(), .mem3_be(4'hF), .mem3_burstcount(b3),
+    .mem3_valid(v3), .mem3_ready(r3), .mem3_addr(a3[26:0]),
+    .mem3_dout(), .mem3_resp_valid(), .mem3_burst(b3[3:0]),
     .sdram_dq(dq), .sdram_a(sa), .sdram_ba(ba), .sdram_dqm(dqm),
     .sdram_nwe(nwe), .sdram_nras(nras), .sdram_ncas(ncas), .sdram_ncs(ncs), .sdram_cke(cke));
   /* verilator lint_on PINCONNECTEMPTY */
@@ -239,8 +240,10 @@ module spb_stress_unit #(
   integer    ref_cyc [0:262143];     // the cycle of the chip's last write to each byte
   integer    wb_cyc = 0;             // the cycle a write-back request was presented
   reg        sdv_q = 1'b0;
-  wire [2:0] fsm   = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.state;
   reg        wr_q = 1'b0, oe_q = 1'b0;
+  reg [17:0] oe_addr_q = 18'd0;
+  reg        oe_rdy_q = 1'b0;
+  reg  [7:0] oe_rdata_q = 8'd0;
   integer    fill_t = 0, fill_cnt = 0;
   reg        fill_on = 1'b0;
   // Slack: from a fill's completion to the chip's first strobe of that word.
@@ -260,6 +263,11 @@ module spb_stress_unit #(
   always @(posedge clk) begin
     cyc <= cyc + 1;
     wr_q <= ram_wr; oe_q <= ram_oe;
+    if (ram_oe) begin
+      oe_addr_q  <= ram_addr;
+      oe_rdy_q   <= ram_rdy;
+      oe_rdata_q <= ram_rdata;
+    end
     if (ram_wr && !wr_q) begin ref_mem[ram_addr] <= ram_wdata; ref_cyc[ram_addr] <= cyc; end
     sdv_q <= sd_valid;
     if (sd_valid && !sdv_q) wb_cyc <= cyc;
@@ -277,12 +285,13 @@ module spb_stress_unit #(
     if (oe_q && ram_oe && !ram_rdy && (oe_run >= 3)) fail("a read strobe went three clk without its byte");
     oe_run <= ram_oe ? oe_run + 1 : 0;
     if (ram_oe && !oe_q) begin rd_seen <= rd_seen + 1; rd_last <= ram_addr; end
-    if (dut.cen && (fsm == 3'd3) && ram_oe) begin
+    // On the public ram_oe falling edge (outside reset), check the byte presented when the chip latched it.
+    if (!reset && oe_q && !ram_oe) begin
       reads <= reads + 1;
-      if (!ram_rdy) fail("the chip ended a read cycle with the byte not ready");
-      if ((ADV || ref_mem[ram_addr] !== 8'hxx) && ram_rdata !== ref_mem[ram_addr]) begin
-        $display("  [%0d MHz] stale byte: %05x took %02x, RAM %02x", SYS_HZ / 1_000_000, ram_addr,
-                 ram_rdata, ref_mem[ram_addr]);
+      if (!oe_rdy_q) fail("the chip ended a read cycle with the byte not ready");
+      if ((ADV || ref_mem[oe_addr_q] !== 8'hxx) && oe_rdata_q !== ref_mem[oe_addr_q]) begin
+        $display("  [%0d MHz] stale byte: %05x took %02x, RAM %02x", SYS_HZ / 1_000_000, oe_addr_q,
+                 oe_rdata_q, ref_mem[oe_addr_q]);
         fail("the chip took a byte the RAM did not hold");
       end
     end
@@ -299,14 +308,12 @@ module spb_stress_unit #(
     if (load && ram_oe && !oe_q && (ram_addr[17:2] == last_fill_tag) && (cyc - last_fill_at < slack_min)) begin
       slack_min <= cyc - last_fill_at;
     end
-    // The longest a guest 0x108 read waited for the RAM alone (every other condition of its
-    // presentation met), and the longest a control write waited for ready_start.
-    if (dut.rr_pend && dut.wrq_empty && (dut.dr_state == 2'd0) && !dut.dr_fire && dut.mem_quiet &&
-        !ram_ready_next) begin
+    // Public telemetry: longest guest read hold (io_rd_hold) and longest !ram_ready_start window.
+    if (io_rd_hold) begin
       hr_run <= hr_run + 1;
       if (hr_run + 1 > hold_rd) hold_rd <= hr_run + 1;
     end else hr_run <= 0;
-    if (dut.dr_fire && dut.dr_ctl && !ram_ready_start) begin
+    if (load && !ram_ready_start) begin
       hc_run <= hc_run + 1;
       if (hc_run + 1 > hold_ctl) hold_ctl <= hc_run + 1;
     end else hc_run <= 0;

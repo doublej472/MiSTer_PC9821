@@ -20,7 +20,8 @@ module tb_pc9821_calendar;
   integer     errors = 0;
 
   // ==== DUT ====
-  pc9821_calendar #(.SYS_CLOCK_HZ(50_000_000)) dut (
+  localparam integer HZ = 1_024_000;
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
       .clk(clk), .rst_n(rst_n),
       .rtc_bcd(rtc_bcd), .rtc_load(rtc_load),
       .cmd_we(cmd_we), .cmd_din(cmd_din),
@@ -222,26 +223,23 @@ module tb_pc9821_calendar;
         d !== 8'h12 || mw !== 8'h95 || y !== 8'h26)
       fail("plain 48-bit form misread");
 
-    cal_mode(8'hEF);
-    rtc_bcd[7:0] = 8'h59;
-    @(negedge clk); rtc_load = 1; @(negedge clk); rtc_load = 0;
-    @(negedge clk);
-    dut.hz_wrap_r = 1'b1;
-    repeat (2) @(posedge clk);
-    if (dut.c_min !== 8'h35) fail("seconds roll-over did not carry into minutes");
-
     cal_tick(8'h82);
     if (tick_dout !== 8'h82) fail("0x128 read did not report rate 2 (off)");
-    repeat (200) @(posedge clk);
-    if (irq !== 1'b0) fail("IRQ15 asserted while the tick is off");
+    repeat (HZ / 16 + 100) @(posedge clk);
+    if (irq !== 1'b0) fail("IRQ15 changed while the tick is off");
+    if (tick_dout !== 8'h82) fail("0x128 tick flag set while the tick is off");
     cal_tick(8'h81);
     if (tick_dout !== 8'h81) fail("0x128 read did not report rate 1");
-    @(negedge clk);
-    dut.tick_div = 23'd781_248;
-    dut.tick_step_r = 1'b0;
-    dut.tick_ph  = 2'd1;
-    repeat (2) @(posedge clk);
-    @(negedge clk);
+    begin : wait_tick
+      integer waited;
+      waited = 0;
+      while (tick_dout[4] !== 1'b1 && waited < (HZ / 16 + 100)) begin
+        @(posedge clk);
+        #1;
+        waited = waited + 1;
+      end
+      if (tick_dout[4] !== 1'b1) fail("the 32 Hz tick did not fire within 1/16 s");
+    end
     // The tick sets the tick flag, bit 4 (the Xe10 reads 0x91 with a tick unread,
     // docs/probes/XE10T-XE10-AUDIT.TXT CAL128 `v=91`), and IRQ15 rises at the end of the tick's short low
     // pulse (docs/probes/KIT2-XE10-AUDIT2.TXT:27-41, 1-2 ARTIC ticks low); reading 0x128 clears the flag (0x81
@@ -250,11 +248,21 @@ module tb_pc9821_calendar;
     if (tick_dout !== 8'h91) fail("0x128 did not report the tick flag (0x91) with a tick unread");
     repeat (300) @(posedge clk);
     if (irq !== 1'b1) fail("the tick did not raise IRQ15 at its pulse's end");
+    // R97: writing 0x128 must not clear bit 4 (tick flag); only reading 0x128 clears it (docs/dev/calendar.md).
+    cal_tick(8'h81);
+    if (tick_dout !== 8'h91) fail("writing 0x128 cleared the tick flag (expected 0x91 until read)");
     @(negedge clk); tick_rd = 1;
     @(negedge clk); tick_rd = 0;
     repeat (2) @(posedge clk);
     if (irq !== 1'b1) fail("the 0x128 read lowered IRQ15 (the Xe10's line stays high)");
     if (tick_dout !== 8'h81) fail("the 0x128 read did not clear the tick flag (0x81)");
+
+    cal_mode(8'hEF);
+    rtc_bcd[7:0] = 8'h59;
+    @(negedge clk); rtc_load = 1; @(negedge clk); rtc_load = 0;
+    repeat (HZ + 4) @(posedge clk);
+    firmware_read_clock(s, m, h, d, mw, y);
+    if (s !== 8'h00 || m !== 8'h35) fail("seconds roll-over did not carry into minutes");
   // ==== VERDICT ====
 
     if (errors == 0) begin

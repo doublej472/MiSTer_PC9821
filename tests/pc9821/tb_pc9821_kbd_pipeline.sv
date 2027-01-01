@@ -17,6 +17,8 @@ module tb_pc9821_kbd_pipeline;
   wire [7:0] dout;
   wire irq;
   reg [10:0] ps2_key = 0;
+  wire [7:0] dbg_events;
+  wire [7:0] dbg_delivered;
 
   // ==== DUT ====
   pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8)) dut (
@@ -29,7 +31,9 @@ module tb_pc9821_kbd_pipeline;
       .din(din),
       .dout(dout),
       .irq(irq),
-      .ps2_key(ps2_key)
+      .ps2_key(ps2_key),
+      .dbg_events(dbg_events),
+      .dbg_delivered(dbg_delivered)
   );
 
   integer errors = 0;
@@ -108,10 +112,24 @@ module tb_pc9821_kbd_pipeline;
   endtask
 
   task expect_silent(input [8*60-1:0] who);
+    integer k;
+    reg [7:0] st;
     begin
-      repeat (8) @(posedge clk);
-      if (irq || (dut.fifo_cnt !== 5'd0)) begin
-        $display("FAIL: %0s queued a byte (irq=%b fifo=%0d)", who, irq, dut.fifo_cnt);
+      for (k = 0; k < 16; k = k + 1) begin
+        @(posedge clk);
+        if (irq) begin
+          $display("FAIL: %0s queued a byte (irq=%b)", who, irq);
+          errors = errors + 1;
+        end
+      end
+      @(negedge clk);
+      a0 = 1; cs = 1; rd = 1;
+      #1 st = dout;
+      @(posedge clk);
+      @(negedge clk);
+      cs = 0; rd = 0;
+      if (st[1]) begin
+        $display("FAIL: %0s left RXRDY set (status=%02x)", who, st);
         errors = errors + 1;
       end
     end
@@ -129,25 +147,28 @@ module tb_pc9821_kbd_pipeline;
     write_port(1'b1, 8'h05);
 
     @(negedge clk);
+    a0      = 0;
     toggle  = ~toggle;
     ps2_key = {toggle, 1'b1, 1'b0, 8'h1C};
     @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd0 || irq) begin
-      fail("depth clk 1: the event already reached the FIFO (want stage 1 only)");
+    if (dbg_events !== 8'd0 || dbg_delivered !== 8'd0 || irq) begin
+      fail("depth clk 1: the event already reached stage 3 (want stage 1 only)");
     end
     @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd0 || irq) begin
-      fail("depth clk 2: the event already reached the FIFO (want the table's read, not the decision)");
+    if (dbg_events !== 8'd0 || dbg_delivered !== 8'd0 || irq) begin
+      fail("depth clk 2: the event already reached stage 3 (want the table's read, not the decision)");
     end
     @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd1) begin
-      $display("FAIL: depth clk 3: the enqueue is not there (fifo_cnt=%0d)", dut.fifo_cnt);
+    if (dbg_events !== 8'd1) begin
+      $display("FAIL: depth clk 3: the enqueue is not there (dbg_events=%0d)", dbg_events);
       errors = errors + 1;
     end
-    if (irq) fail("depth clk 3: the deliver is on the enqueue's own clk (want one clk later)");
+    if (dbg_delivered !== 8'd0 || irq)
+      fail("depth clk 3: the deliver is on the enqueue's own clk (want one clk later)");
     @(posedge clk); #1;
-    if (dut.rx_latch !== 8'h1D || !irq) begin
-      $display("FAIL: depth clk 4: rx_latch=%02x irq=%b, want 1D/1 (the deliver)", dut.rx_latch, irq);
+    if (dout !== 8'h1D || !irq || dbg_delivered !== 8'd1) begin
+      $display("FAIL: depth clk 4: dout=%02x irq=%b del=%0d, want 1D/1/1 (the deliver)",
+               dout, irq, dbg_delivered);
       errors = errors + 1;
     end
     read_byte(8'h1D);
@@ -172,11 +193,6 @@ module tb_pc9821_kbd_pipeline;
     send_key_next(1'b0, 1'b0, 8'h16);
     send_key_next(1'b0, 1'b0, 8'h1E);
     @(posedge clk); @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd13) begin
-      $display("FAIL: stream: %0d bytes queued, want 13 (16 events - the delivered first - the two dropped duplicates)",
-               dut.fifo_cnt);
-      errors = errors + 1;
-    end
     read_byte(8'h11);
     read_byte(8'h1D);
     read_byte(8'h12);
@@ -191,6 +207,7 @@ module tb_pc9821_kbd_pipeline;
     read_byte(8'h80);
     read_byte(8'h81);
     read_byte(8'h82);
+    expect_silent("after the 14-byte burst (2 dropped duplicates)");
     $display("KBD_PIPE: the make/break stream is one byte per event, in order");
 
     send_key(1'b1, 1'b0, 8'h58);

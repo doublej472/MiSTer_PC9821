@@ -54,7 +54,6 @@ module tb_pc9821_gdc2_grcg_off;
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
-      .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),
       .vline(10'd0), .vtotal(10'd0), .m_vbp(6'd25), .display_page(1'b0),
       .stat_blank(1'b0), .stat_vsync(1'b0),
       .egc_mem_gate(egc_mem_gate_b), .grcg_cg_gate(grcg_expand),
@@ -206,8 +205,9 @@ module tb_pc9821_gdc2_grcg_off;
   task automatic gdc_wait_idle;
     begin
       @(negedge clk_sys);
-      while ((dut_gdc2.d_state !== 3'd0) || (dut_gdc2.pend_valid !== 1'b0) ||
-             (dut_gdc2.cf_cnt !== 5'd0) || (dut_gdc2.cf_pop_v !== 1'b0))
+      io_addr = 8'hA0;
+      @(negedge clk_sys);
+      while (io_dout[3] || !io_dout[2])
         @(negedge clk_sys);
       repeat (4) @(negedge clk_sys);
     end
@@ -218,8 +218,9 @@ module tb_pc9821_gdc2_grcg_off;
     begin
       n = 0;
       @(negedge clk_sys);
-      while (((dut_gdc2.d_state !== 3'd0) || (dut_gdc2.pend_valid !== 1'b0) || (dut_gdc2.fig_pend !== 1'b0) ||
-              (dut_gdc2.cf_cnt !== 5'd0) || (dut_gdc2.cf_pop_v !== 1'b0)) && (n < 200000)) begin
+      io_addr = 8'hA0;
+      @(negedge clk_sys);
+      while ((io_dout[3] || !io_dout[2]) && (n < 200000)) begin
         @(negedge clk_sys);
         n = n + 1;
       end
@@ -266,7 +267,8 @@ module tb_pc9821_gdc2_grcg_off;
       end
       grcg_wr(8'h7C, 8'h00);
       checks = checks + 1;
-      if ((dut_gdc2.d_state === 3'd0) || (dut_gdc2.d_left == 16'd0))
+      io_addr = 8'hA0; #1;
+      if (!io_dout[3])
         fail("the GRCG-off write did not land mid-walk (vacuous case)");
       wait_idle_bounded(name);
       split = -1;
@@ -352,7 +354,7 @@ module tb_pc9821_gdc2_grcg_off;
         // No capture backs this check: the Xe10 read DRAWING clear during a running GCHRD (GCH_D104US
         // st=0C after two idle waits, 14 of 28 words on R and G, docs/probes/XAUTO2-XE10-GDCRUN.TXT:268,
         // :272-275); it holds the core's steady DRAWING bit.
-        if (((io_dout & 8'h0C) === 8'h04) && (dut_gdc2.d_state !== 3'd0)) begin
+        if (((io_dout & 8'h0C) === 8'h04) && gdc_mem_valid) begin
           $display("MISMATCH %0s: the status reads idle while the engine draws @ %0t", what, $time);
           errors = errors + 1;
         end
@@ -402,6 +404,12 @@ module tb_pc9821_gdc2_grcg_off;
       gidle(t, {name, " wait 2"});
       gidle(t, {name, " wait 3"});
       if (idle) status_at(t + 639.0, 1'b1, {name, " st"});
+      else begin : wait_gch_start
+        integer p;
+        p = 0;
+        @(negedge clk_sys); io_addr = 8'hA0;
+        while (!io_dout[3] && p < 400) begin @(negedge clk_sys); p = p + 1; end
+      end
       wait_idle_bounded(name);
       for (k = 0; k < GCH_N; k = k + 1) begin
         cpu_rd_word(2'd0, gch_off[k], w);
@@ -464,7 +472,8 @@ module tb_pc9821_gdc2_grcg_off;
       gdc_write2(8'h22, 8'hFF, 8'hFF);
       grcg_wr(8'h7C, 8'h00);
       checks = checks + 1;
-      if ((dut_gdc2.d_state === 3'd0) || (dut_gdc2.d_left == 16'd0))
+      io_addr = 8'hA0; #1;
+      if (!io_dout[3])
         fail("WDAT CLEAR GRCG-off write did not land mid-walk (vacuous case)");
       wait_idle_bounded("WDAT CLEAR, GRCG off mid-walk");
       split = -1;

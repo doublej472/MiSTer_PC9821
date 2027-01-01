@@ -83,6 +83,7 @@ module grcg_present_probe #(
   reg        egc_shift_we = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_start, dbg_walk_cycle, dbg_grcg_store, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .reset(reset),
@@ -108,24 +109,24 @@ module grcg_present_probe #(
       .scan_line_base(15'd0), .gfx_odd_line(1'b0),
       .line_rd_addr(7'd0), .line_rd_sel(1'b0),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
-      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(),
-      .dbg_egc_txn(), .dbg_egc_unit(), .dbg_grcg_store(),
-      .dbg_gr_owned(), .dbg_eg_owned(), .dbg_access_page(), .dbg_scan_page_q());
+      .dbg_gfx_stats(), .dbg_walk_start(dbg_walk_start), .dbg_walk_cycle(dbg_walk_cycle),
+      .dbg_egc_txn(), .dbg_egc_unit(), .dbg_grcg_store(dbg_grcg_store),
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned), .dbg_access_page(), .dbg_scan_page_q());
 
   integer cyc = 0;
   always @(posedge clk) cyc <= cyc + 1;
 
-  // The capture-to-array distance of the latest GRCG store: the clk_sys of the GRCG's capture and
-  // of the first enabled array access after it.
+  // The capture-to-walk distance of the latest GRCG store: the clk_sys of dbg_grcg_store and
+  // of the first walk start (dbg_walk_start) after it.
   integer cap_cyc = -1, first_acc = -1;
   reg     armed = 1'b0;
   always @(posedge clk) begin
-    if (dut.u_grcg.store_accept) begin
+    if (dbg_grcg_store) begin
       cap_cyc <= cyc;
       armed   <= 1'b1;
-      if (dut.gma_en) begin first_acc <= cyc; armed <= 1'b0; end
+      if (dbg_walk_start) begin first_acc <= cyc; armed <= 1'b0; end
       else first_acc <= -1;
-    end else if (armed && dut.gma_en) begin
+    end else if (armed && dbg_walk_start) begin
       first_acc <= cyc;
       armed     <= 1'b0;
     end
@@ -163,10 +164,9 @@ module grcg_present_probe #(
   task automatic drain;
     begin
       drop_req;
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0) || dut.u_arb.hold_busy)
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle)
         @(posedge clk);
-      repeat (2) @(posedge clk);
+      repeat (32) @(posedge clk);
     end
   endtask
 

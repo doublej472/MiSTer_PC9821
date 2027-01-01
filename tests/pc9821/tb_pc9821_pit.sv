@@ -89,6 +89,8 @@ module tb_pc9821_pit;
   endtask
 
   // Per channel: source clocks from the count load to the first OUT edge, then between edges.
+  // `fast` has SYS_CLOCK_HZ = 2 * INPUT_CLOCK_HZ, so it steps exactly 1 source clock per 2 clk cycles.
+  reg     fast_half = 0;
   integer ftick = 0;
   integer f_last [0:2];
   integer f_edges [0:2];
@@ -96,15 +98,29 @@ module tb_pc9821_pit;
   reg [2:0] f_prev = 0;
   integer m, c;
   always @(posedge clk) begin
-    if (fast.pit_tick) ftick <= ftick + 1;
-    f_prev <= f_out;
-    for (m = 0; m < 3; m = m + 1) begin
-      if (f_out[m] !== f_prev[m]) begin
-        if (f_edges[m] < 4) f_width[m][f_edges[m]] <= ftick - f_last[m];
-        f_edges[m] <= f_edges[m] + 1;
-        f_last[m]  <= ftick;
+    if (!rst_n) begin
+      fast_half <= 1'b0;
+      ftick     <= 0;
+      f_prev    <= 3'b000;
+    end else begin
+      fast_half <= ~fast_half;
+      if (fast_half) ftick <= ftick + 1;
+      f_prev <= f_out;
+      for (m = 0; m < 3; m = m + 1) begin
+        if (f_out[m] !== f_prev[m]) begin
+          if (f_edges[m] < 4) f_width[m][f_edges[m]] <= ftick - f_last[m];
+          f_edges[m] <= f_edges[m] + 1;
+          f_last[m]  <= ftick;
+        end
       end
     end
+  end
+
+  // Track dut's source clock via channel 2 programmed to mode 3, divisor 2 (toggles out2 every source tick).
+  reg out2_prev = 1'b0;
+  always @(posedge clk) begin
+    if (!rst_n) out2_prev <= 1'b0;
+    else        out2_prev <= out2;
   end
 
   task f_wait(input integer n);
@@ -177,10 +193,16 @@ module tb_pc9821_pit;
     @(negedge clk);
     rst_n = 1;
 
+    // Program channel 2 to mode 3, divisor 2 so out2 toggles on every source tick.
+    write_pit(2'd3, 8'hB6);
+    write_pit(2'd2, 8'h02);
+    write_pit(2'd2, 8'h00);
+
     ticks = 0;
     for (cycles = 0; cycles < 100000; cycles = cycles + 1) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (ticks < SRC_LO || ticks > SRC_LO + 1) begin
       $display("FAIL: PIT source ticks=%0d in 100000 clocks at %0d Hz, want %0d/%0d", ticks, CLK_HZ, SRC_LO, SRC_LO + 1);
@@ -193,7 +215,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (!out0 && ticks <= 65537) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (!out0 || ticks < 65535 || ticks > 65537) begin
       $display("FAIL: zero divisor terminal count ticks=%0d out0=%b", ticks, out0);
@@ -209,7 +232,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (!out0 && ticks <= 4) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (!out0 || ticks < 2 || ticks > 4) begin
       $display("FAIL: mode-0 rearm ticks=%0d out0=%b", ticks, out0);
@@ -222,7 +246,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (out0 && ticks <= 6) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (out0 || ticks != 4) begin
       $display("FAIL: mode-2 terminal pulse ticks=%0d out0=%b", ticks, out0);
@@ -231,7 +256,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (!out0 && ticks <= 2) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (!out0 || ticks != 1) begin
       $display("FAIL: mode-2 low width ticks=%0d out0=%b", ticks, out0);
@@ -244,7 +270,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (out0 && ticks <= 4) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (out0 || ticks != 2) begin
       $display("FAIL: mode-3 high half ticks=%0d out0=%b", ticks, out0);
@@ -253,7 +280,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (!out0 && ticks <= 4) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (!out0 || ticks != 2) begin
       $display("FAIL: mode-3 low half ticks=%0d out0=%b", ticks, out0);
@@ -266,7 +294,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (out0 && ticks <= 5) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (out0 || ticks != 3) begin
       $display("FAIL: mode-3 odd divisor high half ticks=%0d out0=%b", ticks, out0);
@@ -275,7 +304,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (!out0 && ticks <= 4) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     if (!out0 || ticks != 2) begin
       $display("FAIL: mode-3 odd divisor low half ticks=%0d out0=%b", ticks, out0);
@@ -283,8 +313,31 @@ module tb_pc9821_pit;
     end
 
     write_pit(2'd3, 8'hC0);
-    if (dut.reload[0] !== 16'h0002 || !dut.m3_odd[0] || dut.mode[0] !== 3'd3) begin
-      $display("FAIL: read-back command disturbed channel 0");
+    // Verify via public read-back status and subsequent 3/2 odd mode-3 wave that 0xC0 did not disturb ch0.
+    write_pit(2'd3, 8'hE2);
+    read_pit(2'd0, st);
+    if (st[6:0] !== 7'h36) begin
+      $display("FAIL: read-back command disturbed channel 0 status (%02x)", st);
+      errors = errors + 1;
+    end
+    ticks = 0;
+    while (out0 && ticks <= 5) begin
+      @(posedge clk);
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
+    end
+    if (out0 || ticks != 3) begin
+      $display("FAIL: read-back command disturbed channel 0 odd high half (ticks=%0d out0=%b)", ticks, out0);
+      errors = errors + 1;
+    end
+    ticks = 0;
+    while (!out0 && ticks <= 4) begin
+      @(posedge clk);
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
+    end
+    if (!out0 || ticks != 2) begin
+      $display("FAIL: read-back command disturbed channel 0 odd low half (ticks=%0d out0=%b)", ticks, out0);
       errors = errors + 1;
     end
 
@@ -305,7 +358,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (ticks < 2) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     read_pit(2'd0, lo);
     read_pit(2'd0, hi);
@@ -333,7 +387,8 @@ module tb_pc9821_pit;
       ticks = 0;
       while (ticks < 1) begin
         @(posedge clk);
-        if (dut.pit_tick) ticks = ticks + 1;
+        #1;
+        if (out2 !== out2_prev) ticks = ticks + 1;
       end
       write_pit(2'd3, 8'h00);
       read_pit(2'd0, lo);
@@ -375,12 +430,14 @@ module tb_pc9821_pit;
     ticks = 0;
     while (!out0 && ticks <= 8) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     ticks = 0;
     while (ticks < 2) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     write_pit(2'd3, 8'h00);
     read_pit(2'd0, lo);
@@ -389,7 +446,8 @@ module tb_pc9821_pit;
     ticks = 0;
     while (ticks < 5) begin
       @(posedge clk);
-      if (dut.pit_tick) ticks = ticks + 1;
+      #1;
+      if (out2 !== out2_prev) ticks = ticks + 1;
     end
     write_pit(2'd3, 8'h00);
     read_pit(2'd0, lo);

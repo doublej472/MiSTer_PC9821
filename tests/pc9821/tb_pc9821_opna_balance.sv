@@ -14,18 +14,19 @@ module tb_pc9821_opna_balance;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, irq;
+  wire       io_rd_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   reg  [5:0] joystick = 6'b111111;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(1'b0),
     .joystick(joystick),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
@@ -57,7 +58,7 @@ module tb_pc9821_opna_balance;
       cnt = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) cnt = cnt + 1;
+        if (cen_out) cnt = cnt + 1;
       end
     end
   endtask
@@ -69,7 +70,7 @@ module tb_pc9821_opna_balance;
       vmax = -1_000_000; vmin = 1_000_000; vsum = 0; cnt = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) begin
+        if (cen_out) begin
           cnt  = cnt + 1;
           vsum = vsum + snd_l;
           if (snd_l > vmax) vmax = snd_l;

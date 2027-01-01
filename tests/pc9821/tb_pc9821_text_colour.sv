@@ -24,7 +24,8 @@ module tb_pc9821_text_colour;
   reg cpu_line_read = 0, cpu_valid = 0, cpu_write = 0;
   wire [31:0] cpu_dout;
   wire [31:0] cpu_line_word;
-  wire cpu_ready, cpu_resp_valid, cpu_line_word_valid;
+  wire cpu_ready, cpu_resp_valid, cpu_line_word_valid, cpu_busy;
+  wire [9:0]  o_hdot, o_vline;
   wire [13:0] tram_addr;
   wire [7:0] tram_din;
   wire tram_we;
@@ -75,6 +76,7 @@ module tb_pc9821_text_colour;
       .cpu_line_word(cpu_line_word), .cpu_ready(cpu_ready),
       .cpu_resp_valid(cpu_resp_valid),
       .cpu_line_word_valid(cpu_line_word_valid),
+      .cpu_busy(cpu_busy),
       .dma_route_cg(1'b0), .dma_valid(1'b0), .dma_write(1'b0), .dma_addr(14'd0), .dma_din(8'h00),
       .dma_ready(unused_dma_ready), .dma_resp_valid(unused_dma_resp), .dma_dout(unused_dma_dout),
       .tram_addr(tram_addr), .tram_din(tram_din), .tram_we(tram_we),
@@ -86,7 +88,7 @@ module tb_pc9821_text_colour;
 
   pc9821_gdc_text_dut u_gdc (
       .clk_sys(clk), .rst_n_sys(rst_n),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .pixel_ce(clk_vid_ce),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -107,7 +109,8 @@ module tb_pc9821_text_colour;
       .dbg_col40(dbg_col40), .dbg_disp(dbg_disp),
       .text_opaque(text_opaque), .text_cell(text_cell),
       .text_colour(text_colour),
-      .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
+      .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out),
+      .o_hdot(o_hdot), .o_vline(o_vline)
   );
 
   assign vsync_irq_arm = 1'b0;
@@ -163,7 +166,7 @@ module tb_pc9821_text_colour;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (u_bridge.state != 3'd0) @(negedge clk);
+      while (cpu_busy) @(negedge clk);
     end
   endtask
 
@@ -183,13 +186,13 @@ module tb_pc9821_text_colour;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (u_bridge.state != 3'd0) @(negedge clk);
+      while (cpu_busy) @(negedge clk);
     end
   endtask
 
   task automatic sample_cell0(output [7:0] r, output [7:0] g, output [7:0] b);
     begin
-      wait (u_gdc.u_crtc.hdot == 0 && u_gdc.u_crtc.vline == 0);
+      wait (o_hdot == 0 && o_vline == 0);
       r = 8'h00;
       g = 8'h00;
       b = 8'h00;

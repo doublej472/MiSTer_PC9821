@@ -64,19 +64,19 @@ module tb_pc9821_sdram_warm_reset_rig #(
     valid[p] = 1'b0; wr[p] = 1'b0; addr[p] = 32'd0; din[p] = 32'd0; be[p] = 4'hF; bc[p] = 8'd1;
   end
 
-  split_sdram_backend #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(FREQ), .ADQM(ADQM), .FAST_GRADE(1'b0), .GATHER_K(4), .DQ_IN_DDIO(1'b1), .OUT_DDIO(1'b1)
   ) dut (
       .clk(clk), .reset(cold), .warm_reset(warm), .refresh_allowed(1'b1), .sdram_size(SIZE), .busy(busy),
-      .mem0_valid(valid[0]), .mem0_ready(ready[0]), .mem0_write(wr[0]), .mem0_addr(addr[0]), .mem0_din(din[0]),
+      .mem0_valid(valid[0]), .mem0_ready(ready[0]), .mem0_write(wr[0]), .mem0_addr(addr[0][26:0]), .mem0_din(din[0]),
       .mem0_din_hi(din_hi), .mem0_gath(gath), .mem0_gath_extra(gath_extra), .mem0_dout(dout[0]),
-      .mem0_resp_valid(resp[0]), .mem0_be(be[0]), .mem0_burstcount(bc[0]),
-      .mem1_valid(valid[1]), .mem1_ready(ready[1]), .mem1_write(wr[1]), .mem1_addr(addr[1]), .mem1_din(din[1]),
-      .mem1_dout(dout[1]), .mem1_resp_valid(resp[1]), .mem1_be(be[1]), .mem1_burstcount(bc[1]),
-      .mem2_valid(valid[2]), .mem2_ready(ready[2]), .mem2_write(wr[2]), .mem2_addr(addr[2]), .mem2_din(din[2]),
-      .mem2_dout(dout[2]), .mem2_resp_valid(resp[2]), .mem2_be(be[2]), .mem2_burstcount(bc[2]),
-      .mem3_valid(valid[3]), .mem3_ready(ready[3]), .mem3_write(wr[3]), .mem3_addr(addr[3]), .mem3_din(din[3]),
-      .mem3_dout(dout[3]), .mem3_resp_valid(resp[3]), .mem3_be(be[3]), .mem3_burstcount(bc[3]),
+      .mem0_resp_valid(resp[0]), .mem0_be(be[0]), .mem0_burst(bc[0][3:0]),
+      .mem1_valid(valid[1]), .mem1_ready(ready[1]), .mem1_addr(addr[1][26:0]),
+      .mem1_dout(dout[1]), .mem1_resp_valid(resp[1]), .mem1_burst(bc[1][3:0]),
+      .mem2_valid(valid[2]), .mem2_ready(ready[2]), .mem2_write(wr[2]), .mem2_addr(addr[2][26:0]), .mem2_din(din[2]),
+      .mem2_dout(dout[2]), .mem2_resp_valid(resp[2]), .mem2_be(be[2]),
+      .mem3_valid(valid[3]), .mem3_ready(ready[3]), .mem3_addr(addr[3][26:0]),
+      .mem3_dout(dout[3]), .mem3_resp_valid(resp[3]), .mem3_burst(bc[3][3:0]),
       .sdram_dq(SDRAM_DQ), .sdram_a(SDRAM_A), .sdram_ba(SDRAM_BA), .sdram_dqm(SDRAM_DQM),
       .sdram_nwe(SDRAM_nWE), .sdram_nras(SDRAM_nRAS), .sdram_ncas(SDRAM_nCAS), .sdram_ncs(SDRAM_nCS),
       .sdram_cke(SDRAM_CKE)
@@ -90,8 +90,8 @@ module tb_pc9821_sdram_warm_reset_rig #(
       .Ba(SDRAM_BA), .Addr(SDRAM_A), .Dq(MODULE_DQ)
   );
 
-  wire ctl_oen = dut.memory.ctrl.dq_oen;
-  assign MODULE_DQ = ctl_oen ? 16'hzzzz : dut.memory.ctrl.dq_out;
+  wire        ctl_wr_pin = ({SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} == 3'b100);
+  assign MODULE_DQ = ctl_wr_pin ? SDRAM_DQ : 16'hzzzz;
   wire        module_oe = model.u_chip0.dq_oe | model.u_chip1.dq_oe;
   reg  [15:0] ret_dq = 16'h0000;
   reg         ret_oe = 1'b0;
@@ -105,7 +105,7 @@ module tb_pc9821_sdram_warm_reset_rig #(
     ret_oe = dq_line[0].oe;
     void'(dq_line.pop_front());
   end
-  assign SDRAM_DQ = (ret_oe && ctl_oen) ? ret_dq : 16'hzzzz;
+  assign SDRAM_DQ = (ret_oe && !ctl_wr_pin) ? ret_dq : 16'hzzzz;
 
   // ==== CHECKS ====
   // At the pins.
@@ -138,28 +138,63 @@ module tb_pc9821_sdram_warm_reset_rig #(
     if (pin_cmd == 3'b000) mrs_count[c] = mrs_count[c] + 1;
     if (pin_cmd != 3'b111 && ($realtime - PIN_LEAD_NS - cold_t) > TCK_NS / 2.0 &&
         ($realtime - PIN_LEAD_NS - cold_t) < 200_000.0) hold_bad = hold_bad + 1;
-    if (!ctl_oen && module_oe) dq_clash = dq_clash + 1;
+    if ((ctl_wr_pin && module_oe) || (!ctl_wr_pin && !ret_oe && (SDRAM_DQ !== 16'hzzzz))) dq_clash = dq_clash + 1;
   end
 
-  // The controller states the reset landed in, for coverage only.
-  integer cov [0:15];
-  integer cov_pv = 0, cov_pg = 0, cov_nr = 0, cov_pr = 0;
+  // Pin-level black-box coverage of the SDRAM phases the warm reset landed in.
+  integer cov_idle = 0, cov_act = 0, cov_rd = 0, cov_wr = 0, cov_ref = 0;
+  integer cov_preact = 0, cov_ref_due = 0;
   reg     warm_q = 1'b1;
-  reg     caught_pnd = 1'b0;
-  integer since_release = 0, first_ready = -1;
-  initial for (int s = 0; s < 16; s++) cov[s] = 0;
+  reg [2:0] open_banks [0:1]; // open bank bitmask per chip (4 banks -> bit[bank])
+  reg [3:0] bank_open [0:1];
+  reg       rd_active = 1'b0;
+  reg       wr_active = 1'b0;
+  reg       ref_active = 1'b0;
+  reg       preact_now = 1'b0;
+  integer   since_release = 0, first_ready = -1;
+  initial begin bank_open[0] = 4'b0; bank_open[1] = 4'b0; end
   always @(posedge clk) begin
     warm_q <= warm;
-    // A reset already over when the row it caught opened ahead comes up for its read.
-    if (!warm && caught_pnd && dut.memory.ctrl.pnd_valid && dut.memory.ctrl.state == 4'd2)
-      cov_pr = cov_pr + 1;
-    if (dut.memory.ctrl.state == 4'd2) caught_pnd <= 1'b0;
-    if (warm && !warm_q) begin
-      caught_pnd <= dut.memory.ctrl.pnd_valid || dut.memory.ctrl.pnd_go;
-      cov[dut.memory.ctrl.state] = cov[dut.memory.ctrl.state] + 1;
-      if (dut.memory.ctrl.pnd_valid) cov_pv = cov_pv + 1;
-      if (dut.memory.ctrl.pnd_go)    cov_pg = cov_pg + 1;
-      if (dut.memory.ctrl.need_refresh && dut.memory.ctrl.state != 4'd2) cov_nr = cov_nr + 1;
+    preact_now <= 1'b0;
+    if (cold) begin
+      bank_open[0] <= 4'b0; bank_open[1] <= 4'b0;
+      rd_active <= 1'b0; wr_active <= 1'b0; ref_active <= 1'b0;
+    end else begin
+      case (pin_cmd)
+        3'b011: begin // ACT
+          if (rd_active) preact_now <= 1'b1;
+          bank_open[SDRAM_nCS][SDRAM_BA] <= 1'b1;
+          ref_active <= 1'b0;
+        end
+        3'b101: begin // READ
+          rd_active <= 1'b1; wr_active <= 1'b0; ref_active <= 1'b0;
+          if (SDRAM_A[10]) bank_open[SDRAM_nCS][SDRAM_BA] <= 1'b0;
+        end
+        3'b100: begin // WRITE
+          wr_active <= 1'b1; rd_active <= 1'b0; ref_active <= 1'b0;
+          if (SDRAM_A[10]) bank_open[SDRAM_nCS][SDRAM_BA] <= 1'b0;
+        end
+        3'b010: begin // PRECHARGE
+          if (SDRAM_A[10]) bank_open[SDRAM_nCS] <= 4'b0;
+          else             bank_open[SDRAM_nCS][SDRAM_BA] <= 1'b0;
+        end
+        3'b001: begin // AUTO REFRESH
+          ref_active <= 1'b1; rd_active <= 1'b0; wr_active <= 1'b0;
+          bank_open[SDRAM_nCS] <= 4'b0;
+        end
+        default: begin
+          if (!busy) begin rd_active <= 1'b0; wr_active <= 1'b0; ref_active <= 1'b0; end
+        end
+      endcase
+      if (warm && !warm_q) begin
+        if (!busy) cov_idle = cov_idle + 1;
+        if (pin_cmd == 3'b011 || (bank_open[0] != 4'b0) || (bank_open[1] != 4'b0)) cov_act = cov_act + 1;
+        if (rd_active || pin_cmd == 3'b101) cov_rd = cov_rd + 1;
+        if (wr_active || pin_cmd == 3'b100) cov_wr = cov_wr + 1;
+        if (ref_active || pin_cmd == 3'b001) cov_ref = cov_ref + 1;
+        if (preact_now || (rd_active && pin_cmd == 3'b011)) cov_preact = cov_preact + 1;
+        if (busy && ref_period > 0 && ref_age >= ref_period - 20) cov_ref_due = cov_ref_due + 1;
+      end
     end
   end
 
@@ -276,8 +311,12 @@ module tb_pc9821_sdram_warm_reset_rig #(
               gath_extra[(i-1)*GENT_W +: GENT_W] = {27'(r + 27'(((n % 16) + i * 3) * 4)), ~din[p] + 32'(i), 4'((n * 3 + i) % 16)};
           end
           4: begin
-            bc[p] = (n % 3 == 0) ? 8'd15 : (n % 3 == 1) ? 8'd4 : 8'd1;
-            if (n % 4 == 2) begin bc[p] = 8'd6; addr[p] = 32'(r + ROW_B - 27'd12); end   // split after three dwords
+            if (p == 2) begin
+              bc[p] = 8'd1;
+            end else begin
+              bc[p] = (n % 3 == 0) ? 8'd15 : (n % 3 == 1) ? 8'd4 : 8'd1;
+              if (n % 4 == 2) begin bc[p] = 8'd6; addr[p] = 32'(r + ROW_B - 27'd12); end   // split after three dwords
+            end
           end
           default: ;
         endcase
@@ -333,7 +372,7 @@ module tb_pc9821_sdram_warm_reset_rig #(
         for (int p = 0; p < 4; p++) if (!valid[p]) issue(pat, p);
         tick();
       end
-      for (int i = 0; aim && i < 100 && !dut.memory.ctrl.pnd_go; i++) begin
+      for (int i = 0; aim && i < 100 && !(rd_active && pin_cmd == 3'b011); i++) begin
         for (int p = 0; p < 4; p++) if (!valid[p]) issue(pat, p);
         tick();
       end
@@ -342,7 +381,7 @@ module tb_pc9821_sdram_warm_reset_rig #(
       idle_ports(); gath = 1'b0;
       for (int p = 0; p < 4; p++) expq[p].delete();
       if (held_req) begin
-        valid[1] = 1'b1; wr[1] = 1'b1; addr[1] = 32'(row_at(t % ROWS_USED)); din[1] = 32'hDEAD_0000; be[1] = 4'hF; bc[1] = 8'd1;
+        valid[2] = 1'b1; wr[2] = 1'b1; addr[2] = 32'(row_at(t % ROWS_USED)); din[2] = 32'hDEAD_0000; be[2] = 4'hF; bc[2] = 8'd1;
       end
       repeat (hold) tick();
       warm = 1'b0; in_reset = 1'b0; since_release = 0; first_ready = -1;
@@ -397,15 +436,14 @@ module tb_pc9821_sdram_warm_reset_rig #(
         if (mrs_count[c] != 1) fail($sformatf("chip %0d: %0d power-up sequences, want 1", c, mrs_count[c]));
         $display("NOTE (%0d MHz, size %0d, ADQM %0d) chip %0d: %0d AUTO REFRESH, widest gap %0.1f ns", US, SIZE, ADQM, c, ref_count[c], ref_maxgap[c]);
       end
-      for (int s = 2; s <= 12; s++) begin
-        checks = checks + 1;
-        if (cov[s] == 0 && !(ADQM && (s == 5 || s == 8))) fail($sformatf("no reset landed in controller state %0d", s));
-      end
-      checks = checks + 3;
+      checks = checks + 6;
+      if (cov_idle == 0 || cov_act == 0 || cov_rd == 0 || cov_wr == 0 || cov_ref == 0)
+        fail($sformatf("reset sweep missed SDRAM phases (idle=%0d act=%0d rd=%0d wr=%0d ref=%0d)",
+                       cov_idle, cov_act, cov_rd, cov_wr, cov_ref));
       // At CL3 a row's tRP ends after the read has drained, so the controller never opens one ahead there.
-      if (FREQ < 100_000_000 && (cov_pv == 0 || cov_pg == 0 || cov_pr == 0))
-        fail($sformatf("no reset landed with a row opened ahead (%0d) or opening (%0d), or ended before its read (%0d)", cov_pv, cov_pg, cov_pr));
-      if (cov_nr == 0) fail("no reset landed with a refresh due during an access");
+      if (FREQ < 100_000_000 && cov_preact == 0)
+        fail($sformatf("no reset landed during a pre-ACT while a read was active (%0d)", cov_preact));
+      if (cov_ref_due == 0) fail("no reset landed with a refresh due during an access");
       if (dq_clash != 0) fail($sformatf("controller and module drove DQ together in %0d clocks", dq_clash));
 
       // The clock is lost: the whole power-up sequence again.

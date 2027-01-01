@@ -14,6 +14,7 @@ module tb_pc9821_cpu_reset_gate;
   reg  hps_apply_reset = 1'b0;
   reg  cpu_reset_req = 1'b0;
   reg  mem_busy = 1'b1;
+  reg  cpu_drain_busy = 1'b0;
   wire cpu_reset_n;
 
   pc9821_cpu_reset_gate #(
@@ -22,6 +23,7 @@ module tb_pc9821_cpu_reset_gate;
       .clk(clk), .reset(reset),
       .cpu_run(cpu_run), .hps_apply_reset(hps_apply_reset),
       .cpu_reset_req(cpu_reset_req), .mem_busy(mem_busy),
+      .cpu_drain_busy(cpu_drain_busy),
       .cpu_reset_n(cpu_reset_n)
   );
 
@@ -67,24 +69,18 @@ module tb_pc9821_cpu_reset_gate;
       if (cpu_reset_n !== 1'b0) released = released + 1;
     end
     check_int("cycles released while the SDRAM was busy", released, 0);
-    check_int("sdram_ready while the SDRAM reports busy", dut.sdram_ready, 0);
 
     $display("check 2: the release is synchronous, two clocks after the last term clears");
     mem_busy = 1'b0;
+    // 1 cycle to latch sdram_ready + HOLD cycles to count hold down to 0 + 2 sync stages = HOLD + 3 cycles.
     latency = 0;
-    while (!dut.release_ok && latency < 100) begin
+    while (cpu_reset_n !== 1'b1 && latency < 100) begin
       @(posedge clk);
       latency = latency + 1;
+      if (latency == HOLD + 1) check_int("cpu_reset_n on the release cycle", cpu_reset_n, 0);
+      if (latency == HOLD + 2) check_int("cpu_reset_n one clock after release", cpu_reset_n, 0);
     end
-    if (latency < HOLD) begin
-      $display("FAIL: the release condition came %0d clocks after SDRAM init ended, inside the %0d-clock platform hold",
-               latency, HOLD);
-      errors = errors + 1;
-    end
-    check_int("cpu_reset_n on the release cycle", cpu_reset_n, 0);
-    @(posedge clk);
-    check_int("cpu_reset_n one clock after release", cpu_reset_n, 0);
-    @(posedge clk);
+    check_int("cycles from SDRAM ready to release (1 + hold + 2)", latency, HOLD + 3);
     check_int("cpu_reset_n two clocks after release", cpu_reset_n, 1);
 
     $display("check 3: the warm CPU-reset class re-arms the hold and the CPU comes back");
@@ -122,9 +118,31 @@ module tb_pc9821_cpu_reset_gate;
     end
     check_int("cycles released after a platform reset while the SDRAM initialises", released, 0);
     mem_busy = 1'b0;
-    while (!dut.release_ok) @(posedge clk);
-    repeat (2) @(posedge clk);
+    repeat (HOLD + 2) @(posedge clk);
+    check_int("cpu_reset_n still low before 2-stage release completes", cpu_reset_n, 0);
+    @(posedge clk);
     check_int("the CPU comes out once the SDRAM is ready", cpu_reset_n, 1);
+
+    $display("check 6: cpu_drain_busy holds reset release until clear, without resetting a running CPU");
+    cpu_drain_busy = 1'b1;
+    repeat (4) begin
+      @(posedge clk);
+      if (cpu_reset_n !== 1'b1) errors = errors + 1;
+    end
+    cpu_reset_req = 1'b1;
+    @(posedge clk);
+    cpu_reset_req = 1'b0;
+    released = 0;
+    repeat (HOLD + 8) begin
+      @(posedge clk);
+      if (cpu_reset_n !== 1'b0) released = released + 1;
+    end
+    check_int("cycles released while cpu_drain_busy stayed high", released, 0);
+    cpu_drain_busy = 1'b0;
+    @(posedge clk);
+    check_int("cpu_reset_n one clock after drain cleared", cpu_reset_n, 0);
+    @(posedge clk);
+    check_int("cpu_reset_n two clocks after drain cleared", cpu_reset_n, 1);
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "TB_PC9821_CPU_RESET_GATE: %0d check(s) failed", errors);

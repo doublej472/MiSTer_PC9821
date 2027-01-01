@@ -474,12 +474,14 @@ module tb_pc9821_perf_msg;
     if (pc != pc_prev)
       $fatal(1, "a page coincidence with NO write owner in flight moved PC by %0d", pc - pc_prev);
     idle; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b0;
+    snap = 1'b1; cycle; snap = 1'b0;
     read_field(sp, 13); read_field(ap, 14);
     if (sp !== 32'd0)
       $fatal(1, "SP reads %0d for a scanout page of 0", sp);
     if (ap !== 32'd1)
       $fatal(1, "AP reads %0d for an access page of 1", ap);
     idle; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b1;
+    snap = 1'b1; cycle; snap = 1'b0;
     read_field(sp, 13); read_field(ap, 14);
     if (sp !== 32'd1)
       $fatal(1, "SP reads %0d for a scanout page of 1", sp);
@@ -506,6 +508,8 @@ module tb_pc9821_perf_msg;
     wait_cpu(1'b1, 1'b0);
     cycle; cycle; cycle;
     idle; dbg_walk_cycle = 1'b1;
+    dbg_access_page = 1'b1; dbg_scan_page_q = 1'b0;
+    pf_code = 3'd5; pf_addr = 32'hCAFE_BABE;
     cycle; cycle;
     idle;
     read_rec;

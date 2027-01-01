@@ -43,6 +43,7 @@ module tb_pc9821_gvram_coherence;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_eg_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -61,7 +62,8 @@ module tb_pc9821_gvram_coherence;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_eg_owned(dbg_eg_owned));
 
   reg [7:0] gold [0:262143];
   function integer gi(input integer pg, input integer pl, input integer off);
@@ -91,6 +93,7 @@ module tb_pc9821_gvram_coherence;
   endtask
 
   // ==== STIMULUS ====
+  reg dirty_line [0:4095];
 
   // EGC plane read returns the plane datum: NP2kai mem/memegc.c:1091-1098.
   task automatic op(input pg, input [1:0] plane, input [14:0] off, input [31:0] din,
@@ -115,9 +118,10 @@ module tb_pc9821_gvram_coherence;
         while (!cpu_resp_valid) @(negedge clk);
         #1; dout = cpu_dout;
       end
+      if (wr) dirty_line[{pg, off[14:4]}] = 1'b1;
       @(negedge clk);
       egc_gate = 1'b0;
-      while (dut.u_egc.state != 4'd0) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
       repeat (2) @(posedge clk);
     end
   endtask
@@ -428,27 +432,24 @@ module tb_pc9821_gvram_coherence;
     end
   endtask
 
-  function [7:0] gvmem_byte(input [15:0] w, input [1:0] pl);
-    case (pl)
-      2'd0: gvmem_byte = dut.u_gmem.mem0[w];
-      2'd1: gvmem_byte = dut.u_gmem.mem1[w];
-      2'd2: gvmem_byte = dut.u_gmem.mem2[w];
-      default: gvmem_byte = dut.u_gmem.mem3[w];
-    endcase
-  endfunction
-
   task automatic array_chk(input [8*90-1:0] tag);
-    integer w, pl;
+    integer pg_i, pl_i, line_i;
     begin
-      for (w = 0; w < 65536; w = w + 1)
-        for (pl = 0; pl < 4; pl = pl + 1) begin
-          checks = checks + 1;
-          if (gvmem_byte(w[15:0], pl[1:0]) !== gold[((w) * 4) + pl]) begin
-            $display("FAIL %0s: array word %04x plane %0d = %02x want %02x",
-                     tag, w, pl, gvmem_byte(w[15:0], pl[1:0]), gold[(w * 4) + pl]);
-            errors = errors + 1;
-          end
-        end
+      for (pg_i = 0; pg_i < 2; pg_i = pg_i + 1)
+        for (line_i = 0; line_i < 2048; line_i = line_i + 1)
+          if (dirty_line[{pg_i[0], line_i[10:0]}])
+            for (pl_i = 0; pl_i < 4; pl_i = pl_i + 1)
+              line_read(pg_i, pl_i[1:0], {line_i[10:0], 4'b0000}, tag);
+    end
+  endtask
+
+  task automatic array_chk_full(input [8*90-1:0] tag);
+    integer pg_i, pl_i, off_i;
+    begin
+      for (pg_i = 0; pg_i < 2; pg_i = pg_i + 1)
+        for (pl_i = 0; pl_i < 4; pl_i = pl_i + 1)
+          for (off_i = 0; off_i < 32768; off_i = off_i + 16)
+            line_read(pg_i, pl_i[1:0], off_i[14:0], tag);
     end
   endtask
 
@@ -515,6 +516,7 @@ module tb_pc9821_gvram_coherence;
     repeat (8) @(posedge clk);
 
     for (i = 0; i < 262144; i = i + 1) gold[i] = 8'h00;
+    for (i = 0; i < 4096; i = i + 1) dirty_line[i] = 1'b0;
 
     section("1 read-after-write, same word, both pages, four planes");
     for (pg = 0; pg < 2; pg = pg + 1)
@@ -787,7 +789,7 @@ module tb_pc9821_gvram_coherence;
       fuzz_step;
     section_end("17 interleaved fuzz");
     line_tick;
-    array_chk("17 array after the fuzz");
+    array_chk_full("17 full 256 KiB array after the fuzz");
 
     // ==== VERDICT ====
     $display("TB_PC9821_GVRAM_COHERENCE: %0d coherence check(s), %0d mismatch(es)", checks, errors);
@@ -802,7 +804,7 @@ module tb_pc9821_gvram_coherence;
 
   // ==== VERDICT BOUND ====
   initial begin
-    #40_000_000;
+    #200_000_000;
     $fatal(1, "TB_PC9821_GVRAM_COHERENCE: FAIL (timed out)");
   end
 

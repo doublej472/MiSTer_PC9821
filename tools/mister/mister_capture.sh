@@ -26,13 +26,15 @@ if [ -n "$MISTER_PASS" ]; then export SSHPASS="$MISTER_PASS"; SSHPASS_CMD=(sshpa
 TTY_DEV="${MISTER_TTY:-/dev/ttyS1}"
 CARD_TMP="${MISTER_TMP:-/tmp}"
 SHOT_DIR="${MISTER_SHOT_DIR:-/media/fat/screenshots/PC9821}"
+LOCK_FILE="${MISTER_LOCK_FILE:-/tmp/zreg.lock}"
+MISTER_CMD="${MISTER_CMD:-/dev/MiSTer_cmd}"
 LOCAL="${MISTER_CAPTURE_LOCAL:-}"
 OUT_DIR="${DBGLOG_DIR:-$REPO/.build/dbglog}"
 
-# The script that runs ON THE CARD (BusyBox sh): `sh -s -- ACTION TAG TTY TMPDIR`.
+# The script that runs ON THE CARD (BusyBox sh): `sh -s -- ACTION TAG TTY TMPDIR LOCKF`.
 remote_body() {
 cat <<'REMOTE'
-act=$1; tag=$2; tty=$3; tmpd=$4
+act=$1; tag=$2; tty=$3; tmpd=$4; lockf=$5
 out=$tmpd/dbg-$tag.bin; pidf=$tmpd/dbg-$tag.pid
 is_tty() { [ -c "$tty" ]; }
 holders() {
@@ -54,8 +56,24 @@ term() {  # TERM, then KILL if it is still there
 }
 case $act in
 start)
+  if [ -d "$lockf" ]; then
+    owner="$(cat "$lockf/owner" 2>/dev/null || echo unknown)"
+    echo "ERROR: $lockf is held ($owner); refusing to disturb an active run"
+    exit 1
+  elif [ -f "$lockf" ]; then
+    lpid=$(sed -n 's/.*pid=\([0-9]*\).*/\1/p' "$lockf" 2>/dev/null | head -1)
+    if [ -n "$lpid" ] && alive "$lpid"; then
+      echo "ERROR: $lockf is held by pid $lpid; refusing to disturb an active run"
+      exit 1
+    fi
+  fi
   for p in $(holders); do
-    if [ "$(comm_of "$p")" = cat ]; then echo "killing stale reader pid $p (cat on $tty)"; term "$p"
+    if [ "$(comm_of "$p")" = cat ]; then
+      dst="$(readlink "/proc/$p/fd/1" 2>/dev/null || true)"
+      case "$dst" in
+        "$tmpd"/dbg-*.bin) echo "killing stale reader pid $p (cat on $tty -> $dst)"; term "$p" ;;
+        *) echo "WARNING: pid $p (cat -> ${dst:-?}) holds $tty and is not our reader: left alone" ;;
+      esac
     else echo "WARNING: pid $p ($(comm_of "$p")) holds $tty and is not a cat: left alone"; fi
   done
   if is_tty; then
@@ -96,13 +114,13 @@ quiet() { grep -viE 'WARNING: (connection|post)|vulnerable|store now|upgraded|op
 run_remote() {
   local act=$1 tag=$2
   if [ -n "$LOCAL" ]; then
-    remote_body | sh -s -- "$act" "$tag" "$TTY_DEV" "$LOCAL" 9>&-
+    remote_body | sh -s -- "$act" "$tag" "$TTY_DEV" "$LOCAL" "$LOCK_FILE" 9>&-
   else
-    remote_body | "${SSH[@]}" sh -s -- "$act" "$tag" "$TTY_DEV" "$CARD_TMP" 2>&1 | quiet
+    remote_body | "${SSH[@]}" sh -s -- "$act" "$tag" "$TTY_DEV" "$CARD_TMP" "$LOCK_FILE" 2>&1 | quiet
   fi
 }
 
-card() { if [ -n "$LOCAL" ]; then sh -c "$1"; else "${SSH[@]}" "$1" 2>&1 | quiet; fi; }
+card() { if [ -n "$LOCAL" ]; then sh -c "$1" </dev/null; else "${SSH[@]}" -n "$1" </dev/null 2>&1 | quiet; fi; }
 
 fetch_file() {  # fetch_file REMOTE LOCAL
   if [ -n "$LOCAL" ]; then cp "$1" "$2"; else "${SSHPASS_CMD[@]}" scp -O -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$HOST:$1" "$2"; fi
@@ -119,42 +137,66 @@ cmd_fetch() {
 
 cmd_decode() {
   local tag=${1:-cap}; shift || true
-  python3 "$REPO/tools/debug/decode_dbglog.py" "$OUT_DIR/$tag.bin" "$@"
+  local docs_root="${PC9821_DOCS:-$REPO/../PC9821_docs}"
+  python3 "$docs_root/tools/debug/decode_dbglog.py" "$OUT_DIR/$tag.bin" "$@"
 }
 
 cmd_shots() {
-  local tag=$1 count=$2 secs=$3 dest="$OUT_DIR/$tag-shots" before after i
+  local tag=$1 count=$2 secs=$3 before after i
+  local dest="$OUT_DIR/$tag-shots"
   mkdir -p "$dest"
   before="$(card "ls '$SHOT_DIR' 2>/dev/null" || true)"
   for i in $(seq 1 "$count"); do
-    card "echo screenshot > /dev/MiSTer_cmd" >/dev/null
+    card "echo screenshot > '$MISTER_CMD'" >/dev/null
     sleep "$secs"
   done
   sleep 2
   after="$(card "ls '$SHOT_DIR' 2>/dev/null" || true)"
   comm -13 <(echo "$before" | sort) <(echo "$after" | sort) | while read -r f; do
-    [ -n "$f" ] && fetch_file "$SHOT_DIR/$f" "$dest/$f"
+    if [ -n "$f" ]; then
+      fetch_file "$SHOT_DIR/$f" "$dest/$f"
+      local rsz lsz
+      rsz="$(card "wc -c < '$SHOT_DIR/$f'" 2>/dev/null | tr -d '[:space:]')"
+      lsz="$(wc -c < "$dest/$f" | tr -d '[:space:]')"
+      if [ -n "$rsz" ] && [ "$rsz" -gt 0 ] 2>/dev/null && [ "$rsz" = "$lsz" ]; then
+        card "rm -f '$SHOT_DIR/$f'" >/dev/null
+      fi
+    fi
   done
   echo "screenshots in $dest: $(ls "$dest" | wc -l)  (python3 tools/mister/contact_sheet.py $dest)"
 }
 
 selftest() {
   local d fifo got
-  mkdir -p "$REPO/.build"; d="$(mktemp -d "$REPO/.build/mister-capture-selftest.XXXXXX")"
+  mkdir -p "$REPO/.build"; d="$(cd "$(mktemp -d "$REPO/.build/mister-capture-selftest.XXXXXX")" && pwd -P)"
   fifo="$d/ttyS1"; mkfifo "$fifo"
   exec 9<>"$fifo"      # keep the FIFO open so a reader's open() does not block, as a tty's never does
-  export MISTER_CAPTURE_LOCAL="$d" MISTER_TTY="$fifo" DBGLOG_DIR="$d/out"
-  LOCAL="$d"; TTY_DEV="$fifo"; OUT_DIR="$d/out"
-  nohup sh -c "exec cat '$fifo' > '$d/stale.bin'" </dev/null >/dev/null 2>&1 &
+  export MISTER_CAPTURE_LOCAL="$d" MISTER_TTY="$fifo" DBGLOG_DIR="$d/out" MISTER_LOCK_FILE="$d/zreg.lock"
+  LOCAL="$d"; TTY_DEV="$fifo"; OUT_DIR="$d/out"; LOCK_FILE="$d/zreg.lock"
+  nohup sh -c "exec cat '$fifo' > '$d/dbg-stale.bin'" </dev/null >/dev/null 2>&1 &
   local stale=$!
+  nohup sh -c "exec cat '$fifo' > '$d/alien.bin'" </dev/null >/dev/null 2>&1 &
+  local alien=$!
   sleep 0.5
   nohup sh -c "exec sleep 30 < '$fifo'" </dev/null >/dev/null 2>&1 &
   local bystander=$!
   sleep 0.5
+  mkdir "$d/zreg.lock"
+  echo "workstation pid 999999" > "$d/zreg.lock/owner"
+  if run_remote start t1 >/dev/null 2>&1; then
+    echo "SELFTEST FAIL: start succeeded while directory lock $d/zreg.lock was held"; kill "$stale" "$alien" "$bystander" 2>/dev/null; exit 1
+  fi
+  rm -rf "$d/zreg.lock"
+  echo "pid=$bystander" > "$d/zreg.lock"
+  if run_remote start t1 >/dev/null 2>&1; then
+    echo "SELFTEST FAIL: start succeeded while file lock $d/zreg.lock was held"; kill "$stale" "$alien" "$bystander" 2>/dev/null; exit 1
+  fi
+  rm -f "$d/zreg.lock"
   run_remote start t1 | sed 's/^/  /'
-  kill -0 "$stale" 2>/dev/null && { echo "SELFTEST FAIL: the stale reader survived start"; kill "$stale" "$bystander" 2>/dev/null; exit 1; }
-  kill -0 "$bystander" 2>/dev/null || { echo "SELFTEST FAIL: start killed a process that is not a cat"; exit 1; }
-  kill "$bystander" 2>/dev/null || true
+  kill -0 "$stale" 2>/dev/null && { echo "SELFTEST FAIL: the stale reader survived start"; kill "$stale" "$alien" "$bystander" 2>/dev/null; exit 1; }
+  kill -0 "$alien" 2>/dev/null || { echo "SELFTEST FAIL: start killed an alien cat reader"; kill "$bystander" 2>/dev/null; exit 1; }
+  kill -0 "$bystander" 2>/dev/null || { echo "SELFTEST FAIL: start killed a process that is not a cat"; kill "$alien" 2>/dev/null; exit 1; }
+  kill "$alien" "$bystander" 2>/dev/null || true
   python3 -c "import sys; sys.stdout.buffer.write(bytes(range(256))*4 + b'\xa5\x1f\x00\x01\x00\x00\x5a')" > "$d/feed.bin"
   (cat "$d/feed.bin" > "$fifo") &
   sleep 1
@@ -165,10 +207,18 @@ selftest() {
   echo 1 > "$d/dbg-t2.pid"; : > "$d/dbg-t2.bin"
   got="$(run_remote stop t2)"
   case "$got" in *"nothing signalled"*) ;; *) echo "SELFTEST FAIL: stop signalled a pid that is not the reader: $got"; exit 1;; esac
-  python3 "$REPO/tools/debug/decode_dbglog.py" "$d/out/t1.bin" --summary | head -1 | grep -q "^1 records" || { echo "SELFTEST FAIL: the capture does not decode"; exit 1; }
+  local docs_root="${PC9821_DOCS:-$REPO/../PC9821_docs}"
+  python3 "$docs_root/tools/debug/decode_dbglog.py" "$d/out/t1.bin" --summary | head -1 | grep -q "^1 records" || { echo "SELFTEST FAIL: the capture does not decode"; exit 1; }
+  mkdir -p "$d/shots"
+  SHOT_DIR="$d/shots"; MISTER_CMD="$d/cmd"
+  (sleep 0.2; printf 'img1' > "$d/shots/a.png"; printf 'img2' > "$d/shots/b.png"; : > "$d/shots/empty.png") &
+  cmd_shots sh 1 0 >/dev/null
+  [ -f "$d/out/sh-shots/a.png" ] && [ -f "$d/out/sh-shots/b.png" ] || { echo "SELFTEST FAIL: cmd_shots missed multi-shot files"; exit 1; }
+  [ ! -f "$d/shots/a.png" ] && [ ! -f "$d/shots/b.png" ] || { echo "SELFTEST FAIL: cmd_shots did not delete fetched non-empty shots"; exit 1; }
+  [ -f "$d/shots/empty.png" ] || { echo "SELFTEST FAIL: cmd_shots deleted a 0-byte shot"; exit 1; }
   exec 9>&-
   rm -rf "$d"
-  echo "mister_capture.sh --selftest: PASS (stale cat killed, bystander left, every byte value round-tripped, stop verified the pid)"
+  echo "mister_capture.sh --selftest: PASS (locks respected, stale cat killed, bystander left, round-trip + shots verified)"
 }
 
 case "${1:-}" in

@@ -74,9 +74,9 @@ module tb_pc9821_sdram_tdm;
 
   sdram #(
       .SYS_CLOCK_HZ(FREQ),
-      .FAST_GRADE(1'b1)
+      .FAST_GRADE(1'b0)
   ) dut (
-      .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
+      .clk(clk), .resetn(resetn), .warm_reset(1'b0), .nce(1'b0), .refresh_allowed(1'b1),
       .busy(busy), .sdram_size(sdram_size),
       .valid0(cpu_valid), .ready0(cpu_ready), .wr0(cpu_wr), .addr0(cpu_addr),
       .din0(cpu_din),
@@ -97,7 +97,7 @@ module tb_pc9821_sdram_tdm;
   );
 
   // tREFI = 64 ms / 8192 rows (AS4C32M16SB datasheet).
-  sdram_chip_model #(.CAS(CAS), .FREQ_HZ(FREQ), .GRADE(6), .REFRESH_INTERVAL(FREQ / 128_000)) chip (
+  sdram_chip_model #(.CAS(CAS), .FREQ_HZ(FREQ), .GRADE(7), .REFRESH_INTERVAL(FREQ / 128_000)) chip (
       .clk(clk), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );

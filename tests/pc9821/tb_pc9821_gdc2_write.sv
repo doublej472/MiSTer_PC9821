@@ -54,7 +54,6 @@ module tb_pc9821_gdc2_write;
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
-      .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),
       .vline(10'd0), .vtotal(10'd0), .m_vbp(6'd25), .display_page(1'b0),
       .stat_blank(1'b0), .stat_vsync(1'b0),
       .egc_mem_gate(egc_mem_gate_b), .grcg_cg_gate(grcg_expand),
@@ -203,11 +202,18 @@ module tb_pc9821_gdc2_write;
       io_a2(cmd); io_a0(d0);
     end
   endtask
+  reg saw_route_egc = 1'b0;
+  always @(posedge clk_sys) begin
+    if (!rst_n_sys) saw_route_egc <= 1'b0;
+    else if (gdc_mem_valid && gdc_mem_route_egc) saw_route_egc <= 1'b1;
+  end
+
   task automatic gdc_wait_idle;
     begin
       @(negedge clk_sys);
-      while ((dut_gdc2.d_state !== 3'd0) || (dut_gdc2.pend_valid !== 1'b0) ||
-             (dut_gdc2.cf_cnt !== 5'd0) || (dut_gdc2.cf_pop_v !== 1'b0))
+      io_addr = 8'hA0;
+      @(negedge clk_sys);
+      while (io_dout[3] || !(io_dout[2] || io_dout[0]))
         @(negedge clk_sys);
       repeat (4) @(negedge clk_sys);
     end
@@ -548,12 +554,13 @@ module tb_pc9821_gdc2_write;
     egc_mem_gate_b = 1'b1;
     cpu_wr_word(2'd0, 15'h0140, 16'h5AA5);
     cpu_rd_word(2'd0, 15'h0140, exp_cpu);
+    saw_route_egc = 1'b0;
     gdc_csrw(16'h8080, 8'h08);
     gdc_mask(16'hFFFF);
     gdc_write2(8'h20, 8'hA5, 8'h5A);
     gdc_wait_idle;
     checks = checks + 1;
-    if (dut_gdc2.mem_route_egc !== 1'b1)
+    if (saw_route_egc !== 1'b1)
       fail("the draw did not latch the EGC route with both gates up");
     cpu_rd_word(2'd0, 15'h0100, w);
     check16(w, exp_cpu, "EGC draw == CPU store through the EGC");
@@ -573,7 +580,8 @@ module tb_pc9821_gdc2_write;
       gdc_write2(8'h23, 8'hFF, 8'hFF);
       gdc_write2(8'h23, 8'hFF, 8'hFF);
       io_a2(8'hE0);
-      overlap = (dut_gdc2.d_state !== 3'd0) || (dut_gdc2.pend_valid !== 1'b0);
+      @(negedge clk_sys); io_addr = 8'hA0; #1;
+      overlap = io_dout[3];
       checks = checks + 1;
       if (!overlap) fail("chain: the CURD did not land while a draw was still walking");
       gdc_wait_idle;
@@ -809,6 +817,82 @@ module tb_pc9821_gdc2_write;
           cpu_rd_word(2'd2, 15'h7FFE - 15'(2 * k), w);
           check16(w, (kind[r][0] && dir[r] == 3'd6 && k < 2) ? e_w : 16'h0000, "CSRWG2 plane G word");
         end
+      end
+    end
+
+    // CHECK 15: RDAT (0xA0 word, 0xB0 low byte, 0xB8 high byte) from docs/probes/KIT14-XE10-RDAT.TXT:
+    //   - DC=0 reads 0 bytes and leaves cursor unchanged (P0D0C0A0/B0/B8: n=0 csrr=20 00 F0 01 00).
+    //   - DC>0 reads DC words (not DC+1) in GDC bit-reversed byte order along DIR, advancing cursor past
+    //     the last word read (P0D0C1A0/B0/B8: 0282/02/82 csrr=48 00 F0 01 00; P0D0C2A0/B0/B8: 02820989/0209/8289
+    //     csrr=70 00 F0 01 00; P0D1C2A0: 02820989 csrr=70 00 F0 04 00; P0D2C2A0: 02820282 csrr=20 00 F0 04 00;
+    //     P0D3C2A0/B0/B8: 0282FA7A/02FA/827A csrr=D0 FF FF 04 00; P0D4C2A0: 0282FA7A csrr=D0 FF FF 01 00).
+    $display("CHECK 15: RDAT (A0/B0/B8) byte order, DC count, and cursor walk (docs/probes/KIT14-XE10-RDAT.TXT)");
+    begin : kit14_rdat
+      reg [7:0]  rb [0:7];
+      reg [15:0] rd_ead, rd_msk;
+      reg [7:0]  rd_b2;
+      integer    nb;
+
+      // Seed GVRAM with sec_k14g.inc kr_v(a, p) = (((a>>8)*0x11) ^ a[7:0]) ^ (p<<6) for plane E (p=0, lane 3)
+      // words 0x0020 (off 0x0040 -> 0x4140 -> GDC 02 82) and 0x0048 (off 0x0090 -> 0x9190 -> GDC 09 89),
+      // and plane G (p=3, lane 2) word 0x3FF8 (off 0x7FF0 -> 0x5E5F -> GDC FA 7A).
+      grcg_wr(8'h7C, 8'h00);
+      io_a2(8'h47); io_a0(8'd40); // PITCH 40
+      cpu_wr_word(2'd3, 15'h0040, 16'h4140);
+      cpu_wr_word(2'd3, 15'h0090, 16'h9190);
+      cpu_wr_word(2'd2, 15'h7FF0, 16'h5E5F);
+
+      // Run one RDAT case and drain all DATA READY bytes.
+      for (integer tc = 0; tc < 14; tc = tc + 1) begin : rdat_case
+        reg [2:0]  c_dir;
+        reg [15:0] c_dc, e_ead, e_msk;
+        reg [7:0]  c_cmd, e_b2;
+        integer    e_n, polls;
+        reg [31:0] e_bytes; // packed byte0 in [31:24], byte1 in [23:16], byte2 in [15:8], byte3 in [7:0]
+        reg [7:0]  st_r, dat_r;
+        case (tc)
+          0:  begin c_dir=3'd0; c_dc=16'd0; c_cmd=8'hA0; e_n=0; e_bytes=32'h0000_0000; e_ead=16'h0020; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C0A0
+          1:  begin c_dir=3'd0; c_dc=16'd0; c_cmd=8'hB0; e_n=0; e_bytes=32'h0000_0000; e_ead=16'h0020; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C0B0
+          2:  begin c_dir=3'd0; c_dc=16'd0; c_cmd=8'hB8; e_n=0; e_bytes=32'h0000_0000; e_ead=16'h0020; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C0B8
+          3:  begin c_dir=3'd0; c_dc=16'd1; c_cmd=8'hA0; e_n=2; e_bytes=32'h0282_0000; e_ead=16'h0048; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C1A0
+          4:  begin c_dir=3'd0; c_dc=16'd1; c_cmd=8'hB0; e_n=1; e_bytes=32'h0200_0000; e_ead=16'h0048; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C1B0
+          5:  begin c_dir=3'd0; c_dc=16'd1; c_cmd=8'hB8; e_n=1; e_bytes=32'h8200_0000; e_ead=16'h0048; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C1B8
+          6:  begin c_dir=3'd0; c_dc=16'd2; c_cmd=8'hA0; e_n=4; e_bytes=32'h0282_0989; e_ead=16'h0070; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C2A0
+          7:  begin c_dir=3'd0; c_dc=16'd2; c_cmd=8'hB0; e_n=2; e_bytes=32'h0209_0000; e_ead=16'h0070; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C2B0
+          8:  begin c_dir=3'd0; c_dc=16'd2; c_cmd=8'hB8; e_n=2; e_bytes=32'h8289_0000; e_ead=16'h0070; e_b2=8'hF0; e_msk=16'h0001; end // P0D0C2B8
+          9:  begin c_dir=3'd1; c_dc=16'd2; c_cmd=8'hA0; e_n=4; e_bytes=32'h0282_0989; e_ead=16'h0070; e_b2=8'hF0; e_msk=16'h0004; end // P0D1C2A0
+          10: begin c_dir=3'd2; c_dc=16'd2; c_cmd=8'hA0; e_n=4; e_bytes=32'h0282_0282; e_ead=16'h0020; e_b2=8'hF0; e_msk=16'h0004; end // P0D2C2A0
+          11: begin c_dir=3'd3; c_dc=16'd2; c_cmd=8'hA0; e_n=4; e_bytes=32'h0282_FA7A; e_ead=16'hFFD0; e_b2=8'hFF; e_msk=16'h0004; end // P0D3C2A0
+          12: begin c_dir=3'd3; c_dc=16'd2; c_cmd=8'hB0; e_n=2; e_bytes=32'h02FA_0000; e_ead=16'hFFD0; e_b2=8'hFF; e_msk=16'h0004; end // P0D3C2B0
+          default: begin c_dir=3'd4; c_dc=16'd2; c_cmd=8'hA0; e_n=4; e_bytes=32'h0282_FA7A; e_ead=16'hFFD0; e_b2=8'hFF; e_msk=16'h0001; end // P0D4C2A0
+        endcase
+        gdc_csrw(16'h0020, 8'h00);
+        gdc_vectw(c_dir, c_dc);
+        io_a2(c_cmd);
+        nb = 0;
+        polls = 0;
+        while (polls < 200 && nb < 8) begin
+          @(negedge clk_sys); io_addr = 8'hA0; io_rd = 1'b1;
+          @(negedge clk_sys); io_rd = 1'b0;
+          @(negedge clk_sys); st_r = io_dout;
+          if (st_r[0]) begin
+            @(negedge clk_sys); io_addr = 8'hA2; io_rd = 1'b1;
+            @(negedge clk_sys); io_rd = 1'b0;
+            @(negedge clk_sys); dat_r = io_dout;
+            rb[nb] = dat_r;
+            nb = nb + 1;
+            polls = 0;
+          end else begin
+            polls = polls + 1;
+          end
+        end
+        check16(16'(nb), 16'(e_n), "KIT14-RDAT byte count");
+        for (integer bi = 0; bi < e_n && bi < nb; bi = bi + 1)
+          check16({8'h00, rb[bi]}, {8'h00, e_bytes[31 - 8*bi -: 8]}, "KIT14-RDAT data byte");
+        csrr_all(rd_ead, rd_b2, rd_msk);
+        check16(rd_ead, e_ead, "KIT14-RDAT CSRR EAD");
+        check16({8'h00, rd_b2}, {8'h00, e_b2}, "KIT14-RDAT CSRR b2");
+        check16(rd_msk, e_msk, "KIT14-RDAT CSRR mask");
       end
     end
 

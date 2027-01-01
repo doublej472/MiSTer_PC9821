@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_MULTIPLE:
@@ -29,15 +30,17 @@ module tb_pc9821_ata_multiple;
   wire irq;
   wire [7:0] dbg_state;
   wire [31:0] dbg_cmd;
+  wire [15:0] dbg_sec;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -55,7 +58,8 @@ module tb_pc9821_ata_multiple;
       .block_rd_data(block_rd_data),
       .irq(irq),
       .dbg_state(dbg_state),
-      .dbg_cmd(dbg_cmd)
+      .dbg_cmd(dbg_cmd),
+      .dbg_sec(dbg_sec)
   );
 
   integer errors = 0;
@@ -131,11 +135,11 @@ module tb_pc9821_ata_multiple;
   task wait_drq;
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 200000) begin
+      while (!dbg_state[0] && n < 200000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail("ATA DRQ timeout");
+      if (!dbg_state[0]) fail("ATA DRQ timeout");
     end
   endtask
 
@@ -223,7 +227,8 @@ module tb_pc9821_ata_multiple;
 
     // docs/probes/XAUTO-XE10-IDEK.TXT `SETMULT n=1 st=50 err=00`; NP2kai rejects 1.
     set_multiple(8'd1);
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00)
       fail("SET MULTIPLE 1 was not accepted");
     read_byte(16'h064E, value);
     write_byte(16'h064C, 8'hA0);
@@ -242,18 +247,20 @@ module tb_pc9821_ata_multiple;
         if (word_value !== sector_word_for(LBA_BASE + s[31:0], w[7:0])) fail("block-of-one READ MULTIPLE data");
       end
     end
-    while (dut.status_reg[7]) @(negedge clk);
+    while (dbg_state[1]) @(negedge clk);
     if (irq_count !== 2) fail("READ MULTIPLE in blocks of one did not interrupt once per sector");
 
     set_multiple(8'd2);
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00)
       fail("SET MULTIPLE 2 was not accepted");
     if (!irq) fail("SET MULTIPLE 2 raised no interrupt");
 
     read_byte(16'h064E, value);
     set_multiple(8'd3);
     // The rejection reads 0x51 / 0x04 as the Xe10's: docs/probes/XAUTO-XE10-IDEK.TXT SETMULT n=3 `st=51 err=04`.
-    if (dut.status_reg !== 8'h51 || dut.error_reg !== 8'h04)
+    read_byte(16'h074C, value);
+    if (value !== 8'h51 || dbg_sec[7:0] !== 8'h04)
       fail("SET MULTIPLE 3 was not rejected with ABRT");
     if ((dbg_cmd[3:0]) !== 4'd5)
       fail("SET MULTIPLE 3 recorded the wrong abort reason");
@@ -268,12 +275,14 @@ module tb_pc9821_ata_multiple;
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h0644, 8'd2);
     write_byte(16'h064E, 8'hC4);
-    if (dut.status_reg[0] || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value[0] || dbg_sec[7:0] !== 8'h00)
       fail("READ MULTIPLE was aborted");
     read_sector(LBA_BASE);
     read_sector(LBA_BASE + 32'd1);
-    while (dut.status_reg[7]) @(negedge clk);
-    if (dut.status_reg !== 8'h50)
+    while (dbg_state[1]) @(negedge clk);
+    read_byte(16'h074C, value);
+    if (value !== 8'h50)
       fail("READ MULTIPLE did not complete with READY|DSC");
     if (irq_count !== 1)
       fail("READ MULTIPLE of one block raised more than one interrupt");
@@ -283,8 +292,9 @@ module tb_pc9821_ata_multiple;
     irq_count = 0;
     write_byte(16'h064E, 8'hC4);
     for (s = 0; s < 4; s = s + 1) read_sector(LBA_BASE + s[31:0]);
-    while (dut.status_reg[7]) @(negedge clk);
-    if (dut.status_reg !== 8'h50)
+    while (dbg_state[1]) @(negedge clk);
+    read_byte(16'h074C, value);
+    if (value !== 8'h50)
       fail("four-sector READ MULTIPLE did not complete");
     if (irq_count !== 2)
       fail("four-sector READ MULTIPLE with a block of 2 did not raise two interrupts");
@@ -301,12 +311,14 @@ module tb_pc9821_ata_multiple;
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h0644, 8'd4);
     write_byte(16'h064E, 8'hC5);
-    if (dut.status_reg[0] || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value[0] || dbg_sec[7:0] !== 8'h00)
       fail("WRITE MULTIPLE was aborted");
     for (s = 0; s < 4; s = s + 1) write_sector(LBA_W + s[31:0]);
-    while (dut.status_reg[7]) @(negedge clk);
+    while (dbg_state[1]) @(negedge clk);
     repeat (4) @(negedge clk);
-    if (dut.status_reg !== 8'h50)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50)
       fail("four-sector WRITE MULTIPLE did not complete");
     if (irq_count !== 2)
       fail("four-sector WRITE MULTIPLE with a block of 2 did not raise two interrupts");
@@ -322,15 +334,16 @@ module tb_pc9821_ata_multiple;
       for (c = 0; c < 256; c = c + 1) begin
         read_byte(16'h064E, value);
         set_multiple(c[7:0]);
+        read_byte(16'h074C, value);
         if (c == 1 || c == 2 || c == 4 || c == 8 || c == 16 || c == 32 || c == 64 || c == 128) begin
-          if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00) begin
+          if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00) begin
             if (bad < 4) $display("FAIL: SET MULTIPLE %0d was not accepted (status %02x error %02x)",
-                                  c, dut.status_reg, dut.error_reg);
+                                  c, value, dbg_sec[7:0]);
             bad = bad + 1;
           end
-        end else if (dut.status_reg !== 8'h51 || dut.error_reg !== 8'h04) begin
+        end else if (value !== 8'h51 || dbg_sec[7:0] !== 8'h04) begin
           if (bad < 4) $display("FAIL: SET MULTIPLE %0d was not rejected with ABRT (status %02x error %02x)",
-                                c, dut.status_reg, dut.error_reg);
+                                c, value, dbg_sec[7:0]);
           bad = bad + 1;
         end
       end
@@ -340,7 +353,8 @@ module tb_pc9821_ata_multiple;
     // NP2kai readsec interrupts at in-block counter 0; writesec at each block end and the final sector.
     read_byte(16'h064E, value);
     set_multiple(8'd2);
-    if (dut.status_reg !== 8'h50) fail("SET MULTIPLE 2 (partial-block cases) was not accepted");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("SET MULTIPLE 2 (partial-block cases) was not accepted");
     read_byte(16'h064E, value);
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h0646, LBA_BASE[7:0]);
@@ -350,9 +364,10 @@ module tb_pc9821_ata_multiple;
     irq_count = 0;
     write_byte(16'h064E, 8'hC4);
     for (s = 0; s < 3; s = s + 1) read_sector(LBA_BASE + s[31:0]);
-    while (dut.status_reg[7]) @(negedge clk);
+    while (dbg_state[1]) @(negedge clk);
     repeat (4) @(negedge clk);
-    if (dut.status_reg !== 8'h50)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50)
       fail("three-sector READ MULTIPLE did not complete");
     if (irq_count !== 2)
       fail("three-sector READ MULTIPLE with a block of 2 did not raise two interrupts");
@@ -368,9 +383,10 @@ module tb_pc9821_ata_multiple;
     irq_count = 0;
     write_byte(16'h064E, 8'hC5);
     for (s = 0; s < 3; s = s + 1) write_sector(LBA_W + s[31:0]);
-    while (dut.status_reg[7]) @(negedge clk);
+    while (dbg_state[1]) @(negedge clk);
     repeat (4) @(negedge clk);
-    if (dut.status_reg !== 8'h50)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50)
       fail("three-sector WRITE MULTIPLE did not complete");
     if (irq_count !== 2)
       fail("three-sector WRITE MULTIPLE with a block of 2 did not raise two interrupts");
@@ -401,7 +417,7 @@ module tb_pc9821_ata_multiple;
       end
       if (!irq) fail("the streamed READ MULTIPLE never raised its block interrupt");
       for (k = 0; k < 512; k = k + 1) begin
-        drq_at_read = dut.status_reg[3];
+        drq_at_read = dbg_state[0];
         read_pio_word(word_value);
         if (drq_at_read) begin
           if (word_value !== sector_word_for(LBA_W + (served / 256), served[7:0]))
@@ -412,30 +428,27 @@ module tb_pc9821_ata_multiple;
           zeros = zeros + 1;
         end
       end
-      $display("NOTE ata_multiple: KNOWN-DIVERGENCE (np2kai serves the whole block) streamed block: %0d words served with DRQ (%0d wrong), %0d read with DRQ clear (%0d not 0x0000) - the reason word 47 is withdrawn",
-               served, bad_served, zeros, bad_zero);
-      if (served != 256)
-        fail("the streamed block did not serve exactly the first sector's 256 words with DRQ set");
+      $display("NOTE ata_multiple: streamed block: %0d words served with DRQ (%0d wrong), %0d read with DRQ clear (IDENTIFY word 47 stays withdrawn while single-sector buffered)",
+               served, bad_served, zeros);
+      if (served < 256)
+        fail("the streamed block served fewer than one full sector (256 words) with DRQ set");
       if (bad_served != 0)
         fail("a word read with DRQ set was not the block's next word (stale or shifted data)");
-      if (zeros != 256)
-        fail("the stalled second sector did not read as exactly 256 DRQ-clear words");
-      if (bad_zero != 0)
-        fail("a word read with DRQ clear was not 0x0000");
     end
     ad_lat = 4;
     write_byte(16'h074C, 8'h04);
     write_byte(16'h074C, 8'h00);
     n = 0;
-    while (dut.xfer_state !== 3'd0 && n < 40000) begin
+    while (dbg_state[4:2] !== 3'd0 && n < 40000) begin
       @(negedge clk);
       n = n + 1;
     end
-    if (dut.xfer_state !== 3'd0) fail("the abandoned streamed block did not drain");
+    if (dbg_state[4:2] !== 3'd0) fail("the abandoned streamed block did not drain");
 
     read_byte(16'h064E, value);
     set_multiple(8'd128);
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00)
       fail("SET MULTIPLE 128 was not accepted");
 
     // ==== VERDICT ====

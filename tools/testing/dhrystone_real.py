@@ -2,7 +2,7 @@
 """Dhrystone on the REAL SDRAM controller: the second Dhrystone line, a pinned gate.
 
 The fork's tb_dhrystone.sv, patched at build time by the anchored insertions below (DHRY_REAL_SDRAM),
-with every non-I/O access timed by split_sdram_backend against sdram_chip_model at 90 MHz, CL2.
+with every non-I/O access timed by sdram_backend against sdram_chip_model at 90 MHz, CL2.
 
   tools/testing/dhrystone_real.py                  build, run, and fail (exit 1) unless the figure is PINNED
   tools/testing/dhrystone_real.py --expect N       ... against N instead (--expect 0: report only)
@@ -70,19 +70,19 @@ REPLACE = [
     wire [31:0] rs_ctl_dout; wire rs_ctl_resp, rs_ctl_ready;
     wire [15:0] rs_dq; wire [12:0] rs_a; wire [1:0] rs_ba, rs_dqm; wire rs_nwe, rs_nras, rs_ncas, rs_ncs, rs_cke;
     wire [31:0] rs_addr_w = {read_addr, 2'b00};
-    split_sdram_backend #(.SYS_CLOCK_HZ(%(freq)d), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) rs_be (
-        .clk(clk), .reset(!reset_n), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(rs_busy),
+    sdram_backend #(.SYS_CLOCK_HZ(%(freq)d), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) rs_be (
+        .clk(clk), .reset(!reset_n), .warm_reset(1'b0), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(rs_busy),
         .mem0_valid(rs_mem_op), .mem0_ready(rs_ctl_ready), .mem0_write(cpu_write),
-        .mem0_addr(rs_addr_w), .mem0_din(read_data), .mem0_din_hi(32'd0),
+        .mem0_addr(rs_addr_w[26:0]), .mem0_din(read_data), .mem0_din_hi(32'd0),
         .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
         .mem0_dout(rs_ctl_dout), .mem0_resp_valid(rs_ctl_resp), .mem0_be(read_be),
-        .mem0_burstcount(cpu_burstcount),
-        .mem1_valid(1'b0), .mem1_ready(), .mem1_write(1'b0), .mem1_addr(32'd0), .mem1_din(32'd0),
-        .mem1_dout(), .mem1_resp_valid(), .mem1_be(4'hF), .mem1_burstcount(8'd1),
-        .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(32'd0), .mem2_din(32'd0),
-        .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF), .mem2_burstcount(8'd1),
-        .mem3_valid(1'b0), .mem3_ready(), .mem3_write(1'b0), .mem3_addr(32'd0), .mem3_din(32'd0),
-        .mem3_dout(), .mem3_resp_valid(), .mem3_be(4'hF), .mem3_burstcount(8'd1),
+        .mem0_burst(cpu_burstcount[3:0]),
+        .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+        .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+        .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(27'd0), .mem2_din(32'd0),
+        .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF),
+        .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+        .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
         .sdram_dq(rs_dq), .sdram_a(rs_a), .sdram_ba(rs_ba), .sdram_dqm(rs_dqm),
         .sdram_nwe(rs_nwe), .sdram_nras(rs_nras), .sdram_ncas(rs_ncas), .sdram_ncs(rs_ncs),
         .sdram_cke(rs_cke));
@@ -143,8 +143,9 @@ def build() -> Path:
     tb.write_text(patched_tb())
     rd.copy_ucode_files(CORE, OUT)
     srcs = [tb, *rd.rtl_sources("z486_current", CORE),
-            ROOT / "src/memory/sdram.v", ROOT / "src/memory/sdram_sync_bridge.sv",
-            ROOT / "src/memory/split_sdram_backend.sv", ROOT / "tests/pc9821/sdram_chip_model.sv",
+            ROOT / "src/memory/sdram_pkg.sv",
+            ROOT / "src/memory/sdram.v", ROOT / "src/memory/sdram_backend.sv",
+            ROOT / "tests/pc9821/sdram_chip_model.sv",
             DHRY / "sim_main_dhrystone.cpp"]
     cmd = ["verilator", "--timing", "-Wall", "-Wno-fatal", "-Wno-UNOPTFLAT", "-Wno-SYNCASYNCNET",
            "-cc", "--exe", "-O3", "--build", "-j", os.environ.get("JOBS", "4"),

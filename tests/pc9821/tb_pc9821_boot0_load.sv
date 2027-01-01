@@ -87,6 +87,8 @@ module tb_pc9821_boot0_load;
       .busy(model_busy), .accepts(model_accepts), .beats(model_beats)
   );
 
+  wire        debug_bios_loaded, debug_sd_error;
+
   // ==== DUT ====
   pc9821_system #(
       .SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4),
@@ -102,7 +104,7 @@ module tb_pc9821_boot0_load;
       .ext_mem_busy(initialising || model_busy),
       .ext_mem0_addr(mem0_addr), .ext_mem0_din(mem0_din), .ext_mem0_din_hi(mem0_din_hi),
       .ext_mem0_gath(mem0_gath), .ext_mem0_gath_extra(mem0_gath_extra),
-      .ext_mem0_be(mem0_be), .ext_mem0_burstcount(mem0_burstcount),
+      .ext_mem0_be(mem0_be), .ext_mem0_burst(mem0_burstcount),
       .ext_mem0_valid(mem0_valid), .ext_mem0_write(mem0_write),
       .ext_mem0_dout(mem0_dout), .ext_mem0_resp_valid(mem0_resp_valid),
       .ext_mem0_ready(mem0_ready),
@@ -116,9 +118,10 @@ module tb_pc9821_boot0_load;
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0),
       .img_ack(1'b0), .img_buff_addr(13'd0), .img_buff_din(16'd0),
       .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
+      .debug_bios_loaded(debug_bios_loaded), .debug_sd_error(debug_sd_error),
       .ram_size(3'd0), .ram_size_max(3'd0)
   );
 `ifdef PRE_BOOT0_LOAD
@@ -188,10 +191,10 @@ module tb_pc9821_boot0_load;
 
   task automatic expect_accepted(input [8*40-1:0] name);
     begin
-      if (dut.rom_ready !== 1'b1 || dut.load_error !== 1'b0)
+      if (debug_bios_loaded !== 1'b1 || debug_sd_error !== 1'b0)
         begin
-          $display("FAIL: %0s: pack not accepted (rom_ready=%b load_error=%b)", name, dut.rom_ready,
-                   dut.load_error);
+          $display("FAIL: %0s: pack not accepted (rom_ready=%b load_error=%b)", name,
+                   debug_bios_loaded, debug_sd_error);
           errors = errors + 1;
         end
     end
@@ -201,11 +204,11 @@ module tb_pc9821_boot0_load;
     integer n;
     begin
       n = 0;
-      while (dut.cpu_reset_n !== 1'b1 && n < limit) begin
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1 && n < limit) begin
         @(negedge clk_sys);
         n = n + 1;
       end
-      if (dut.cpu_reset_n !== 1'b1) begin
+      if (z486_bfm_pkg::obs_reset_n[0] !== 1'b1) begin
         $display("FAIL: %0s: the CPU did not leave reset within %0d clocks", name, limit);
         errors = errors + 1;
       end else $display("  %0s: CPU out of reset %0d clocks after the release", name, n);
@@ -218,8 +221,8 @@ module tb_pc9821_boot0_load;
     download_q <= {download_q[2:0], ioctl_download};
   end
   always @(negedge clk_sys)
-    if ((status0_q[1] && status0) || (download_q[3] && ioctl_download))
-      if (dut.cpu_reset_n === 1'b1) fail("the CPU is out of reset under status[0] or a download");
+    if ((status0_q[2] && status0) || (download_q[3] && ioctl_download))
+      if (z486_bfm_pkg::obs_reset_n[0] === 1'b1) fail("the CPU is out of reset under status[0] or a download");
 
   integer resets_before, accepts_before;
 
@@ -234,7 +237,7 @@ module tb_pc9821_boot0_load;
     repeat (200) @(negedge clk_sys);
     expect_accepted("boot ROM, before release");
     check_pack("boot ROM", 1);
-    if (dut.cpu_reset_n !== 1'b0) fail("boot ROM: the CPU left reset before status[0] fell");
+    if (z486_bfm_pkg::obs_reset_n[0] !== 1'b0) fail("boot ROM: the CPU left reset before status[0] fell");
     status0 = 1'b0;
     expect_cpu_start("boot ROM", FRAME_CLK + 200);
     expect_accepted("boot ROM, after release");
@@ -261,6 +264,50 @@ module tb_pc9821_boot0_load;
     check_pack("OSD load", 2);
     if (backend_resets != resets_before) fail("OSD load: the SDRAM backend was reset");
     if (model_accepts - accepts_before < WORDS) fail("OSD load: fewer backend writes than words");
+
+    // ---- D (R07): a short status0 (hps_apply_reset) pulse during an OSD pack load must keep
+    // pack_load_hold high across the reset_tree pipeline gap (when hps_apply_reset has already
+    // fallen before rst_q[M_LOAD] rises) so neither loader nor backend resets mid-download. ----
+    repeat (100) @(negedge clk_sys);
+    resets_before = backend_resets;
+    begin : r07_short_reset_pulse
+      integer i;
+      @(negedge clk_sys);
+      ioctl_index = 16'd0;
+      ioctl_download = 1'b1;
+      repeat (6) @(negedge clk_sys);
+      // 1-cycle hps_apply_reset pulse: falls before rst_q[M_LOAD] rises (reset_sync_r + reset_tree).
+      status0 = 1'b1;
+      @(negedge clk_sys);
+      status0 = 1'b0;
+      for (i = 0; i < 8; i = i + 1) begin
+        @(negedge clk_sys);
+        if (!pack_load_hold) fail("short reset pulse: pack_load_hold dropped across reset_tree gap");
+      end
+      for (i = 0; i < WORDS; i = i + 1) begin
+        while (ioctl_wait) @(negedge clk_sys);
+        ioctl_addr = i * 2;
+        ioctl_dout = word_of(3, i);
+        ioctl_wr   = 1'b1;
+        @(negedge clk_sys);
+        ioctl_wr   = 1'b0;
+        repeat (3) @(negedge clk_sys);
+      end
+      while (ioctl_wait) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait) @(negedge clk_sys);
+      repeat (4) @(negedge clk_sys);
+      ioctl_download = 1'b0;
+    end
+    expect_cpu_start("short reset pulse", FRAME_CLK + 200);
+    expect_accepted("short reset pulse");
+    check_pack("short reset pulse", 3);
+    if (backend_resets != resets_before)
+      fail("short reset pulse: backend_reset fired during active pack download");
 
     // ==== VERDICT ====
     if (errors == 0) begin

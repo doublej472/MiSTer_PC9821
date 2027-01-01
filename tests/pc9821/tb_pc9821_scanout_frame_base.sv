@@ -73,10 +73,19 @@ module tb_pc9821_scanout_frame_base;
   wire  [1:0] pal_wr_chan;
   wire  [3:0] pal_wr_data;
   wire        hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
@@ -108,6 +117,7 @@ module tb_pc9821_scanout_frame_base;
   wire        line_sel, line_ready;
   wire [6:0]  line_rd_addr;
   wire        line_rd_sel;
+  wire        gv_walk_cycle, gv_gr_owned, gv_eg_owned;
 
   pc9821_gvram_dut u_gvram (
       .clk(clk), .reset(reset),
@@ -125,7 +135,8 @@ module tb_pc9821_scanout_frame_base;
       .scan_enable(gfx_disp), .scan_line_tick(scan_line_tick),
       .scan_page(gfx_line_addr[15]), .scan_line_base(gfx_line_addr[14:0]),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(gv_walk_cycle), .dbg_gr_owned(gv_gr_owned), .dbg_eg_owned(gv_eg_owned));
 
   wire [7:0] r_out, g_out, b_out;
   reg        mix_pegc_256 = 1'b0;
@@ -141,7 +152,7 @@ module tb_pc9821_scanout_frame_base;
       .pal_mode16(gfx_mode16), .pal_dig(gfx_dig),
       .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx), .pal_wr_chan(pal_wr_chan),
       .pal_wr_data(pal_wr_data),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),
@@ -176,12 +187,30 @@ module tb_pc9821_scanout_frame_base;
     end
   endfunction
 
-  task automatic poke_off(input [14:0] off);
+  task automatic cpu_write4(input [1:0] plane, input [14:0] off, input [31:0] d);
     begin
-      u_gvram.u_gmem.mem0[off] = enc(off)[ 7: 0];
-      u_gvram.u_gmem.mem1[off] = enc(off)[15: 8];
-      u_gvram.u_gmem.mem2[off] = enc(off)[23:16];
-      u_gvram.u_gmem.mem3[off] = enc(off)[31:24];
+      @(negedge clk);
+      win_plane = plane; win_offset = off; cpu_din = d; cpu_be = 4'hF;
+      cpu_write = 1'b1; cpu_valid = 1'b1;
+      @(posedge clk); #1;
+      while (!cpu_ready) begin @(posedge clk); #1; end
+      @(negedge clk);
+      cpu_valid = 1'b0; cpu_write = 1'b0;
+    end
+  endtask
+
+  task automatic fill_encoded_4k;
+    integer k;
+    reg [14:0] o0, o1, o2, o3;
+    begin
+      for (k = 0; k < 4096; k = k + 4) begin
+        o0 = k[14:0]; o1 = o0 + 15'd1; o2 = o0 + 15'd2; o3 = o0 + 15'd3;
+        cpu_write4(2'd0, o0, {enc(o3)[ 7: 0], enc(o2)[ 7: 0], enc(o1)[ 7: 0], enc(o0)[ 7: 0]});
+        cpu_write4(2'd1, o0, {enc(o3)[15: 8], enc(o2)[15: 8], enc(o1)[15: 8], enc(o0)[15: 8]});
+        cpu_write4(2'd2, o0, 32'd0);
+        cpu_write4(2'd3, o0, 32'd0);
+      end
+      while (gv_walk_cycle || gv_gr_owned || gv_eg_owned) @(posedge clk);
     end
   endtask
 
@@ -207,8 +236,8 @@ module tb_pc9821_scanout_frame_base;
 
   task automatic sample_linecol(input [8:0] L, input [6:0] col, output [31:0] v);
     begin
-      wait (u_gdc.u_crtc.vline == L);
-      wait (u_gdc.u_crtc.hdot == {col, 3'd4});
+      wait (o_vline == L);
+      wait (o_hdot == {col, 3'd4});
       @(negedge clk);
       v = line_data;
     end
@@ -237,7 +266,7 @@ module tb_pc9821_scanout_frame_base;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    for (i = 0; i < 4096; i = i + 1) poke_off(i[14:0]);
+    fill_encoded_4k;
 
     // shape - the machine's GDC2 programming of SYNC/CSRFORM/PITCH/SCROLL as NP2kai
     write_io(8'h62, 8'h0D);
@@ -250,11 +279,11 @@ module tb_pc9821_scanout_frame_base;
     //    CAPTURE-PENDING (named): the EXACT sub-line swap point
     write_scroll(15'd0, 14'd400);
     repeat (2) begin
-      wait (u_gdc.u_crtc.vline == 9'd0);
-      wait (u_gdc.u_crtc.vline != 9'd0);
+      wait (o_vline == 9'd0);
+      wait (o_vline != 9'd0);
     end
 
-    wait (u_gdc.u_crtc.vline == 9'd410);
+    wait (o_vline == 9'd410);
     write_scroll(NEW1, 14'd400);
 
     check_row(9'd0, 7'd0, NEW1 + 15'd0);
@@ -268,7 +297,7 @@ module tb_pc9821_scanout_frame_base;
     check_row(9'd1, 7'd0, NEW1 + 15'd80);
     check_row(9'd2, 7'd0, NEW1 + 15'd160);
 
-    wait (u_gdc.u_crtc.vline == 9'd410);
+    wait (o_vline == 9'd410);
     write_io(8'hA2, 8'h4B);
     write_io(8'hA0, 8'h01);
     write_scroll(NEW2, 14'd200);

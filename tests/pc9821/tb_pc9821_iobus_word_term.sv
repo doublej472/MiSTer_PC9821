@@ -113,19 +113,8 @@ module tb_pc9821_iobus_word_term;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
-
-  reg  gate_cpu_run = 1'b1, gate_hps_apply_reset = 1'b0, gate_mem_busy = 1'b0;
-  wire gate_cpu_reset_n;
-  pc9821_cpu_reset_gate u_reset_gate (
-    .clk(clk), .reset(reset), .cpu_run(gate_cpu_run), .hps_apply_reset(gate_hps_apply_reset),
-    .cpu_reset_req(cpu_reset_req), .mem_busy(gate_mem_busy), .cpu_reset_n(gate_cpu_reset_n)
-  );
-  reg gate_high_while_seeding = 1'b0;
-  reg seed_monitor_armed = 1'b0;
-  always @(posedge clk)
-    if (seed_monitor_armed && dut.sdip_seq_active && gate_cpu_reset_n) gate_high_while_seeding <= 1'b1;
 
   integer errors = 0;
   integer flush_pulses = 0;
@@ -198,7 +187,7 @@ module tb_pc9821_iobus_word_term;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -217,7 +206,7 @@ module tb_pc9821_iobus_word_term;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -237,7 +226,7 @@ module tb_pc9821_iobus_word_term;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -259,7 +248,7 @@ module tb_pc9821_iobus_word_term;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -281,7 +270,7 @@ module tb_pc9821_iobus_word_term;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -306,7 +295,7 @@ module tb_pc9821_iobus_word_term;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -345,7 +334,7 @@ module tb_pc9821_iobus_word_term;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -370,7 +359,7 @@ module tb_pc9821_iobus_word_term;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 

@@ -19,7 +19,7 @@ module pc9821_crtc_ref (
     input  wire        tram_cpu_we,
     output wire [ 7:0] tram_cpu_dout,
 
-    input  wire [2:0] cfg_fdd_mode,
+    input  wire [2:0] boot_order_sel,
 
     input  wire        wk_tr_read,
     input  wire [13:0] wk_tr_addr,
@@ -539,7 +539,7 @@ module pc9821_crtc_ref (
       .vid_addr     (tram_vid_addr),
       .vid_q        (tram_vid_q),
       .mode1_bit6   (mode1[6]),
-      .cfg_fdd_mode (cfg_fdd_mode)
+      .boot_order_sel (boot_order_sel)
   );
 
   reg v_disp, v_col40, v_mode16;
@@ -740,6 +740,7 @@ module pc9821_crtc_ref (
   wire [7:0] f_sg_byte = ((code_lo_r == 8'hF2) && (f_raster[3:1] == 3'd0)) ? 8'h00 :
                          {{4{code_lo_r[{1'b0, f_sg_q}]}}, {4{code_lo_r[{1'b1, f_sg_q}]}}};
   wire       f_sg      = v_mode1_sg && attr_r[4] && (code_hi_r == 8'h00) && !f_pair2nd_r;
+  wire       f_gaiji_here = f_gaiji && !f_pair2nd_r;  // SYNC: right cell of a JIS kanji pair is never gaiji
 
   assign cg_ram_vid_addr = {code_hi_r[6:0], code_lo_r[0], f_half_here, f_raster};
 
@@ -787,13 +788,13 @@ module pc9821_crtc_ref (
       if (fetch_at) code_hi_r <= tram_vid_q;
       if (fetch_fo) attr_r    <= tram_vid_q;
       if (cell_done) begin
-        r_font    <= f_gaiji ? cg_ram_vid_q : f_sg ? f_sg_byte : font_vid_q;
+        r_font    <= f_gaiji_here ? cg_ram_vid_q : f_sg ? f_sg_byte : font_vid_q;
         r_jis_ok  <= f_jis_here_r;
         r_jis_2nd <= f_pair2nd_r;
-        r_gaiji_2nd <= f_gaiji && f_half_here && p_gaiji &&
+        r_gaiji_2nd <= f_gaiji_here && f_half_here && p_gaiji &&
                        ((code_lo_r & 8'h7F) == (p_code_lo & 8'h7F)) &&
                        ((code_hi_r & 8'h7F) == (p_code_hi & 8'h7F));
-        p_gaiji   <= f_gaiji;
+        p_gaiji   <= f_gaiji_here;
         p_code_lo <= code_lo_r;
         p_code_hi <= code_hi_r;
         r_wordidx <= f_wordidx;
@@ -802,7 +803,7 @@ module pc9821_crtc_ref (
         r_code_lo <= code_lo_r;
         r_attr    <= attr_r;
         r_valid   <= 1'b1;
-        f_half    <= f_gaiji & ~f_half_here;
+        f_half    <= f_gaiji_here & ~f_half_here;
       end
     end
   end
@@ -812,7 +813,7 @@ module pc9821_crtc_ref (
   wire [2:0] px40 = adot[3:1];
   wire       glyph_bit = v_col40 ? r_font[~px40] : r_font[~px80];
   wire       ank_ok   = (r_code_hi == 8'h00);
-  wire       gaiji_ok = (|r_code_hi) &&
+  wire       gaiji_ok = !r_jis_2nd && (|r_code_hi) &&
                         (((r_code_lo & 8'h7F) == 8'h56) ||
                          ((r_code_lo & 8'h7F) == 8'h57));
   wire       jis_ok   = (|r_code_hi) && !gaiji_ok && r_jis_ok;
@@ -862,7 +863,7 @@ module pc9821_crtc_ref (
   wire        csr_here = csr_own || csr_pair;
 
   wire ul_on = underline && (r_raster == 4'd15);
-  wire vl_on = vl_attr && !v_mode1_sg && (px80 == 3'd4);
+  wire vl_on = vl_attr && !v_mode1_sg && ((v_col40 ? px40 : px80) == 3'd4);
   wire glyph_data = glyph_on && r_attr[0] && !blink_off;
   wire pix_on = (glyph_data ^ reverse ^ csr_here) || ul_on || vl_on;
 

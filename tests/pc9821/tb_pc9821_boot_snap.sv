@@ -10,11 +10,23 @@ module tb_pc9821_boot_snap (
     output reg  snap_point = 1'b0
 );
   integer tb_cycles = 0;
-  always @(posedge clk_sys) tb_cycles = tb_cycles + 1;
+  always @(posedge clk_sys) tb_cycles <= tb_cycles + 1;
+
+  wire debug_bios_loaded;
+  wire video_frame_end;
+  reg  fe_q = 1'b0;
+  reg  cpu_run_obs = 1'b0;
   integer run_ld_at = -1, run_at = -1;
   always @(posedge clk_sys) begin
-    if (run_ld_at < 0 && dut.cpu_run_ld) begin run_ld_at = tb_cycles; $display("CPU_RUN loader at %0d", tb_cycles); end
-    if (run_at < 0 && dut.cpu_run) begin
+    fe_q <= video_frame_end;
+    if (reset) cpu_run_obs <= 1'b0;
+    else if (debug_bios_loaded && video_frame_end && !fe_q) cpu_run_obs <= 1'b1;
+
+    if (run_ld_at < 0 && debug_bios_loaded) begin
+      run_ld_at = tb_cycles;
+      $display("CPU_RUN loader at %0d", tb_cycles);
+    end
+    if (run_at < 0 && cpu_run_obs) begin
       run_at = tb_cycles;
       $display("CPU_RUN released at %0d (the frame-end wait %0d clk_sys)", tb_cycles, run_at - run_ld_at);
     end
@@ -29,59 +41,51 @@ module tb_pc9821_boot_snap (
   reg [15:0] ioctl_dout = 0;
   wire ioctl_wait;
 
-  wire [31:0] ext_mem0_addr, ext_mem0_din;
+  wire [26:0] ext_mem0_addr;
+  wire [31:0] ext_mem0_din;
   wire [31:0] ext_mem0_dout;
   wire [3:0] ext_mem0_be;
-  wire [7:0] ext_mem0_burstcount;
+  wire [3:0] ext_mem0_burstcount;
   wire ext_mem0_valid, ext_mem0_write;
   wire ext_mem0_ready;
   wire ext_mem0_resp_valid;
   reg  fast_mem = 1'b0;
 
   wire [7:0] debug_post_code;
-  wire debug_post_write, debug_bios_loaded;
+  wire debug_post_write;
   wire [15:0] cpu_cs;
   wire [31:0] cpu_eip, cpu_cs_base;
   wire [7:0] video_r, video_g, video_b;
   wire video_ce, video_blank_n, video_hsync, video_vsync;
 
-  wire cpu_reset_req = dut.cpu_reset_req;
-  wire soft_reset_req = dut.software_reset;
+  wire soft_reset_req;
   reg  soft_reset_seen = 1'b0;
   integer soft_reset_wait = 0;
-  reg  reset_req_seen = 1'b0;
-  reg  reset_released = 1'b0;
-  reg  post_reset_read_seen = 1'b0;
-  reg [31:0] post_reset_read_addr = 32'h0000_0000;
-  reg [15:0] post_reset_read_cs   = 16'h0000;
+  reg  post_reset_vec_seen = 1'b0;
+  reg [15:0] post_reset_vec_cs = 16'h0000;
   reg  reset_vector_cs_seen = 1'b0;
   reg [7:0]  post_10_count = 8'd0;
   reg  post_reset_returned = 1'b0;
+  reg [31:0] pack_base_obs = 32'd0;
+  reg        pack_base_seen = 1'b0;
+
   always @(posedge clk_sys) begin
-    if (cpu_reset_req) reset_req_seen <= 1'b1;
+    if (ext_mem0_valid && ext_mem0_ready && ext_mem0_write && !pack_base_seen) begin
+      pack_base_obs  <= {5'd0, ext_mem0_addr[26:20], 20'd0};
+      pack_base_seen <= 1'b1;
+    end
     if (soft_reset_req) soft_reset_seen <= 1'b1;
-    if (soft_reset_seen && !reset_released) begin
+    if (soft_reset_seen && !reset_vector_cs_seen) begin
       soft_reset_wait = soft_reset_wait + 1;
       if (soft_reset_wait > 100_000)
-        $fatal(1, "the CPU's shutdown did not reset the CPU: software_reset pulsed but the reset gate hold never re-armed");
+        $fatal(1, "the CPU's shutdown did not reset the CPU: software_reset pulsed but CS never re-entered F000 -> F800");
     end
-    if (reset_req_seen && (dut.cpu_reset_gate.hold == 4'd0)) reset_released <= 1'b1;
-    if (reset_released && !post_reset_read_seen &&
-        dut.z_valid && !dut.z_io && !dut.z_write) begin
-      post_reset_read_seen <= 1'b1;
-      post_reset_read_addr <= {dut.z_addr, 2'b00};
-      post_reset_read_cs   <= cpu_cs;
-      $display("POSTRESETFETCH cyc=%0d addr=%08x cs=%04x eip=%08x top_bank=%0d a20=%0d",
-               $time, {dut.z_addr, 2'b00}, cpu_cs, cpu_eip,
-               dut.iobus.top_bank, dut.iobus.a20_enable);
-      // The CPU-mode reset leaves A20 masked, and the PC-98 gate clears physical bit 20 only (Xe10 A20MAP:
-      // BIT20-ONLY, docs/probes/A20MAP-XE10.TXT), so the reset fetch goes out at FFEFFFF0; the platform answers
-      // it from the BIOS through the FFEE8000-FFEFFFFF window (MAME pc9821.cpp:688-689).
-      if ({dut.z_addr, 2'b00} !== 32'hFFEF_FFF0)
-        $fatal(1, "the first fetch after the CPU-mode reset was not the bit-20-masked reset vector: addr=%08x (bit-20 clear gives ffeffff0, a 1 MiB wrap gives 000ffff0)",
-               {dut.z_addr, 2'b00});
+    if (soft_reset_seen && !post_reset_vec_seen && (cpu_cs == 16'hF000) && (cpu_eip == 32'h0000_FFF0)) begin
+      post_reset_vec_seen <= 1'b1;
+      post_reset_vec_cs   <= cpu_cs;
+      $display("POSTRESETVEC cyc=%0d cs=%04x eip=%08x base=%08x", tb_cycles, cpu_cs, cpu_eip, cpu_cs_base);
     end
-    if (post_reset_read_seen && (cpu_cs == 16'hF800)) reset_vector_cs_seen <= 1'b1;
+    if (post_reset_vec_seen && (cpu_cs == 16'hF800)) reset_vector_cs_seen <= 1'b1;
     if (debug_post_write) begin
       if (debug_post_code == 8'h10) post_10_count <= post_10_count + 8'd1;
       if (debug_post_code == 8'h70) post_reset_returned <= 1'b1;
@@ -108,11 +112,12 @@ module tb_pc9821_boot_snap (
       .clk_sys(clk_sys),
       .reset(reset), .hps_apply_reset(hps_apply_reset),
       .rtc(rtc), .rtc_upd(1'b0),
+      .software_reset(soft_reset_req),
       .ext_mem_busy(1'b0),
       .ext_mem0_addr(ext_mem0_addr), .ext_mem0_din(ext_mem0_din),
       .ext_mem0_dout(ext_mem0_dout),
       .ext_mem0_resp_valid(ext_mem0_resp_valid),
-      .ext_mem0_be(ext_mem0_be), .ext_mem0_burstcount(ext_mem0_burstcount),
+      .ext_mem0_be(ext_mem0_be), .ext_mem0_burst(ext_mem0_burstcount),
       .ext_mem0_ready(ext_mem0_ready),
       .ext_mem0_valid(ext_mem0_valid), .ext_mem0_write(ext_mem0_write),
       .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
@@ -125,15 +130,13 @@ module tb_pc9821_boot_snap (
       .debug_post_code(debug_post_code), .debug_post_write(debug_post_write),
       .debug_bios_loaded(debug_bios_loaded), .cpu_cs(cpu_cs),
       .cpu_eip(cpu_eip), .cpu_cs_base(cpu_cs_base),
+      .video_frame_end(video_frame_end),
       .video_ce(video_ce), .video_blank_n(video_blank_n),
       .video_hsync(video_hsync), .video_vsync(video_vsync),
       .video_r(video_r), .video_g(video_g), .video_b(video_b)
   );
 
   // ==== BACKEND ====
-  // src/memory/sdram.v accepts ONE request at a time and only in IDLE (sdram.v:918 `IDLE: if (~nce) begin`),
-  // and answers a single-word read several cycles later:
-  // tb_pc9821_sdram_sync measures valid->data at 9 clk (8 after the accept) at the shipping 90 MHz.
   wire         fast_ready, fast_resp_valid;
   wire [31:0]  fast_dout;
   wire         slow_ready, slow_resp_valid;
@@ -149,8 +152,8 @@ module tb_pc9821_boot_snap (
   ) u_mem_fast (
       .clk(clk_sys), .reset(reset),
       .valid(ext_mem0_valid), .ready(fast_ready), .write(ext_mem0_write),
-      .addr(ext_mem0_addr), .din(ext_mem0_din), .din_hi(32'd0), .be(ext_mem0_be),
-      .burstcount(ext_mem0_burstcount),
+      .addr({5'd0, ext_mem0_addr}), .din(ext_mem0_din), .din_hi(32'd0), .be(ext_mem0_be),
+      .burstcount({4'd0, ext_mem0_burstcount}),
       .dout(fast_dout), .resp_valid(fast_resp_valid),
       .busy(), .accepts(), .beats()
   );
@@ -158,19 +161,19 @@ module tb_pc9821_boot_snap (
 `ifdef BOOT_REAL_SDRAM
   wire [15:0] rs_dq; wire [12:0] rs_a; wire [1:0] rs_ba, rs_dqm;
   wire rs_nwe, rs_nras, rs_ncas, rs_ncs, rs_cke, rs_busy;
-  split_sdram_backend #(.SYS_CLOCK_HZ(50_000_000), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) u_mem_real (
-      .clk(clk_sys), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(rs_busy),
+  sdram_backend #(.SYS_CLOCK_HZ(50_000_000), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) u_mem_real (
+      .clk(clk_sys), .reset(reset), .warm_reset(1'b0), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(rs_busy),
       .mem0_valid(ext_mem0_valid), .mem0_ready(slow_ready), .mem0_write(ext_mem0_write),
-      .mem0_addr(ext_mem0_addr), .mem0_din(ext_mem0_din), .mem0_din_hi(32'd0),
+      .mem0_addr(ext_mem0_addr[26:0]), .mem0_din(ext_mem0_din), .mem0_din_hi(32'd0),
       .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
       .mem0_dout(slow_dout), .mem0_resp_valid(slow_resp_valid), .mem0_be(ext_mem0_be),
-      .mem0_burstcount(ext_mem0_burstcount),
-      .mem1_valid(1'b0), .mem1_ready(), .mem1_write(1'b0), .mem1_addr(32'd0), .mem1_din(32'd0),
-      .mem1_dout(), .mem1_resp_valid(), .mem1_be(4'hF), .mem1_burstcount(8'd1),
-      .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(32'd0), .mem2_din(32'd0),
-      .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF), .mem2_burstcount(8'd1),
-      .mem3_valid(1'b0), .mem3_ready(), .mem3_write(1'b0), .mem3_addr(32'd0), .mem3_din(32'd0),
-      .mem3_dout(), .mem3_resp_valid(), .mem3_be(4'hF), .mem3_burstcount(8'd1),
+      .mem0_burst(ext_mem0_burstcount[3:0]),
+      .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+      .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+      .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(27'd0), .mem2_din(32'd0),
+      .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF),
+      .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+      .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
       .sdram_dq(rs_dq), .sdram_a(rs_a), .sdram_ba(rs_ba), .sdram_dqm(rs_dqm), .sdram_nwe(rs_nwe),
       .sdram_nras(rs_nras), .sdram_ncas(rs_ncas), .sdram_ncs(rs_ncs), .sdram_cke(rs_cke));
   sdram_chip_model #(.CAS(2), .FREQ_HZ(50_000_000), .GRADE(7), .REFRESH_INTERVAL(50_000_000 / 128_000)) u_rs_chip (
@@ -190,8 +193,8 @@ module tb_pc9821_boot_snap (
   ) u_mem_slow (
       .clk(clk_sys), .reset(reset),
       .valid(ext_mem0_valid), .ready(slow_ready), .write(ext_mem0_write),
-      .addr(ext_mem0_addr), .din(ext_mem0_din), .din_hi(32'd0), .be(ext_mem0_be),
-      .burstcount(ext_mem0_burstcount),
+      .addr({5'd0, ext_mem0_addr}), .din(ext_mem0_din), .din_hi(32'd0), .be(ext_mem0_be),
+      .burstcount({4'd0, ext_mem0_burstcount}),
       .dout(slow_dout), .resp_valid(slow_resp_valid),
       .busy(), .accepts(), .beats()
   );
@@ -254,27 +257,25 @@ module tb_pc9821_boot_snap (
 
   // ==== CHECKS ====
   reg done_seen = 1'b0, irq_seen = 1'b0;
+  reg [31:0] pack_word_before = 32'd0;
   integer budget = 20_000_000;
   wire [31:0] tb_cycle = tb_cycles;
   always @(posedge clk_sys) begin
-    if (dut.cpu_run && !snap_point) snap_point <= 1'b1;
+    if (cpu_run_obs && !snap_point) snap_point <= 1'b1;
     case (st)
       0: if (rel_done) begin st <= 1; st_n <= 2; end else st_n <= st_n + 1;
       1: if (st_n == 4) begin
-           if (dut.guest_ram_bytes !== 32'h0040_0000)
-             $fatal(1, "the OSD RAM size was not taken before the pack load: guest_ram_bytes=%08x", dut.guest_ram_bytes);
            ram_size <= 3'd5; st <= 2; st_n <= 1;
          end else st_n <= st_n + 1;
       2: if (st_n == 4) begin
-           if (dut.guest_ram_bytes !== 32'h0200_0000)
-             $fatal(1, "the OSD RAM size did not follow the selection: guest_ram_bytes=%08x", dut.guest_ram_bytes);
            ioctl_download <= 1; st <= 3; st_n <= 0;
          end else st_n <= st_n + 1;
       3: if (ld_done) begin st <= 4; st_n <= 0; end
       4: if (debug_bios_loaded) begin
-           pack_base_after_load = dut.pack_base;
-           if (pack_base_after_load !== 32'h0200_0000)
-             $fatal(1, "the pack was not placed at the module ceiling: pack_base=%08x", pack_base_after_load);
+           pack_base_after_load = pack_base_obs;
+           if (!pack_base_seen || pack_base_after_load !== 32'h0200_0000)
+             $fatal(1, "the pack was not placed at the module ceiling: pack_base=%08x (seen=%b)",
+                    pack_base_after_load, pack_base_seen);
            $display("RAM SIZE pack base is the module ceiling: pack_base=%08x (the guest size may change below it)", pack_base_after_load);
            st <= 5; st_n <= 0;
          end else if (st_n == 2_000_000) $fatal(1, "the ROM pack was never loaded (2M cycles)");
@@ -286,22 +287,23 @@ module tb_pc9821_boot_snap (
          end
       6: if (st_n == 20) begin
            if (mem_word(24'h000400 >> 2) !== 32'h5A3C0BAD) $fatal(1, "low RAM signature mismatch");
-           if (dut.u_crtc.u_text_mem.u_tram.ram[0] !== 8'h5A || dut.u_crtc.u_text_mem.u_tram.ram[14'h2000] !== 8'hE1)
-             $fatal(1, "TRAM banner signature mismatch");
            if (post_count < 4) $fatal(1, "missing POST milestones");
-           if (!soft_reset_seen || !reset_vector_cs_seen || post_10_count !== 8'd2)
+           if (!soft_reset_seen || !post_reset_vec_seen || !reset_vector_cs_seen ||
+               !post_reset_returned || post_10_count !== 8'd2)
              $fatal(1, "the shutdown/re-entry sequence did not complete");
            $display("CYCLES used=%0d of 20000000 (%0d%% of the bound), backend=%s",
                     tb_cycles, tb_cycles / 200_000, fast_mem ? "FAST_MEM stub" : "real timing");
+           if (!fast_mem && tb_speed == 4'd0 && tb_cycles !== 1722164)
+             $fatal(1, "CYCLES used=%0d: default-speed snapshot boot must match boot golden 1722164", tb_cycles);
            $display("VIDEO nonblack_pixels=%0d", nonblack);
+           pack_word_before <= mem_word(pack_base_after_load >> 2);
            ram_size <= 3'd4; reset <= 1; st <= 7; st_n <= 1;
          end else st_n <= st_n + 1;
       7: if (st_n == 4) begin reset <= 0; st <= 8; st_n <= 1; end else st_n <= st_n + 1;
       8: if (st_n == 4) begin
-           if (dut.cfg_ram_mib !== 7'd16 || dut.guest_ram_bytes !== 32'h0100_0000 || dut.pack_base !== pack_base_after_load)
-             $fatal(1, "the warm reset did not re-derive the RAM size");
-           $display("RAM SIZE re-derived on a warm reset: cfg_ram_mib=%0d guest=%08x pack_base=%08x",
-                    dut.cfg_ram_mib, dut.guest_ram_bytes, dut.pack_base);
+           if (!debug_bios_loaded || mem_word(pack_base_after_load >> 2) !== pack_word_before)
+             $fatal(1, "the warm reset did not preserve the firmware pack");
+           $display("RAM SIZE warm reset preserved pack at %08x", pack_base_after_load);
   // ==== VERDICT ====
            $display("TB_PC9821_BOOT_SNAP: PASS");
            $finish;

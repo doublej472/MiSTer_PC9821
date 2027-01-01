@@ -149,10 +149,20 @@ module tb_pc9821_pit_driver_rate;
     $display("TB_PC9821_PIT_DRIVER_RATE: PIT input clock %0d Hz, SYS_CLOCK_HZ %0d, driver divisor %0d",
              PIT_HZ, SYS_HZ, DIV_STRAP5);
 
+    // Program channel 2 to mode 3, divisor 2: out2 toggles on every source tick.
+    pit_write(2'd3, 8'hB6);
+    pit_write(2'd2, 8'h02);
+    pit_write(2'd2, 8'h00);
     tick_count = 0;
-    for (i = 0; i < 1_000_000; i = i + 1) begin
-      @(posedge clk);
-      if (dut.pit_tick) tick_count = tick_count + 1;
+    begin : count_src_ticks
+      reg prev_out2;
+      prev_out2 = out2;
+      for (i = 0; i < 1_000_000; i = i + 1) begin
+        @(posedge clk);
+        #1;
+        if (out2 !== prev_out2) tick_count = tick_count + 1;
+        prev_out2 = out2;
+      end
     end
     checks = checks + 1;
     if (tick_count < 49151 || tick_count > 49152) begin

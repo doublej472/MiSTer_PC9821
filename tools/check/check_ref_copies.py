@@ -30,11 +30,13 @@ FROZEN = {
                                     {"pc9821_pegc_storebuf": "pc9821_pegc_storebuf_ref"}),
     "pc9821_gfx_palette_ref.sv": ("8c2bb1f2", "src/pc9821/video/pc9821_gfx_palette.sv",
                                   {"pc9821_gfx_palette": "pc9821_gfx_palette_ref"}),
-    "pc9821_block_share_ref.sv": ("7d85c661", "src/pc9821/storage/pc9821_block_share.sv",
-                                  {"pc9821_block_share": "pc9821_block_share_ref"}),
     "pc9821_egc_par.sv": ("81c98be5^", "src/pc9821/core/pc9821_egc.sv",
                           {"pc9821_egc": "pc9821_egc_par"},
                           [r"\bpackage\s+pc9821_egc_pkg\b.*?\bendpackage\b"]),
+    "jt12_div_ref.v": ("c3f565ea3", "src/opna/jt12/hdl/jt12_div.v",
+                       {"jt12_div": "tb_ref_jt12_div_upstream"}),
+    "jt12_rst_ref.v": ("c3f565ea3", "src/opna/jt12/hdl/jt12_rst.v",
+                       {"jt12_rst": "tb_ref_jt12_rst_upstream"}),
 }
 
 LOCKSTEP = {
@@ -46,6 +48,7 @@ LOCKSTEP = {
     "pc9821_pcm86_ref.sv": "tb_pc9821_pcm86_equiv",
     "pc9821_pegc_ref.sv": "tb_pc9821_pegc_equiv",
     "pc9821_hdd_image_ref.sv": "tb_pc9821_hdd_image_equiv",
+    "pc9821_block_share_ref.sv": "tb_pc9821_block_cap_equiv",
 }
 
 MODELS = {"pc9821_egc_ref.sv", "pc9821_grcg_ref.sv"}
@@ -81,7 +84,9 @@ def differences(ref_text: str, src_text: str, renames: dict[str, str]) -> list[s
 
 def check() -> int:
     bad, skip = [], []
-    on_disk = {p.name for p in (ROOT / TB).glob("pc9821_*_ref.sv")} | {"pc9821_egc_par.sv"}
+    on_disk = ({p.name for p in (ROOT / TB).glob("pc9821_*_ref.sv")}
+               | {p.name for p in (ROOT / TB).glob("jt12_*_ref.v")}
+               | {"pc9821_egc_par.sv"})
     for name in sorted(on_disk - set(FROZEN) - set(LOCKSTEP) - MODELS):
         bad.append(f"{name}: not listed as FROZEN, LOCKSTEP or a model in this tool")
     for name in sorted((set(FROZEN) | set(LOCKSTEP) | MODELS) - on_disk):

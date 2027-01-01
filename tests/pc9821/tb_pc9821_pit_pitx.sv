@@ -23,8 +23,21 @@ module tb_pc9821_pit_pitx;
   );
 
   integer errors = 0;
-  integer pit_clocks = 0;
-  always @(posedge clk) if (dut.pit_tick) pit_clocks <= pit_clocks + 1;
+  // Channel 2 in mode 3, divisor 2 toggles out2 on every PIT source clock.
+  reg     ch2_armed = 1'b0;
+  reg     out2_prev = 1'b0;
+  integer pit_clocks_q = 0;
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      out2_prev    <= 1'b0;
+      pit_clocks_q <= 0;
+    end else begin
+      out2_prev <= out2;
+      if (ch2_armed && (out2 !== out2_prev))
+        pit_clocks_q <= pit_clocks_q + 1;
+    end
+  end
+  wire integer pit_clocks = pit_clocks_q + ((ch2_armed && (out2 !== out2_prev)) ? 1 : 0);
 
   // ==== STIMULUS ====
   task automatic write_pit(input [1:0] port, input [7:0] value);
@@ -101,6 +114,10 @@ module tb_pc9821_pit_pitx;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
+    write_pit(2'd3, 8'hB6);
+    write_pit(2'd2, 8'h02);
+    write_pit(2'd2, 8'h00);
+    ch2_armed = 1'b1;
 
     // PBCD
     write_pit(2'd3, 8'h35);

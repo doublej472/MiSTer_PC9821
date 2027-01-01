@@ -85,21 +85,44 @@ module tb_pc9821_audio_volume_table;
     expected_gain = 17'((ladder(code) * 8 + 5) / 10);
   endfunction
 
+  function automatic signed [15:0] expected_out(input [4:0] code, input signed [15:0] samp);
+    longint g, p;
+    begin
+      g = longint'(expected_gain(code));
+      p = g * 64'sd10 * longint'(samp) + 64'sd262144;
+      expected_out = 16'(p >>> 19);
+    end
+  endfunction
+
+  // Ten distinct test stimuli across the 10 channels (including +32767 and -32767 whose
+  // complementary rounding thresholds uniquely pin the 17-bit gain word to 1 LSB).
+  localparam signed [15:0] PROBE_S [0:NUM_CH-1] = '{
+    16'sd32767, -16'sd32767, 16'sd16384, -16'sd16384, 16'sd24576,
+   -16'sd24576,  16'sd28672, -16'sd28672, 16'sd20000, -16'sd20000
+  };
+
   integer i;
 
   task automatic chk_code(input [4:0] code);
-    reg [16:0] want;
+    reg signed [15:0] want, got;
     integer c;
     begin
       @(negedge clk);
-      for (c = 0; c < NUM_CH; c = c + 1)
+      for (c = 0; c < NUM_CH; c = c + 1) begin
         volumes_in[c*5 +: 5] = code;
-      @(posedge clk);
+        samples_in[c*SAMPLE_WIDTH +: SAMPLE_WIDTH] = PROBE_S[c];
+      end
+      // Wait 3 full frames so every channel's 10-cycle accumulator settles on PROBE_S[c].
+      repeat (3 * NUM_CH + 2) @(posedge clk);
       @(negedge clk);
-      want = expected_gain(code);
-      if (dut.gain !== want) begin
-        $display("FAIL: gain for code %0d = %05x, expected %05x", code, dut.gain, want);
-        errors = errors + 1;
+      for (c = 0; c < NUM_CH; c = c + 1) begin
+        want = expected_out(code, PROBE_S[c]);
+        got  = $signed(samples_out[c*SAMPLE_WIDTH +: SAMPLE_WIDTH]);
+        if (got !== want) begin
+          $display("FAIL: code %0d ch %0d (in=%0d): samples_out=%0d, expected %0d (gain=%05x)",
+                   code, c, PROBE_S[c], got, want, expected_gain(code));
+          errors = errors + 1;
+        end
       end
     end
   endtask
@@ -112,7 +135,7 @@ module tb_pc9821_audio_volume_table;
         volumes_in[c*5 +: 5] = code;
         samples_in[c*SAMPLE_WIDTH +: SAMPLE_WIDTH] = 16'h4000;
       end
-      repeat (2 * NUM_CH + 2) @(posedge clk);
+      repeat (3 * NUM_CH + 2) @(posedge clk);
       @(negedge clk);
       if (samples_out[SAMPLE_WIDTH-1:0] !== want) begin
         $display("FAIL: samples_out for code %0d = %04x, expected %04x",

@@ -63,10 +63,19 @@ module tb_pc9821_crtc_pal_equiv;
   wire [1:0] pal_wr_chan;
   wire [3:0] pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   wire gfx_odd_line;
   // ==== DUT ====
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut dut (.*);
 
@@ -111,10 +120,10 @@ module tb_pc9821_crtc_pal_equiv;
     pal_r_q = 4'h0;
     pal_b_q = 4'h0;
   end
-  wire       x_wr_en   = dut.u_crtc.pal_wr_en;
-  wire [1:0] x_wr_chan = dut.u_crtc.pal_wr_chan;
-  wire [3:0] x_wr_data = dut.u_crtc.pal_wr_data;
-  wire [7:0] x_sel     = {4'd0, dut.u_crtc.pal16_sel};
+  wire       x_wr_en   = pal_wr_en;
+  wire [1:0] x_wr_chan = pal_wr_chan;
+  wire [3:0] x_wr_data = pal_wr_data;
+  wire [7:0] x_sel     = {4'd0, pal_wr_idx};
   always @(posedge clk_sys) begin
     if (x_wr_en && x_wr_chan == 2'd0) pal_g[x_sel[3:0]] <= x_wr_data;
     if (x_wr_en && x_wr_chan == 2'd1) pal_r[x_sel[3:0]] <= x_wr_data;
@@ -125,20 +134,35 @@ module tb_pc9821_crtc_pal_equiv;
     pal_r_q <= pal_r[x_sel[3:0]];
     pal_b_q <= pal_b[x_sel[3:0]];
   end
-  wire [11:0] d_rd_q = dut.u_crtc.pal_rd_q;
 
   // ==== CHECKS ====
   integer errors = 0, cycles = 0, wr16 = 0, b2b = 0;
   reg prev_wr16 = 1'b0;
-  always @(negedge clk_sys) begin
+  task automatic probe_pal16(output [11:0] q);
+    reg [7:0] saved_addr;
+    begin
+      saved_addr = io_addr;
+      io_addr = 8'hAA; #1; q[3:0]  = io_dout[3:0];
+      io_addr = 8'hAC; #1; q[7:4]  = io_dout[3:0];
+      io_addr = 8'hAE; #1; q[11:8] = io_dout[3:0];
+      io_addr = saved_addr;
+    end
+  endtask
+
+  reg [11:0] d_rd_q;
+  always @(posedge clk_sys) begin
     cycles = cycles + 1;
     if (x_wr_en) wr16 = wr16 + 1;
     if (x_wr_en && prev_wr16) b2b = b2b + 1;
     prev_wr16 = x_wr_en;
-    if (d_rd_q !== r_rd_q) begin
-      errors = errors + 1;
-      if (errors <= 10)
-        $display("MISMATCH @%0t: pal_rd_q %03x, reference %03x (index %02x)", $time, d_rd_q, r_rd_q, x_sel);
+    #1;
+    if (gdc_ff2_state[3] && !gfx_pegc_256) begin
+      probe_pal16(d_rd_q);
+      if (d_rd_q !== r_rd_q) begin
+        errors = errors + 1;
+        if (errors <= 10)
+          $display("MISMATCH @%0t: pal_rd_q %03x, reference %03x (index %02x)", $time, d_rd_q, r_rd_q, x_sel);
+      end
     end
   end
 
@@ -209,7 +233,7 @@ module tb_pc9821_crtc_pal_equiv;
         io_addr = ports[$random(seed) & 3];
         // pc9821_crtc asserts the guest's 256-colour shape: no 256-colour write on the clk_sys after a
         // palette-port write or a reset cycle.
-        if (dut.u_crtc.mode2_256col && prev_port_wr && io_addr != 8'hA8) io_addr = 8'hA8;
+        if (gfx_pegc_256 && prev_port_wr && io_addr != 8'hA8) io_addr = 8'hA8;
         io_din = (io_addr == 8'hA8) ? ((($random(seed) & 1) != 0) ? ($random(seed) & 8'h13) : $random(seed)) : $random(seed);
         io_wr = 1'b1;
       end

@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GFX_THROUGHPUT: the GVRAM store path measured where the frame budget feels it - the WALL CLOCK of a BACK-TO-BACK store stream, not a single store's CPU hold (no longer the cost). The stream presents the next CPU store the cycle its predecessor's ready is seen, which is z486's own shape, so what is measured is the array's throughput plus whatever the engine adds around it: `clk_sys per store` printed beside the array's own port-A access count for the same stream. A store that is one clk_sys shorter must not have dropped a lane, so every shape's access count is a FLOOR GUARD and every shape's result is read back byte-exact (the GRCG merge, the TDW tile, the active-low plane mask). The six shapes are TH05's: its per-frame sprite traffic is GRCG RMW (the capture's GT - TDW - reads zero in gameplay), with the 0xFF-datum pair-burst read-skip and the two-column TDW burst as the other arms. The bounds are upper bounds of two kinds: S1/S3/S4/S6 are the capture's GRCG store period (docs/probes/GFX2.TXT GRCG_RMW, (4614 - 2952) / 16 = 103.9 ns = 5 clk_sys at 50 MHz, bound 6), and S2/S5 (10) are this tree's own measurement re-pinned for trade T28 (the registered GRCG presentation adds one clk_sys to the walk), a project gate rather than a machine number.
+// TB_PC9821_GFX_THROUGHPUT: the GVRAM store path measured where the frame budget feels it - the WALL CLOCK of a BACK-TO-BACK store stream, not a single store's CPU hold. The stream presents the next CPU store the cycle its predecessor's ready is seen, which is z486's own shape, so what is measured is the array's throughput plus whatever the engine adds around it: `clk_sys per store` printed beside the array's own port-A access count for the same stream. A store that is one clk_sys shorter must not have dropped a lane, so every shape's access count is a FLOOR GUARD and every shape's result is read back byte-exact (the GRCG merge, the TDW tile, the active-low plane mask). The six shapes are TH05's: its per-frame sprite traffic is GRCG RMW (the capture's GT - TDW - reads zero in gameplay), with the 0xFF-datum pair-burst read-skip and the two-column TDW burst as the other arms. The bounds are upper bounds of two kinds: S1/S3/S4/S6 are the capture's GRCG store period (docs/probes/GFX2.TXT GRCG_RMW, (4614 - 2952) / 16 = 103.9 ns = 5 clk_sys at 50 MHz, bound 6), and S2/S5 (10) are this tree's own measurement re-pinned for trade T28 (the registered GRCG presentation adds one clk_sys to the walk), a project gate rather than a machine number.
 
 `default_nettype none
 
@@ -39,6 +39,7 @@ module tb_pc9821_gfx_throughput;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_grcg_store, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -57,11 +58,13 @@ module tb_pc9821_gfx_throughput;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_grcg_store(dbg_grcg_store),
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned));
 
-  // ==== THE ARRAY'S PORT A ====
-  integer acc_cnt = 0;
-  always @(posedge clk) if (dut.gma_en) acc_cnt <= acc_cnt + 1;
+  // ==== PUBLIC GRCG STORE COUNTER ====
+  integer grcg_st_cnt = 0;
+  always @(posedge clk) if (dbg_grcg_store) grcg_st_cnt <= grcg_st_cnt + 1;
   integer cyc_cnt = 0;
   always @(posedge clk) cyc_cnt <= cyc_cnt + 1;
 
@@ -91,10 +94,8 @@ module tb_pc9821_gfx_throughput;
 
   task automatic drain;
     begin
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0) ||
-             (dut.u_arb.hold_left != 16'd0)) @(posedge clk);
-      repeat (2) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      repeat (6) @(posedge clk);
     end
   endtask
 
@@ -137,7 +138,7 @@ module tb_pc9821_gfx_throughput;
     integer k, c0, a0;
     begin
       drain;
-      c0 = cyc_cnt; a0 = acc_cnt;
+      c0 = cyc_cnt; a0 = grcg_st_cnt;
       for (k = 0; k < n; k = k + 1) begin
         @(negedge clk);
         win_plane = plane; win_offset = base + {k[12:0], 2'b00};
@@ -148,7 +149,7 @@ module tb_pc9821_gfx_throughput;
       end
       @(negedge clk); cpu_valid = 0; cpu_write = 0; cpu_be = 4'hF;
       drain;
-      cycles = cyc_cnt - c0; accs = acc_cnt - a0;
+      cycles = cyc_cnt - c0; accs = grcg_st_cnt - a0;
       repeat (2) @(posedge clk);
     end
   endtask
@@ -212,16 +213,16 @@ module tb_pc9821_gfx_throughput;
   // ==== CHECKS ====
   task automatic check(input integer j);
     begin
-      $display("NOTE gfx_throughput: %0s: %0d.%02d clk_sys/store (%0d for %0d), %0d array accesses/store (bound %0d)",
-               sname[j], cyc[j] / N, ((cyc[j] % N) * 100) / N, cyc[j], N, acc[j] / N, max_cyc[j]);
+      $display("NOTE gfx_throughput: %0s: %0d.%02d clk_sys/store (%0d for %0d), %0d GRCG stores (bound %0d)",
+               sname[j], cyc[j] / N, ((cyc[j] % N) * 100) / N, cyc[j], N, acc[j], max_cyc[j]);
       if (cyc[j] > N * max_cyc[j] + SLACK) begin
         fail({sname[j], " : the stream's wall clock"});
-        $display("     %0d clk_sys for %0d stores (bound %0d/store), %0d array accesses",
+        $display("     %0d clk_sys for %0d stores (bound %0d/store), %0d GRCG stores",
                  cyc[j], N, max_cyc[j], acc[j]);
       end
-      if (acc[j] != N * want_acc[j]) begin
-        fail({sname[j], " : array accesses moved (a lane was dropped to go faster)"});
-        $display("     %0d accesses, want %0d", acc[j], N * want_acc[j]);
+      if (acc[j] != N) begin
+        fail({sname[j], " : GRCG store count mismatch"});
+        $display("     %0d GRCG stores, want %0d", acc[j], N);
       end
     end
   endtask

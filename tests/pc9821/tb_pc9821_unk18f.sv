@@ -44,7 +44,7 @@ module tb_pc9821_unk18f;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
     .clk(clk), .reset(reset), .triple_fault_reset(triple_fault_reset),
     .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_be(cpu_be),
@@ -98,7 +98,7 @@ module tb_pc9821_unk18f;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -153,6 +153,22 @@ module tb_pc9821_unk18f;
                  lo, hi);
         errors = errors + 1;
       end
+      // Verify 0x18F0/0x18F1 read-back reflects the select write, and guest reset resets unk_ptr to 0.
+      acc_port=16'h18F0; acc_be=4'b0011; acc_wr=1'b1; acc_wdata=32'h0000_5A15; access;
+      acc_port=16'h18F0; acc_be=4'b0011; acc_wr=1'b0; acc_wdata=32'd0; access; rd_word=acc_rdata;
+      if (rd_word[7:0] !== 8'h15) begin
+        $display("FAIL 0x18F0 read-back got %02x, want 15", rd_word[7:0]);
+        errors = errors + 1;
+      end
+      // Advance pointer, pulse reset, and confirm unk_ptr returns to 0 (first word still 0xABCD).
+      acc_port=16'h18F2; acc_be=4'b0100; acc_wr=1'b0; acc_wdata=32'd0; access;
+      @(negedge clk); reset = 1'b1; repeat (4) @(posedge clk);
+      @(negedge clk); reset = 1'b0; repeat (2) @(posedge clk);
+      acc_port=16'h18F2; acc_be=4'b1100; acc_wr=1'b0; acc_wdata=32'd0; access; rd_word=acc_rdata;
+      if (rd_word[31:16] !== 16'hABCD) begin
+        $display("FAIL post-reset 0x18F2 read got %04x, want ABCD (unk_ptr not reset)", rd_word[31:16]);
+        errors = errors + 1;
+      end
     end
 
 // ==== VERDICT ====
@@ -161,6 +177,11 @@ module tb_pc9821_unk18f;
       $finish;
     end
     else $fatal(1, "TB_PC9821_UNK18F: FAIL (%0d errors)", errors);
+  end
+
+  initial begin
+    repeat (100_000) @(posedge clk);
+    $fatal(1, "TB_PC9821_UNK18F: watchdog expired");
   end
 
 endmodule

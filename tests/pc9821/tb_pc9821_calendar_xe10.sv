@@ -56,6 +56,21 @@ module tb_pc9821_calendar_xe10;
       .tick_we(t3_we), .tick_rd(1'b0), .tick_din(t3_din), .tick_dout(t3_dout),
       .cdat(t3_cdat), .irq(irq3));
 
+  // KIT14 CALS2 OP / KIT15 CALS3 TP/IV/IR instance: 16 kHz (TICK64_N=250, non-multiple of 64 so
+  // the 4096 Hz fractional Bresenham divider is exercised while 1 s = 16,000 cycles).
+  localparam integer HZ4 = 16_000;
+  reg        t4_cmd_we = 0, t4_we = 0, t4_rd = 0;
+  reg  [7:0] t4_cmd_din = 0, t4_din = 0;
+  wire [7:0] t4_mode_dout, t4_dout;
+  wire       t4_cdat, irq4;
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ4)) /* time-scaled instance */ dut4 (
+      .clk(clk), .rst_n(rst_n),
+      .rtc_bcd(56'd0), .rtc_load(1'b0),
+      .cmd_we(t4_cmd_we), .cmd_din(t4_cmd_din),
+      .mode_we(1'b0), .mode_din(8'h00), .mode_dout(t4_mode_dout),
+      .tick_we(t4_we), .tick_rd(t4_rd), .tick_din(t4_din), .tick_dout(t4_dout),
+      .cdat(t4_cdat), .irq(irq4));
+
   integer errors = 0;
 
   // ==== STIMULUS ====
@@ -152,6 +167,77 @@ module tb_pc9821_calendar_xe10;
     end
   endtask
 
+  task automatic d4_cmd(input [7:0] d);
+    begin
+      @(negedge clk); t4_cmd_din = d; t4_cmd_we = 1;
+      @(negedge clk); t4_cmd_we = 0;
+    end
+  endtask
+
+  task automatic d4_send_serial(input [3:0] opcode);
+    integer i;
+    reg [3:0] ah;
+    reg [7:0] al;
+    begin
+      ah = opcode;
+      for (i = 0; i < 4; i = i + 1) begin
+        al = ah[0] ? 8'h27 : 8'h07;
+        d4_cmd(al);
+        d4_cmd(al | 8'h10);
+        ah = ah >> 1;
+      end
+      al = al & 8'hEF;
+      d4_cmd(al);
+      d4_cmd(al | 8'h08);
+      d4_cmd(al & 8'hF7);
+    end
+  endtask
+
+  task automatic d4_w128(input [7:0] d);
+    begin
+      @(negedge clk); t4_din = d; t4_we = 1;
+      @(negedge clk); t4_we = 0;
+    end
+  endtask
+
+  task automatic d4_r128(output [7:0] d);
+    begin
+      @(negedge clk); t4_rd = 1; d = t4_dout;
+      @(negedge clk); t4_rd = 0;
+    end
+  endtask
+
+  task automatic d4_count_falls(input integer cyc, output integer falls);
+    integer i;
+    reg prev;
+    begin
+      falls = 0;
+      prev = irq4;
+      for (i = 0; i < cyc; i = i + 1) begin
+        @(posedge clk); #1;
+        if (prev && !irq4) falls = falls + 1;
+        prev = irq4;
+      end
+    end
+  endtask
+
+  task automatic d4_wait_fall(input integer limit, output integer waited);
+    integer i;
+    reg prev;
+    begin
+      waited = -1;
+      prev = irq4;
+      for (i = 1; i <= limit; i = i + 1) begin
+        @(posedge clk); #1;
+        if (prev && !irq4) begin
+          waited = i;
+          i = limit + 1;
+        end
+        prev = irq4;
+      end
+    end
+  endtask
+
   // ==== CHECKS ====
   task automatic check_row(input [7:0] cfg, input bit rd, input integer n_xe10,
                            input [7:0] v_xe10);
@@ -219,6 +305,161 @@ module tb_pc9821_calendar_xe10;
       end
     end
 
+    // ---- KIT14 CALS2 OP & KIT15 CALS3 TP/IV/IR (uPD4990A serial opcodes 4-E) ----
+    // docs/probes/KIT14-XE10-CALS2.TXT:214-242, docs/probes/KIT15-XE10-CALS3.TXT:40-60.
+    begin : tp_and_intervals
+      integer f80, f81, f83, fdis, f00, dt1, dt2, dt3;
+      reg [7:0] v4;
+      integer win250;
+      win250 = HZ4 / 4; // 0.25 s = 4000 cycles
+
+      // Wait until dut4 irq4 is high (past reset-low state).
+      d4_w128(8'h80);
+      d4_wait_fall(HZ4, dt1);
+      while (!irq4) @(posedge clk);
+
+      // TP opcodes 4..7 across 0x128 = 0x80 (/1), 0x81 (/2), 0x83 (/4).
+      // Expected falls in 0.25 s: op4=16/8/4, op5=64/32/16, op6=512/256/128, op7=1024/512/256.
+      begin : tp_rows
+        integer op_i, exp80, exp81, exp83;
+        for (op_i = 4; op_i <= 7; op_i = op_i + 1) begin
+          case (op_i)
+            4: begin exp80 =   16; exp81 =   8; exp83 =   4; end
+            5: begin exp80 =   64; exp81 =  32; exp83 =  16; end
+            6: begin exp80 =  512; exp81 = 256; exp83 = 128; end
+            default: begin exp80 = 1024; exp81 = 512; exp83 = 256; end
+          endcase
+          d4_send_serial(op_i[3:0]);
+          d4_w128(8'h80); d4_count_falls(win250, f80);
+          d4_w128(8'h81); d4_count_falls(win250, f81);
+          d4_w128(8'h83); d4_count_falls(win250, f83);
+          $display("  CALS3 TP op=%02x (0.25 s): f80=%0d (exp %0d) f81=%0d (exp %0d) f83=%0d (exp %0d)",
+                   op_i, f80, exp80, f81, exp81, f83, exp83);
+          if (f80 < exp80 - 1 || f80 > exp80 + 1)
+            fail($sformatf("CALS3 TP op=%02x cfg=80: %0d falls in 0.25 s, expected %0d", op_i, f80, exp80));
+          if (f81 < exp81 - 1 || f81 > exp81 + 1)
+            fail($sformatf("CALS3 TP op=%02x cfg=81: %0d falls in 0.25 s, expected %0d", op_i, f81, exp81));
+          if (f83 < exp83 - 1 || f83 > exp83 + 1)
+            fail($sformatf("CALS3 TP op=%02x cfg=83: %0d falls in 0.25 s, expected %0d", op_i, f83, exp83));
+        end
+      end
+
+      // Rate 0x82 stops 4096 Hz TP; bit 7 clear (0x00) masks irq while still setting tick_flag.
+      d4_send_serial(4'h7);
+      d4_w128(8'h82);
+      d4_r128(v4); // clear any prior tick_flag
+      d4_count_falls(win250, fdis);
+      d4_r128(v4);
+      if (fdis != 0 || v4 !== 8'h82)
+        fail($sformatf("CALS3 TP op=07 cfg=82: falls=%0d v=%02x (expected 0 / 82)", fdis, v4));
+      d4_w128(8'h00);
+      d4_r128(v4);
+      d4_count_falls(win250, f00);
+      d4_r128(v4);
+      if (f00 != 0 || v4 !== 8'h10)
+        fail($sformatf("CALS3 TP op=07 cfg=00: falls=%0d v=%02x (expected 0 / 10)", f00, v4));
+
+      // Non-TP opcodes 0..3 must preserve selected TP mode (e.g., op 5 = 256 Hz).
+      d4_send_serial(4'h5);
+      d4_w128(8'h80);
+      d4_send_serial(4'h0);
+      d4_send_serial(4'h3);
+      d4_count_falls(win250, f80);
+      if (f80 < 63 || f80 > 65)
+        fail($sformatf("TP op=05 disturbed by op=00/03: %0d falls in 0.25 s, expected 64", f80));
+
+      // Interval opcodes 8..B stop 64 Hz falls (KIT14 CALS2 OP: falls=0 in 100 ms).
+      d4_w128(8'h80);
+      begin : iv_no64
+        integer op_i;
+        for (op_i = 8; op_i <= 11; op_i = op_i + 1) begin
+          d4_send_serial(op_i[3:0]);
+          d4_count_falls(HZ4 / 10, f80);
+          if (f80 != 0)
+            fail($sformatf("CALS2 OP op=%02x: %0d falls in 100 ms (expected 0, interval mode)", op_i, f80));
+        end
+      end
+
+      // Opcode 8 (1 s interval): 1 Hz pulses spaced 1.000 s apart (KIT15 CALS3 IV op=08).
+      d4_send_serial(4'h8);
+      d4_w128(8'h80);
+      d4_wait_fall(HZ4 + HZ4 / 4, dt1);
+      d4_wait_fall(HZ4 + HZ4 / 4, dt2);
+      d4_wait_fall(HZ4 + HZ4 / 4, dt3);
+      $display("  CALS3 IV op=08: first=%0d dt2=%0d dt3=%0d (1 s = %0d)", dt1, dt2, dt3, HZ4);
+      if (dt1 < 0 || dt2 < HZ4 - 64 || dt2 > HZ4 + 64 || dt3 < HZ4 - 64 || dt3 > HZ4 + 64)
+        fail($sformatf("CALS3 IV op=08: bad 1 s interval spacing (first=%0d dt2=%0d dt3=%0d, want %0d)",
+                       dt1, dt2, dt3, HZ4));
+
+      // Opcode 9 (10 s interval): 0 falls in 2.5 s (KIT15 CALS3 IV op=09), 1 fall around 10 s.
+      d4_send_serial(4'h9);
+      d4_count_falls(HZ4 * 5 / 2, f80);
+      if (f80 != 0)
+        fail($sformatf("CALS3 IV op=09: %0d falls in 2.5 s (expected 0)", f80));
+      d4_wait_fall(HZ4 * 8, dt1);
+      $display("  CALS3 IV op=09: fall after 2.5 s at +%0d cycles (exp ~%0d)", dt1, HZ4 * 15 / 2);
+      if (dt1 < HZ4 * 7 || dt1 > HZ4 * 8)
+        fail($sformatf("CALS3 IV op=09: 10 s pulse landed at 2.5s + %0d cycles", dt1));
+
+      // Opcodes A (30 s) and B (60 s): 0 falls in 2.5 s (KIT15 CALS3 IV op=0A, 0B).
+      d4_send_serial(4'hA);
+      d4_count_falls(HZ4 * 5 / 2, f80);
+      if (f80 != 0) fail($sformatf("CALS3 IV op=0A: %0d falls in 2.5 s (expected 0)", f80));
+      d4_send_serial(4'hB);
+      d4_count_falls(HZ4 * 5 / 2, f80);
+      if (f80 != 0) fail($sformatf("CALS3 IV op=0B: %0d falls in 2.5 s (expected 0)", f80));
+
+      // KIT15 CALS3 IR rows: C (reset), D (run), E (stop) in 1 s interval mode.
+      // 1) E stops interval pulses (0 falls in 2.5 s); D resumes them.
+      d4_send_serial(4'h8);
+      d4_wait_fall(HZ4 + HZ4 / 4, dt1);
+      if (dt1 < 0) fail("CALS3 IR setup: op=08 did not fire");
+      d4_send_serial(4'hE);
+      d4_count_falls(HZ4 * 5 / 2, f80);
+      if (f80 != 0)
+        fail($sformatf("CALS3 IR op=0E (stop): %0d falls in 2.5 s (expected 0)", f80));
+      d4_send_serial(4'hD);
+      d4_count_falls(HZ4 * 5 / 2, f80);
+      if (f80 < 2 || f80 > 3)
+        fail($sformatf("CALS3 IR op=0D (resume): %0d falls in 2.5 s (expected 2-3)", f80));
+
+      // 2) D while already running keeps the 1 s interval phase (does not reset).
+      d4_send_serial(4'h8);
+      d4_wait_fall(HZ4 + HZ4 / 4, dt1);
+      repeat (HZ4 * 3 / 10) @(posedge clk); // 0.3 s into period
+      d4_send_serial(4'hD);
+      d4_wait_fall(HZ4, dt2);
+      $display("  CALS3 IR op=0D (mid-period): next fall in %0d cycles (exp ~%0d)", dt2, HZ4 * 7 / 10);
+      if (dt2 < HZ4 * 6 / 10 || dt2 > HZ4 * 8 / 10)
+        fail($sformatf("CALS3 IR op=0D reset phase: next fall in %0d cycles, expected ~%0d", dt2, HZ4 * 7 / 10));
+
+      // 3) C resets the interval countdown (0.7 s into 1 s period -> delayed past 0.5 s, fires ~1.0 s).
+      d4_send_serial(4'h8);
+      d4_wait_fall(HZ4 + HZ4 / 4, dt1);
+      repeat (HZ4 * 7 / 10) @(posedge clk); // 0.7 s into period (0.3 s before next pulse)
+      d4_send_serial(4'hC);
+      d4_count_falls(HZ4 / 2, f80);         // next 0.5 s must be quiet
+      if (f80 != 0)
+        fail($sformatf("CALS3 IR op=0C (reset): pulse fired within 0.5 s (%0d falls)", f80));
+      d4_wait_fall(HZ4 * 3 / 4, dt2);       // should fire ~0.5 s later (~1.0 s after op=C)
+      $display("  CALS3 IR op=0C (reset): next fall at 0.5 s + %0d cycles (exp ~%0d)", dt2, HZ4 / 2);
+      if (dt2 < 0)
+        fail("CALS3 IR op=0C (reset): interval timer stopped instead of continuing after reset");
+
+      // 4) Opcodes C, D, E must leave TP mode 4 (64 Hz) undisturbed (KIT14 CALS2 op=0C/0D/0E).
+      d4_send_serial(4'h4);
+      d4_w128(8'h80);
+      d4_send_serial(4'hC); d4_count_falls(win250, f80);
+      if (f80 < 15 || f80 > 17)
+        fail($sformatf("CALS2 OP op=0C disturbed TP 64 Hz: %0d falls in 0.25 s, expected 16", f80));
+      d4_send_serial(4'hD); d4_count_falls(win250, f80);
+      if (f80 < 15 || f80 > 17)
+        fail($sformatf("CALS2 OP op=0D disturbed TP 64 Hz: %0d falls in 0.25 s, expected 16", f80));
+      d4_send_serial(4'hE); d4_count_falls(win250, f80);
+      if (f80 < 15 || f80 > 17)
+        fail($sformatf("CALS2 OP op=0E disturbed TP 64 Hz: %0d falls in 0.25 s, expected 16", f80));
+    end
+
     // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_CALENDAR_XE10: PASS");
@@ -228,7 +469,7 @@ module tb_pc9821_calendar_xe10;
   end
 
   initial begin
-    #20_000_000;
+    #40_000_000;
     $fatal(1, "TB_PC9821_CALENDAR_XE10: TIMEOUT");
   end
 

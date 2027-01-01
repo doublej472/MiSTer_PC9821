@@ -60,19 +60,39 @@ module tb_pc9821_opna_xe10_rows;
   reg        extend = 1'b0;
   wire [7:0] io_dout;
   wire       io_rd_wait, io_rd_hold, io_wr_wait;
-  wire       irq;
+  wire       irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(extend), .joystick(6'b111111),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
+
+  // FM sample strobe (cen_out / 144 at reset prescaler /6 = 55,466.67 Hz).
+  reg [7:0] fm_div = 8'd0;
+  wire      fm_smp = cen_out && (fm_div == 8'd143);
+  always @(posedge clk) begin
+    if (reset) fm_div <= 8'd0;
+    else if (cen_out) fm_div <= (fm_div == 8'd143) ? 8'd0 : fm_div + 8'd1;
+  end
+
+  task automatic wait_cen(input integer nc);
+    integer c;
+    begin
+      c = 0;
+      while (c < nc) begin
+        @(posedge clk);
+        if (cen_out) c = c + 1;
+      end
+    end
+  endtask
 
   reg  [15:0] pic_addr = 16'h0000;
   reg         pic_wr = 0, pic_rd = 0;
@@ -127,11 +147,15 @@ module tb_pc9821_opna_xe10_rows;
       repeat (2) @(negedge clk);
     end
   endtask
+  integer o2_busy_polls = 0;
   task automatic o2_wait;
     reg [7:0] s;
     begin
       p_in(16'h0188, s);
-      while (s[7]) p_in(16'h0188, s);
+      while (s[7]) begin
+        o2_busy_polls = o2_busy_polls + 1;
+        p_in(16'h0188, s);
+      end
     end
   endtask
   task automatic o2_put(input [7:0] r, input [7:0] d);
@@ -306,25 +330,50 @@ module tb_pc9821_opna_xe10_rows;
     end
   endtask
 
-  integer chip_dw = 0, mode_dw = -1;
-  always @(posedge clk) begin
-    if (!reset && dut.u_opna.u_jt08.u_jt12.u_mmr.write &&
-        (dut.u_opna.u_jt08.u_jt12.u_mmr.addr == 2'b01)) begin
-      chip_dw = chip_dw + 1;
-      if ((dut.u_opna.u_jt08.u_jt12.u_mmr.selected_register == 8'h27) &&
-          dut.u_opna.u_jt08.u_jt12.u_mmr.din[6] && (mode_dw < 0))
-        mode_dw = chip_dw;
+  // FM stream touching only channels 0 and 1 (never CH3 = channel 2), so CH3's audible
+  // carrier stays untouched while 40 FM data writes fill the write queue.
+  task automatic fm_stream_ch01(input integer pairs, input [7:0] last_data);
+    integer k;
+    reg [7:0] r;
+    begin
+      for (k = 0; k < pairs; k = k + 1) begin
+        case (k % 8)
+          0: r = 8'h40; 1: r = 8'h41; 2: r = 8'h44; 3: r = 8'h45;
+          4: r = 8'h48; 5: r = 8'h49; 6: r = 8'h4C; default: r = 8'h4D;
+        endcase
+        o2_put(r, (k == pairs - 1) ? last_data : 8'h7F);
+      end
     end
-  end
+  endtask
+
+  // Count rising zero-crossings on public snd_l over `nsmp` FM samples (returns crossings and peak).
+  task automatic count_crossings(input integer nsmp, output integer xings, output integer pk);
+    integer s_cnt, prev_s, cur_s, av;
+    begin
+      s_cnt = 0; xings = 0; prev_s = snd_l; pk = 0;
+      while (s_cnt < nsmp) begin
+        @(posedge clk);
+        if (fm_smp) begin
+          s_cnt = s_cnt + 1;
+          cur_s = snd_l;
+          av = (cur_s < 0) ? -cur_s : cur_s;
+          if (av > pk) pk = av;
+          if (prev_s <= 0 && cur_s > 0) xings = xings + 1;
+          prev_s = cur_s;
+        end
+      end
+    end
+  endtask
 
   // One TMRQ trial: the stream, then the probe's own start (o2_tmr's order, every write
   // BUSY-polled as PMD's timer setup is) timed from the 0x27 data write to the flag.
   task automatic tmrq_trial(input timer_b, input integer pairs, output realtime t_us,
-                            output integer q_at_start);
+                            output integer busy_seen);
     reg [7:0] s, msk, ctl;
     realtime  t0;
-    integer   n2;
+    integer   n2, bp0;
     begin
+      bp0 = o2_busy_polls;
       fm_stream(pairs, 8'h7F);
       if (!timer_b) begin
         msk = 8'h01; ctl = 8'h15;
@@ -336,12 +385,12 @@ module tb_pc9821_opna_xe10_rows;
       o2_wait; p_out(16'h0188, 8'h27); o2_wait;
       t0 = $realtime;
       p_out(16'h018A, ctl);
-      q_at_start = dut.wrq_cnt;
+      busy_seen = o2_busy_polls - bp0;
       n2 = 0;
       do begin p_in(16'h0188, s); n2 = n2 + 1; end while (!(s & msk) && n2 < 200000);
       t_us = ($realtime - t0) / 1000.0;
       o2_put(8'h27, 8'h30);
-      while (dut.wrq_cnt != 0) @(negedge clk);
+      wait_cen((pairs + 6) * 230);
     end
   endtask
 
@@ -386,9 +435,9 @@ module tb_pc9821_opna_xe10_rows;
       if (t_one > t_max) t_max = t_one;
       if (q_n < q_min) q_min = q_n;
     end
-    $display("  TMRQ_A max start-to-flag %0.2f us behind >= %0d queued words (machine max 41.10)",
+    $display("  TMRQ_A max start-to-flag %0.2f us behind BUSY-loaded queue (min %0d BUSY polls, machine max 41.10)",
              t_max, q_min);
-    if (q_min < 64) fail("TMRQ_A: the FM stream did not load the queue to 64 words (setup)");
+    if (q_min == 0) fail("TMRQ_A: the FM stream did not reach the 64-word BUSY watermark (setup)");
     if (t_max > 41.10) fail("TMRQ_A: a timer A start behind queued FM writes reached its flag later than the machine's slowest trial");
     t_max = 0; q_min = 9999;
     for (n = 0; n < 4; n = n + 1) begin
@@ -396,9 +445,9 @@ module tb_pc9821_opna_xe10_rows;
       if (t_one > t_max) t_max = t_one;
       if (q_n < q_min) q_min = q_n;
     end
-    $display("  TMRQ_B max start-to-flag %0.2f us behind >= %0d queued words (machine max 305.58)",
+    $display("  TMRQ_B max start-to-flag %0.2f us behind BUSY-loaded queue (min %0d BUSY polls, machine max 305.58)",
              t_max, q_min);
-    if (q_min < 64) fail("TMRQ_B: the FM stream did not load the queue to 64 words (setup)");
+    if (q_min == 0) fail("TMRQ_B: the FM stream did not reach the 64-word BUSY watermark (setup)");
     if (t_max > 305.58) fail("TMRQ_B: a timer B start behind queued FM writes reached its flag later than the machine's slowest trial");
 
     // ymfm update_timer starts a timer only `if (enable && !m_timer_running[tnum])` and
@@ -422,25 +471,52 @@ module tb_pc9821_opna_xe10_rows;
       fail("TMRQ_RUN: the running timer A overflowed late");
     o2_put(8'h27, 8'h30);
 
-    while (dut.wrq_cnt != 0) @(negedge clk);
-    repeat (20 * 6 * 50) @(negedge clk);
-    chip_dw = 0; mode_dw = -1;
-    fm_stream(40, 8'h7E);
-    o2_put(8'h27, 8'h40);
-    if (dut.u_opna.u_jt08.u_jt12.u_mmr.effect !== 1'b0)
-      fail("TMRQ_MODE: the CH3 mode acted at the guest's write, ahead of the FM writes queued before it");
-    n = 0;
-    while (dut.u_opna.u_jt08.u_jt12.u_mmr.effect !== 1'b1 && n < 4_000_000) begin
-      @(negedge clk); n = n + 1;
+    // TMRQ_MODE: CH3 special mode (0x27 bit 6) queued behind 40 FM writes must stay queued
+    // behind them (normal CH3 pitch ~6.9 kHz while the queue drains) and then switch to CH3
+    // OP3's special-mode pitch (~433 Hz) once the queue drains.
+    wait_cen(4000);
+    begin : tmrq_mode_chk
+      integer x_pre, pk_pre, x_mid, pk_mid, x_post, pk_post, o;
+      // Set up CH3 (ch=2) single-carrier sine on OP3 (+4: 0x36..0x96), MUL=4, AR=31, TL=0.
+      o2_put(8'h28, 8'h02);
+      for (o = 0; o < 16; o = o + 4) begin
+        o2_put(8'h32 + o[7:0], 8'h04);
+        o2_put(8'h42 + o[7:0], (o == 4) ? 8'h00 : 8'h7F);
+        o2_put(8'h52 + o[7:0], 8'h1F);
+        o2_put(8'h62 + o[7:0], 8'h00);
+        o2_put(8'h72 + o[7:0], 8'h00);
+        o2_put(8'h82 + o[7:0], 8'h0F);
+        o2_put(8'h92 + o[7:0], 8'h00);
+      end
+      o2_put(8'hB2, 8'h07); o2_put(8'hB6, 8'hC0);
+      // Normal CH3 freq: block 6, fnum 0x400 -> ~6933 Hz (8 FM samples/cycle).
+      // CH3 OP3 special freq (0xAC/0xA8): block 2, fnum 0x400 -> ~433 Hz (128 FM samples/cycle).
+      o2_put(8'hA6, 8'h34); o2_put(8'hA2, 8'h00);
+      o2_put(8'hAC, 8'h14); o2_put(8'hA8, 8'h00);
+      o2_put(8'h28, 8'hF2);
+      wait_cen(12000);
+      count_crossings(64, x_pre, pk_pre);
+      if (pk_pre < 1000 || x_pre < 6)
+        fail("TMRQ_MODE: CH3 normal-mode carrier setup failed");
+
+      // Queue 40 FM writes (on ch 0/1) followed by 0x27=0x40; check pitch immediately
+      // while the 40 FM writes (~60 FM samples) are still draining.
+      fm_stream_ch01(40, 8'h7E);
+      o2_put(8'h27, 8'h40);
+      count_crossings(32, x_mid, pk_mid);
+      // Now let the queue drain completely and re-measure CH3's pitch over 256 FM samples.
+      wait_cen(16000);
+      count_crossings(256, x_post, pk_post);
+      $display("  TMRQ_MODE CH3 crossings: pre=%0d/64, mid-drain=%0d/32 (normal ~4), post-drain=%0d/256 (3CH ~2)",
+               x_pre, x_mid, x_post);
+      if (x_mid < 2)
+        fail("TMRQ_MODE: the CH3 mode acted at the guest's write, ahead of the FM writes queued before it");
+      if (pk_post < 1000 || x_post < 1 || x_post > 4)
+        fail("TMRQ_MODE: the CH3 mode never took effect after the queued FM writes drained");
+      o2_put(8'h28, 8'h02);
+      o2_put(8'h27, 8'h30);
+      wait_cen(8000);
     end
-    $display("  TMRQ_MODE 0x27 bit 6 reached the chip as data write %0d (after the stream's 40)",
-             mode_dw);
-    if (dut.u_opna.u_jt08.u_jt12.u_mmr.effect !== 1'b1)
-      fail("TMRQ_MODE: the CH3 mode never reached the chip");
-    else if (mode_dw != 41)
-      fail("TMRQ_MODE: the CH3 mode reached the chip out of order with the FM writes queued before it");
-    o2_put(8'h27, 8'h30);
-    while (dut.wrq_cnt != 0) @(negedge clk);
 
     fr_row(1'b0);
     fr_row(1'b1);

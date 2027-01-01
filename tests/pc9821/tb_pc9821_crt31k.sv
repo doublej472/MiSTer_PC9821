@@ -122,7 +122,7 @@ module tb_pc9821_crt31k;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(SYS_HZ)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(SYS_HZ)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
 
@@ -169,7 +169,7 @@ module tb_pc9821_crt31k;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -188,7 +188,7 @@ module tb_pc9821_crt31k;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 

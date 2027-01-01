@@ -374,6 +374,72 @@ module tb_pc9821_block_share;
       fails = fails + 1;
     end
 
+    // Round-robin fairness under sustained simultaneous A+B demand:
+    // keep both ports pending at every ARB_IDLE decision (re-issuing on each completion
+    // before ARB_HELD->ARB_IDLE) and assert strict A/B alternation across 16 transfers.
+    begin : rr_fairness
+      integer fa_rem, fb_rem, f_idx, f_cyc, f_alt_bad;
+      reg [15:0] f_seq;
+      reg [31:0] fa_lba;
+      reg [15:0] fb_lba;
+      a_sent = 0; a_got = 0; b_sent = 0; b_got = 0;
+      fa_rem = 8; fb_rem = 8; f_idx = 0; f_alt_bad = 0; f_seq = 16'd0;
+      // Non-sequential LBAs (< 64) avoid window hits/bursts so every op goes to the host.
+      fa_lba = 32'd5;
+      fb_lba = 16'd5;
+      // Issue A first, wait until it owns the engine (a_pend clears), then queue B.
+      a_req_lba = fa_lba; a_exp_lba = fa_lba; a_words = 0;
+      @(negedge clk); a_req_read = 1'b1;
+      @(negedge clk); a_req_read = 1'b0;
+      a_sent = a_sent + 1; fa_rem = fa_rem - 1;
+      repeat (3) @(negedge clk);
+      b_req_lba = fb_lba; b_exp_lba = {16'd0, fb_lba}; b_words = 0;
+      @(negedge clk); b_req_read = 1'b1;
+      @(negedge clk); b_req_read = 1'b0;
+      b_sent = b_sent + 1; fb_rem = fb_rem - 1;
+
+      for (f_cyc = 0; f_cyc < 200000 && f_idx < 16; f_cyc = f_cyc + 1) begin
+        if (a_req_done) begin
+          f_seq[f_idx] = 1'b0;
+          if (f_idx > 0 && f_seq[f_idx] == f_seq[f_idx - 1]) f_alt_bad = f_alt_bad + 1;
+          f_idx = f_idx + 1;
+          if (fa_rem > 0) begin
+            fa_lba = (fa_lba == 32'd5) ? 32'd35 : (fa_lba > 32'd30) ? (fa_lba - 32'd28) : (fa_lba + 32'd30);
+            a_req_lba = fa_lba; a_exp_lba = fa_lba;
+            a_req_read = 1'b1;
+            a_sent = a_sent + 1; fa_rem = fa_rem - 1;
+          end
+        end else begin
+          a_req_read = 1'b0;
+        end
+        if (b_req_done) begin
+          f_seq[f_idx] = 1'b1;
+          if (f_idx > 0 && f_seq[f_idx] == f_seq[f_idx - 1]) f_alt_bad = f_alt_bad + 1;
+          f_idx = f_idx + 1;
+          if (fb_rem > 0) begin
+            fb_lba = (fb_lba == 16'd5) ? 16'd35 : (fb_lba > 16'd30) ? (fb_lba - 16'd28) : (fb_lba + 16'd30);
+            b_req_lba = fb_lba; b_exp_lba = {16'd0, fb_lba};
+            b_req_read = 1'b1;
+            b_sent = b_sent + 1; fb_rem = fb_rem - 1;
+          end
+        end else begin
+          b_req_read = 1'b0;
+        end
+        @(negedge clk);
+      end
+      a_req_read = 1'b0; b_req_read = 1'b0;
+      repeat (4) @(negedge clk);
+      check_counts("round-robin sustained contention");
+      if (f_idx != 16) begin
+        $display("  FAIL: round-robin fairness only completed %0d/16 transfers", f_idx);
+        fails = fails + 1;
+      end else if (f_alt_bad != 0) begin
+        $display("  FAIL: round-robin fairness broke alternation (%0d repeats, seq=%016b, want 1010101010101010)",
+                 f_alt_bad, f_seq);
+        fails = fails + 1;
+      end
+    end
+
     if (a_bad_addr || b_bad_addr) begin
       $display("  FAIL: a block's words did not arrive in order (A %0d, B %0d)",
                a_bad_addr, b_bad_addr);

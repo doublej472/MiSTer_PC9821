@@ -43,6 +43,7 @@ module tb_pc9821_kbd_warmreset;
   integer errors = 0;
   integer timeout_count;
   reg [7:0] value;
+  reg [7:0] st;
   reg toggle = 0;
 
   // ==== CHECKS ====
@@ -113,7 +114,12 @@ module tb_pc9821_kbd_warmreset;
     repeat (3) @(negedge clk);
     rst_n = 1;
     repeat (10) @(negedge clk);
-    if (irq || dut.status_reg[1] || dut.fifo_cnt !== 5'd0) begin
+    a0 = 1; cs = 1; rd = 1;
+    #1 st = dout;
+    @(posedge clk);
+    @(negedge clk);
+    cs = 0; rd = 0;
+    if (irq || st[1] || dbg_events !== 8'd0 || dbg_delivered !== 8'd0) begin
       fail("a stale pre-reset ps2_key event replayed after reset: the last key came back");
     end
 
@@ -139,10 +145,15 @@ module tb_pc9821_kbd_warmreset;
     read_byte(8'h9C);
 
     repeat (2) @(negedge clk);
-    if ($isunknown(dut.ctrl_writes) || $isunknown(dbg_ctrl0) || $isunknown(dbg_ctrl1) ||
+    if ($isunknown(dbg_ctrl0) || $isunknown(dbg_ctrl1) ||
         $isunknown(dbg_events) || $isunknown(dbg_delivered) || $isunknown(dbg_rd_data) ||
         $isunknown(dbg_wr_ctrl) || $isunknown(dbg_last_del)) begin
       fail("X in the 8251 control-write telemetry (ctrl_writes X-locks the dbg latches)");
+    end
+    if (dbg_ctrl0 !== 8'h3A || dbg_ctrl1 !== 8'h32 || dbg_wr_ctrl !== 8'd2) begin
+      $display("FAIL: pre-reset dbg_ctrl0/1/cnt = %02x/%02x/%0d want 3A/32/2",
+               dbg_ctrl0, dbg_ctrl1, dbg_wr_ctrl);
+      errors = errors + 1;
     end
     rst_n = 0;
     repeat (3) @(negedge clk);

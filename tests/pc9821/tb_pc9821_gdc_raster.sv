@@ -28,7 +28,7 @@ module tb_pc9821_gdc_raster;
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
       .clk_sys(clk_vid), .rst_n_sys(rst_n),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .pixel_ce(1'b1),
       .io_wr(1'b0), .io_rd(1'b0), .io_addr(8'h00), .io_din(8'h00), .io_dout(io_dout),
       .tram_cpu_addr(14'd0), .tram_cpu_din(8'h00), .tram_cpu_we(1'b0),

@@ -148,7 +148,7 @@ module tb_pc9821_snd86_script;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   reg  io_timing_xe10 = 1'b1;
   wire sound_spb = 1'b0;
-  pc9821_iobus #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .SDIP_WRITES_ENABLED(1)) iobus (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .SDIP_WRITES_ENABLED(1)) iobus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1), .*);
 
   // ==== THE -86 (pc9821_system.sv) ====
@@ -157,14 +157,14 @@ module tb_pc9821_snd86_script;
   assign device_io_dout = opna_cs ? opna_io_dout : pcm_cs ? pcm86_io_dout : 8'hFF;
   assign device_rd_wait = opna_rd_wait;
   assign device_rd_hold = opna_cs && opna_rd_hold;
-  assign device_wr_wait = (opna_cs && opna_wr_wait) || pcm86_wr_wait;
+  assign device_wr_wait = (opna_cs && opna_wr_wait) || (pcm_cs && (device_io_addr[3:1] == 3'b110) && pcm86_wr_wait);
 
   wire               opna_cen;
   wire signed [19:0] opna_snd_l, opna_snd_r;
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) sound (
       .clk(clk), .reset(reset || soft_reboot), .cen_out(opna_cen),
-      .io_addr(device_io_addr),
+      .reg_sel(device_io_addr[2:1]),
       .io_wr(device_io_wr && opna_cs),
       .io_rd(device_io_rd && opna_cs),
       .io_din(device_io_din),
@@ -181,48 +181,43 @@ module tb_pc9821_snd86_script;
       .irq(opna_irq),
       .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr), .rhythm_wdata(rhythm_wdata));
 
-  wire        sd_valid, sd_ready, sd_write, sd_resp_valid;
-  wire [31:0] sd_addr, sd_din, sd_dout;
-  wire  [3:0] sd_be;
-  wire  [7:0] sd_burstcount;
+  wire        mem_valid, mem_ready, mem_write, mem_resp_valid;
+  wire [14:0] mem_addr;
+  wire  [7:0] mem_wdata, mem_rdata;
   tb_snd86_script_buf u_buf (
       .clk(clk), .reset(reset),
-      .valid(sd_valid), .ready(sd_ready), .write(sd_write),
-      .addr(sd_addr), .din(sd_din), .dout(sd_dout),
-      .resp_valid(sd_resp_valid), .be(sd_be));
+      .valid(mem_valid), .ready(mem_ready), .write(mem_write),
+      .addr(mem_addr), .wdata(mem_wdata), .rdata(mem_rdata),
+      .resp_valid(mem_resp_valid));
 
   wire signed [15:0] pcm86_snd_l, pcm86_snd_r;
   wire        [3:0]  pcm86_snd_att, pcm86_snd_att_opna;
   wire        [14:0] pcm86_snd_phase;
   pc9821_pcm86 #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) pcm86 (
-      .clk(clk), .reset(reset || soft_reboot),
-      .io_addr(device_io_addr),
+      .clk(clk), .reset(reset || soft_reboot), .soft_reset(1'b0),
+      .reg_sel(device_io_addr[3:1]),
       .io_wr(device_io_wr && pcm_cs),
-      .io_rd(device_io_rd && pcm_cs),
       .io_din(device_io_din),
       .io_dout(pcm86_io_dout),
-      .io_rd_wait(),
       .io_wr_wait(pcm86_wr_wait),
       .snd_l(pcm86_snd_l), .snd_r(pcm86_snd_r), .snd_att(pcm86_snd_att),
       .snd_att_opna(pcm86_snd_att_opna), .snd_phase(pcm86_snd_phase),
       .irq(pcm86_irq),
       .dbg_count(),
-      .buf_base(32'd0),
-      .sdram_valid(sd_valid), .sdram_ready(sd_ready), .sdram_write(sd_write),
-      .sdram_addr(sd_addr), .sdram_din(sd_din), .sdram_dout(sd_dout),
-      .sdram_resp_valid(sd_resp_valid), .sdram_be(sd_be),
-      .sdram_burstcount(sd_burstcount));
+      .mem_valid(mem_valid), .mem_ready(mem_ready), .mem_write(mem_write),
+      .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
+      .mem_resp_valid(mem_resp_valid));
   /* verilator lint_on PINCONNECTEMPTY */
 
   // ==== THE LINE OUT (pc9821_system.sv, z486_mister.sv) ====
-  wire signed [17:0] dac_a_l, dac_a_r, dac_b_l, dac_b_r;
+  wire signed [17:0] dac_prev_l, dac_prev_r, dac_curr_l, dac_curr_r;
   pc9821_pcm86_dac u_pcm86_dac (
-      .clk(clk), .x_l(pcm86_snd_l), .x_r(pcm86_snd_r), .phase(pcm86_snd_phase[14:12]),
-      .a_l(dac_a_l), .a_r(dac_a_r), .b_l(dac_b_l), .b_r(dac_b_r));
+      .clk(clk), .pcm_in_l(pcm86_snd_l), .pcm_in_r(pcm86_snd_r), .sub_phase(pcm86_snd_phase[14:12]),
+      .prev_l(dac_prev_l), .prev_r(dac_prev_r), .curr_l(dac_curr_l), .curr_r(dac_curr_r));
   wire signed [19:0] sample_86_l, sample_86_r;
   pc9821_snd86_analog u_snd86_analog (
       .clk(clk), .cen(opna_cen),
-      .pcm_a_l(dac_a_l), .pcm_a_r(dac_a_r), .pcm_b_l(dac_b_l), .pcm_b_r(dac_b_r),
+      .pcm_a_l(dac_prev_l), .pcm_a_r(dac_prev_r), .pcm_b_l(dac_curr_l), .pcm_b_r(dac_curr_r),
       .pcm_phase(pcm86_snd_phase[11:0]),
       .opna_l(opna_snd_l), .opna_r(opna_snd_r), .opna_att(pcm86_snd_att_opna), .pcm_att(pcm86_snd_att),
       .out_l(sample_86_l), .out_r(sample_86_r));
@@ -284,7 +279,7 @@ module tb_pc9821_snd86_script;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (iobus.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -303,7 +298,7 @@ module tb_pc9821_snd86_script;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (iobus.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -469,24 +464,23 @@ module tb_pc9821_snd86_script;
   end
 endmodule
 
-// The -86's 32 KiB PCM buffer: tb_pc9821_pcm86's pcm86_sdram_model, under its own name.
+// The -86's 32 KiB PCM buffer.
 module tb_snd86_script_buf (
   input  wire        clk, reset,
   input  wire        valid,
   output reg         ready,
   input  wire        write,
-  input  wire [31:0] addr,
-  input  wire [31:0] din,
-  output reg  [31:0] dout,
-  output reg         resp_valid,
-  input  wire  [3:0] be
+  input  wire [14:0] addr,
+  input  wire  [7:0] wdata,
+  output reg   [7:0] rdata,
+  output reg         resp_valid
 );
   reg [7:0]  mem [0:32767];
   reg [1:0]  st;
-  reg [31:0] lat_addr;
+  reg [14:0] lat_addr;
+  reg  [7:0] lat_wdata;
   reg        lat_wr;
   integer    i;
-  wire [14:0] wbase = {lat_addr[14:2], 2'b00};
   always @(posedge clk) begin
     ready      <= 1'b0;
     resp_valid <= 1'b0;
@@ -495,21 +489,19 @@ module tb_snd86_script_buf (
       for (i = 0; i < 32768; i = i + 1) mem[i] <= 8'h00;
     end else case (st)
       2'd0: if (valid) begin
-              ready    <= 1'b1;
-              lat_addr <= addr;
-              lat_wr   <= write;
-              st       <= 2'd1;
+              ready     <= 1'b1;
+              lat_addr  <= addr;
+              lat_wdata <= wdata;
+              lat_wr    <= write;
+              st        <= 2'd1;
             end
       2'd1: begin
               if (lat_wr) begin
-                if (be[0]) mem[wbase]     <= din[7:0];
-                if (be[1]) mem[wbase + 1] <= din[15:8];
-                if (be[2]) mem[wbase + 2] <= din[23:16];
-                if (be[3]) mem[wbase + 3] <= din[31:24];
-                st <= 2'd0;
+                mem[lat_addr] <= lat_wdata;
+                st            <= 2'd0;
               end else begin
-                dout <= {mem[wbase + 3], mem[wbase + 2], mem[wbase + 1], mem[wbase]};
-                st   <= 2'd2;
+                rdata <= mem[lat_addr];
+                st    <= 2'd2;
               end
             end
       default: begin

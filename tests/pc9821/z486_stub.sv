@@ -147,9 +147,14 @@ module z486 #(
   reg       inta_r = 1'b0;
   assign inta = inta_r;
   always @(posedge clk) begin
-    sched_clk <= (sched_clk == 6'd49) ? 6'd0 : sched_clk + 6'd1;
-    inta_r    <= ((sched_clk >= 6'd8)  && (sched_clk < 6'd10)) ||
-                 ((sched_clk >= 6'd20) && (sched_clk < 6'd22));
+    if (!reset_n) begin
+      sched_clk <= 6'd0;
+      inta_r    <= 1'b0;
+    end else begin
+      sched_clk <= (sched_clk == 6'd49) ? 6'd0 : sched_clk + 6'd1;
+      inta_r    <= ((sched_clk >= 6'd8)  && (sched_clk < 6'd10)) ||
+                   ((sched_clk >= 6'd20) && (sched_clk < 6'd22));
+    end
   end
 
   always @(posedge clk) triple_fault_reset <= 1'b0;

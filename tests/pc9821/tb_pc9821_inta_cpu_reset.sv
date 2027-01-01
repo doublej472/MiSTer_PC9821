@@ -96,9 +96,12 @@ module tb_pc9821_inta_cpu_reset;
   // Raise IR1 and run the acknowledge, pulling the CPU's reset `at` cycles into INTA number
   // `which` (1 or 2), or between the two INTAs when `which` is 0.
   task automatic run_case(input integer which, input integer at);
-    integer r;
+    integer r, step;
     reg [31:0] d;
+    reg inta1_seen, inta2_seen;
     begin
+      inta1_seen = 1'b0;
+      inta2_seen = 1'b0;
       @(negedge clk);
       keyboard_irq = 1;
       repeat (8) @(negedge clk);
@@ -106,13 +109,23 @@ module tb_pc9821_inta_cpu_reset;
         $display("FAIL case %0d/%0d: IR1 did not raise INT", which, at);
         errors = errors + 1;
       end
-      if (which == 2 || which == 0) inta(r, d);
+      if (which == 2 || which == 0) begin
+        inta(r, d);
+        if (r == 1 && d === 32'h0) inta1_seen = 1'b1;
+      end
       @(negedge clk);
       if (which != 0) begin
         cpu_inta = 1;
-        repeat (at) @(negedge clk);
+        for (step = 0; step < at; step = step + 1) begin
+          @(negedge clk);
+          if (cpu_inta_ready) begin
+            if (!inta1_seen) inta1_seen = 1'b1;
+            else             inta2_seen = 1'b1;
+          end
+        end
       end
-      if (dut.inta_bridge.state != 3'd0) mid_hits = mid_hits + 1;
+      // Mid-acknowledge iff INTA1 was accepted (dummy 0 ready) and INTA2 has not yet completed.
+      if (inta1_seen && !inta2_seen) mid_hits = mid_hits + 1;
       cpu_reset_n = 0;
       cpu_inta    = 0;
       repeat (16) @(negedge clk);

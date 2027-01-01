@@ -93,10 +93,9 @@ module tb_pc9821_sys16m;
   wire       font_word_valid;
   wire [31:0] font_word_data;
 
-  wire [31:0] fmem_addr, fmem_din;
-  wire        fmem_valid, fmem_write;
-  wire [3:0]  fmem_be;
-  wire [7:0]  fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg         fmem_ready = 1, fmem_resp_valid = 0;
   reg  [31:0] fmem_dout = 32'd0;
 
@@ -161,10 +160,9 @@ module tb_pc9821_sys16m;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -180,6 +178,8 @@ module tb_pc9821_sys16m;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   integer errors = 0;

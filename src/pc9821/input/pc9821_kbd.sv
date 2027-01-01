@@ -1,5 +1,68 @@
-// The uPD8251A keyboard port at 0x41/0x43 (NP2kai io/serial.c) and the PS/2 key translation.
+// The uPD8251A keyboard port at 0x41/0x43 (NP2kai io/serial.c) and PS/2 key translation.
+//
+// Port-group contract:
+// 1. Clock, Reset & Parameters:
+//    - Single synchronous clock `clk`; synchronous active-low `rst_n`.
+//    - Persistent across `!rst_n`: `kbd_lut` (Layer 0/1 512x8 translation RAM, initialized via
+//      `initial`), `layer_toggle`, `chord_en_r`, `chord_mod_r` (default `9'h114`), `chord_key_r`
+//      (default `9'h04A`), `lut_restoring`/`lut_rest_addr`, and `ps2_state`/`ps2_epoch` (`ps2_epoch`
+//      and `key_epoch` bump on rising `rst_n` to invalidate stale held-key entries).
+//    - Reset by `!rst_n`: 8251 status/control (`tx_ready=1`, `rts=1`, `rx_enabled=0`, `tx_enabled=0`,
+//      `rx_latch=8'hFF`), 16-byte key FIFO, response queue, command state, `lock_flags=0`,
+//      `repeat_inhibit=0`, `winkeys_en=0`, pacing/repeat/tap/auto-release state, `kbd_hold_cnt=0`,
+//      chord press state, and debug counters.
+//    - Parameters: `SYS_CLOCK_HZ` (default 0, must be > 0), `REPEAT_DELAY` (default 500 ms, >= 1),
+//      `REPEAT_INTERVAL` (default 50 ms, >= 1), `XFER_TICK_CYCLES` (default `SYS_CLOCK_HZ / 1280`,
+//      >= 1; requires `SYS_CLOCK_HZ >= 1280` unless overridden), `TX_BUSY_CYCLES` (default
+//      `SYS_CLOCK_HZ / 29600`, modeling Xe10's 80..158 counts of 2.4576 MHz before `TxRDY` returns
+//      after a `0x41` write per `docs/probes/XAUTO2-XE10-KBDK.TXT`; `0` is legal for time-scaled
+//      low-clock simulations and yields immediate `tx_ready`).
+// 2. Handshake:
+//    - Register port (`cs`, `a0`, `wr`, `rd`, `din`, `dout`): 1-cycle synchronous `cs && wr` or
+//      `cs && rd` strobes; simultaneous `cs && rd && wr` while `rst_n` is forbidden (sim-only
+//      `$fatal`). `dout` is combinational and ungated by `cs`/`rd`.
+//    - `ps2_key[10:0]`: synchronous toggle-strobed input (bit 10 toggles once per PS/2 key event).
+//    - 1-cycle synchronous pulse inputs: `chord_cfg_we`, `layer_set_we`, `aux_layer_tog`,
+//      `lut_clear`, `lut_we`, `lut_restore`. `lut_restore` is mutually exclusive with `lut_we` and
+//      `lut_clear` (sim-only `$fatal`).
+//    - Level input: `aux_layer_hold` (active-high temporary layer inversion while held).
+//    - `lut_clear` does NOT clear or overwrite `kbd_lut` RAM: it clears `layer_toggle` and
+//      `kbd_hold_cnt`, bumps `ps2_epoch`, and triggers the 128-code held-key auto-release sweep.
+//      `lut_restore` rewrites all 512 Layer 0/1 entries to built-in defaults over 512 cycles,
+//      restores default chord config, clears layers, bumps `ps2_epoch`, and triggers auto-release.
+//    - Auxiliary key port (`aux_valid`, `aux_pressed`, `aux_code`, `aux_ready`): valid/ready
+//      handshake; `aux_ready` is combinational (`!ps_event && !rel_active`). `ps_event && aux_take`
+//      is forbidden (sim-only `$fatal`).
+//    - Virtual output (`virt_valid`, `virt_pressed`, `virt_code`): 1-cycle combinational pulse on
+//      the cycle a non-Pause PS/2 event resolves to LUT code `0x80..0x9F`.
+//    - `layer_toast_stb`/`layer_toast_val`: 1-cycle registered pulse on layer toggle events.
+//    - `irq`: combinational level (`status_reg[1] && !st_read && !xfer_gap`); re-pulses each
+//      `XFER_TICK_CYCLES` while `RXRDY` remains set.
+// 3. Latency & Mode Asymmetry:
+//    - `dout`: 0-cycle combinational.
+//    - `ps2_key` path: 3 cycles to FIFO enqueue (1-cycle M10K LUT lookup + 1-cycle `key_state`
+//      dedup read/`ev2_*` latch + 1-cycle FIFO enqueue; delivered to `rx_latch` 1 cycle later);
+//      `aux_*` path enters `key_state`/`ev2_*` directly (2 cycles to FIFO enqueue).
+//    - Command responses preempt queued key bytes and overwrite an unread prior response. Xe10
+//      command answers: `0x99` returns `0xFA 0xFB` (`docs/probes/XAUTO2-XE10-KBDK.TXT`); LED
+//      command `0x9D` controls/reports CAPS and KANA only (`docs/probes/KIT13-XE10-KLAMP.TXT`).
+//    - Break-less PS/2 Pause (`{extended, set2} == 9'h177`): never latches held state in
+//      `ps2_state`, never triggers `>= 0x80` virtual/layer actions, and auto-enqueues its break.
+//    - `lut_restore` runs 512 cycles; `lut_we` aborts an in-progress restore.
+// 4. Packing & Valid Ranges:
+//    - `a0`: `0` = data (`0x41`), `1` = control/status (`0x43`).
+//    - `ps2_key[10:0]`: `{toggle[10], pressed[9], extended[8], set2[7:0]}` (`9'h177` = Pause).
+//    - `chord_mod_in[9:0]`: `{enable[9], extended[8], set2[7:0]}`; `chord_key_in[8:0]`:
+//      `{extended[8], set2[7:0]}`.
+//    - `lut_waddr[9:0]`: `{layer[9], extended[8], set2[7:0]}` (`0` = Base, `1` = Shift).
+//    - `lut_wdata[7:0]`: `0x00..0x7F` PC-98 make code, `0x80..0x9F` virtual target
+//      (`virt_code = code[6:0]`), `0xA0` Layer Toggle, `0xA1` Layer Hold, `0xFF` unmapped.
+//    - `aux_code[6:0]`: 7-bit PC-98 scancode (`0x00..0x7F`).
+//    - `virt_code[6:0]`: low 7 bits of `0x80..0x9F` LUT target (`7'h00..7'h1F`).
+//    - `led_status[2:0]`: `{KANA[2], NUM_OR_LAYER[1], CAPS[0]}`.
+//    - Status read (`a0 == 1`): `{DSR(1), SYNDET(0), FE, OE, PE, TXEMPTY, RXRDY, TXRDY}`.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_kbd #(
@@ -33,6 +96,7 @@ module pc9821_kbd #(
     input wire        layer_set_val,
     input wire        aux_layer_tog,
     input wire        aux_layer_hold,
+    // Contract: lut_restore is mutually exclusive with lut_we and lut_clear (checked below).
     input wire        lut_clear,
     input wire        lut_we,
     input wire  [9:0] lut_waddr,
@@ -60,6 +124,21 @@ module pc9821_kbd #(
     output reg  [7:0] dbg_ctrl0,
     output reg  [7:0] dbg_ctrl1
 );
+
+  generate
+    if (SYS_CLOCK_HZ <= 0) begin : g_bad_sysclk
+      pc9821_kbd_requires_sys_clock_hz_gt_0 u_err ();
+    end
+    if (REPEAT_DELAY == 26'd0) begin : g_bad_repeat_delay
+      pc9821_kbd_requires_repeat_delay_ge_1 u_err ();
+    end
+    if (REPEAT_INTERVAL == 26'd0) begin : g_bad_repeat_interval
+      pc9821_kbd_requires_repeat_interval_ge_1 u_err ();
+    end
+    if (XFER_TICK_CYCLES == 26'd0) begin : g_bad_xfer_tick
+      pc9821_kbd_requires_xfer_tick_cycles_ge_1 u_err ();
+    end
+  endgenerate
 
   localparam [7:0] KST_RXRDY = 8'h02;
   localparam [7:0] KST_PARITY = 8'h08;
@@ -268,15 +347,16 @@ module pc9821_kbd #(
   reg       cmd_bit3;
 
   // One byte per tick (NP2kai keyboard_callback).
-  localparam integer XFER_W = (XFER_TICK_CYCLES > 26'd1) ? $clog2(XFER_TICK_CYCLES) : 1;
-  localparam [XFER_W-1:0] XFER_START = XFER_W'((1 << XFER_W) - 32'(XFER_TICK_CYCLES - 26'd1));
+  localparam [25:0] XFER_TICK_SAFE = (XFER_TICK_CYCLES >= 26'd1) ? XFER_TICK_CYCLES : 26'd1;
+  localparam integer XFER_W = (XFER_TICK_SAFE > 26'd1) ? $clog2(XFER_TICK_SAFE) : 1;
+  localparam [XFER_W-1:0] XFER_START = XFER_W'((1 << XFER_W) - 32'(XFER_TICK_SAFE - 26'd1));
   reg [XFER_W-1:0] pace_div;
   reg        pace_ready;
   wire       deliver_key;
   wire [XFER_W:0] pace_next = {1'b0, deliver_key ? XFER_START : pace_div} + {{XFER_W{1'b0}}, !deliver_key};
 
   // Responses go before keys (NP2kai).
-  reg [7:0] fifo[0:15];
+  (* ramstyle = "MLAB, no_rw_check" *) reg [7:0] fifo[0:15];
   reg [3:0] fifo_head, fifo_tail;
   reg [4:0] fifo_cnt;
   localparam [2:0] RS_FA = 3'd0, RS_FC = 3'd1, RS_LOCK = 3'd2, RS_FB = 3'd3, RS_ID83 = 3'd4, RS_ID80 = 3'd5;
@@ -308,7 +388,8 @@ module pc9821_kbd #(
   wire       rep_load, rep_count;
   wire [26:0] rep_next = {1'b0, rep_load ? ~REPEAT_DELAY : (rep_pend != 2'd0) ? ~REPEAT_INTERVAL : rep_timer} +
                          {26'd0, rep_count};
-  reg [1:0]  tap_brk;
+  reg [3:0]  tap_brk;
+  reg [6:0]  tap_code;
   reg [7:0]  brk_owed;
   // Carry-out timer.
   reg [XFER_W-1:0] xfer_div;
@@ -341,7 +422,7 @@ module pc9821_kbd #(
 
   // Unified mode-shift state (Layer 0 Base / Layer 1 Shift): persists across guest reset.
   reg        layer_toggle;
-  reg  [3:0] kbd_hold_cnt;
+  reg  [8:0] kbd_hold_cnt;
   reg        chord_en_r;
   reg  [8:0] chord_mod_r;
   reg  [8:0] chord_key_r;
@@ -353,7 +434,7 @@ module pc9821_kbd #(
   reg        layer_toast_val_r;
   initial begin
     layer_toggle      = 1'b0;
-    kbd_hold_cnt      = 4'd0;
+    kbd_hold_cnt      = 9'd0;
     chord_en_r        = 1'b1;
     chord_mod_r       = 9'h114;  // Right Ctrl
     chord_key_r       = 9'h04A;  // /
@@ -373,7 +454,7 @@ module pc9821_kbd #(
                               (ps2_st_q[1] && (ps2_st_q[7:2] == ps2_epoch));
   wire       ps2_was_layer  = (ps2_wq_we && (ps2_wq_addr == ps2_id_q)) ? ps2_wq_layer : ps2_st_q[0];
 
-  wire       layer_active   = layer_toggle ^ ((kbd_hold_cnt != 4'd0) || aux_layer_hold);
+  wire       layer_active   = layer_toggle ^ ((kbd_hold_cnt != 9'd0) || aux_layer_hold);
   wire       use_layer      = ps2_was_held ? ps2_was_layer : layer_active;
   wire [7:0] event_code     = rom_valid ? (use_layer ? rom_q[1] : rom_q[0]) : 8'hFF;
 
@@ -385,23 +466,26 @@ module pc9821_kbd #(
   wire       chord_swallow  = chord_make || chord_brk ||
                               (ps_event && is_chord_key && ps2_key_q[0] && ckey_swallowed);
   wire       ps_ev_pass     = ps_event && !chord_swallow;
+  // Break-less PS/2 Pause (sys/hps_io.sv:340 `ps2_key[9:0] <= 'h377`): guard >=0x80 targets and
+  // avoid latching held state in ps2_state so Pause never sticks virtual/layer actions.
+  wire       ps_is_pause    = ps_event && (ps2_id_q == 9'h177);
 
-  wire       is_fn_toggle   = ps_ev_pass && (event_code == 8'hA0);
-  wire       is_fn_hold     = ps_ev_pass && (event_code == 8'hA1);
+  wire       is_fn_toggle   = ps_ev_pass && !ps_is_pause && (event_code == 8'hA0);
+  wire       is_fn_hold     = ps_ev_pass && !ps_is_pause && (event_code == 8'hA1);
   wire       fn_tog_make    = is_fn_toggle && ps2_key_q[0] && !ps2_was_held;
   wire       kbd_hold_inc   = is_fn_hold &&  ps2_key_q[0] && !ps2_was_held;
   wire       kbd_hold_dec   = is_fn_hold && !ps2_key_q[0] &&  ps2_was_held;
 
   wire       layer_clr      = !rst_n || lut_restore || lut_clear;
   wire       ps2_epoch_bump = (rst_n && !rst_n_prev) || lut_restore || lut_clear;
-  wire       layer_tog_ev   = rst_n && !lut_restore && !layer_set_we &&
+  wire       layer_tog_ev   = rst_n && !lut_restore && !lut_clear && !layer_set_we &&
                               (fn_tog_make || chord_make || aux_layer_tog);
-  wire       layer_toggle_n = lut_restore  ? 1'b0 :
+  wire       layer_toggle_n = (lut_restore || lut_clear) ? 1'b0 :
                               layer_set_we ? layer_set_val :
                               layer_tog_ev ? ~layer_toggle : layer_toggle;
-  wire [3:0] kbd_hold_cnt_n = layer_clr ? 4'd0 :
-                              (kbd_hold_inc && (kbd_hold_cnt != 4'd15)) ? (kbd_hold_cnt + 4'd1) :
-                              (kbd_hold_dec && (kbd_hold_cnt != 4'd0))  ? (kbd_hold_cnt - 4'd1) :
+  wire [8:0] kbd_hold_cnt_n = layer_clr ? 9'd0 :
+                              (kbd_hold_inc && (kbd_hold_cnt != 9'd511)) ? (kbd_hold_cnt + 9'd1) :
+                              (kbd_hold_dec && (kbd_hold_cnt != 9'd0))   ? (kbd_hold_cnt - 9'd1) :
                               kbd_hold_cnt;
 
   assign layer_active_out = layer_active;
@@ -414,8 +498,9 @@ module pc9821_kbd #(
     lut_restoring = 1'b0;
     lut_rest_addr = 9'd0;
   end
-  wire       lut0_wr_en   = (lut_we && !lut_waddr[9]) || lut_restoring;
-  wire       lut1_wr_en   = (lut_we &&  lut_waddr[9]) || lut_restoring;
+  // R4: gate lut_restoring with !lut_we so an aborting lut_we writes only the addressed layer.
+  wire       lut0_wr_en   = lut_we ? !lut_waddr[9] : lut_restoring;
+  wire       lut1_wr_en   = lut_we ?  lut_waddr[9] : lut_restoring;
   wire [8:0] lut_wr_addr  = lut_we ? lut_waddr[8:0] : lut_rest_addr;
   wire [7:0] lut0_wr_data = lut_we ? lut_wdata : translate(lut_rest_addr[8], lut_rest_addr[7:0]);
   wire [7:0] lut1_wr_data = lut_we ? lut_wdata : translate_shift(lut_rest_addr[8], lut_rest_addr[7:0]);
@@ -432,7 +517,8 @@ module pc9821_kbd #(
     end
   end
 
-  wire       ps2_st_we    = rst_n && !ps2_epoch_bump && ps_ev_pass && (ps2_key_q[0] ? !ps2_was_held : ps2_was_held);
+  wire       ps2_st_we    = rst_n && !ps2_epoch_bump && ps_ev_pass && !ps_is_pause &&
+                            (ps2_key_q[0] ? !ps2_was_held : ps2_was_held);
   wire       ps2_st_held  = ps2_key_q[0];
   wire       ps2_st_layer = ps2_key_q[0] ? layer_active : 1'b0;
   wire       ps2_sw_clear = !ps2_epoch_bump && ps2_sw_rd && (ps2_st_q[7:2] != ps2_epoch) &&
@@ -490,10 +576,17 @@ module pc9821_kbd #(
       if (ps_event && is_chord_key) ckey_held <= ps2_key_q[0];
     end
   end
+  /* verilator lint_off PROCASSINIT */
+  reg        rel_active = 1'b0;
+  reg        rel_rd     = 1'b0;
+  reg  [6:0] rel_idx    = 7'd0;
+  reg  [6:0] rel_idx_q  = 7'd0;
+  /* verilator lint_on PROCASSINIT */
+
   wire event_mapped = !event_code[7];
-  assign aux_ready    = !ps_event;
+  assign aux_ready    = !ps_event && !rel_active;
   wire   aux_take     = aux_valid && aux_ready;
-  assign virt_valid   = ps_ev_pass && event_code[7] && (event_code < 8'hA0);
+  assign virt_valid   = ps_ev_pass && !ps_is_pause && event_code[7] && (event_code < 8'hA0);
   assign virt_pressed = ps2_key_q[0];
   assign virt_code    = event_code[6:0];
 
@@ -501,6 +594,7 @@ module pc9821_kbd #(
   wire [7:0] kbd_ev_code    = ps_event ? event_code : {1'b0, aux_code};
   wire       kbd_ev_lock    = (kbd_ev_code == 8'h71) || (kbd_ev_code == 8'h72);
   wire       kbd_ev_pressed = ps_event ? ps2_key_q[0] : aux_pressed;
+  wire       kbd_ev_tap     = ps_is_pause && ps_ev_pass && event_mapped;
 
   reg [7:0] key_q;
   /* verilator lint_off PROCASSINIT */
@@ -509,6 +603,7 @@ module pc9821_kbd #(
   reg [7:0] ev2_code;
   reg       ev2_lock;
   reg       ev2_pressed;
+  reg       ev2_tap;
   reg       ev2_valid;
   reg [6:0] wq_addr;
   reg       wq_down;
@@ -517,7 +612,8 @@ module pc9821_kbd #(
     ev2_code    <= kbd_ev_code;
     ev2_lock    <= kbd_ev_lock;
     ev2_pressed <= kbd_ev_pressed;
-    ev2_valid   <= kbd_ev_valid;
+    ev2_tap     <= kbd_ev_tap;
+    ev2_valid   <= rst_n && kbd_ev_valid;
   end
 
   wire key_down_now = wq_we && (wq_addr == ev2_code[6:0]) ? wq_down :
@@ -528,41 +624,61 @@ module pc9821_kbd #(
   wire lock_press = ev2_valid && ev2_lock && ev2_pressed &&
                     !key_down_now;
   wire event_valid = normal_make || normal_break || lock_press;
+  wire       cmd_lock_wr = cs && wr && !a0 && tx_enabled && cmd_pending &&
+                           (cmd_opcode == 8'h9D) && (din[7:4] == 4'h7);
+  wire [3:0] lock_base   = cmd_lock_wr ? (din[3:0] & (LOCK_NUM | LOCK_CAPS | LOCK_KANA)) : lock_flags;
   wire [7:0] event_data = ev2_lock ?
       ((ev2_code == 8'h71) ?
-       (lock_flags[2] ? (ev2_code | 8'h80) : ev2_code) :
-       (lock_flags[3] ? (ev2_code | 8'h80) : ev2_code)) :
+       (lock_base[2] ? (ev2_code | 8'h80) : ev2_code) :
+       (lock_base[3] ? (ev2_code | 8'h80) : ev2_code)) :
       (ev2_pressed ? ev2_code : (ev2_code | 8'h80));
 
+  // NP2kai keyboard_resetsignal()
+  wire kbd_reset_now = cs && wr && a0 && !din[3] && cmd_bit3;
   // NP2kai keyboard_callback `status & 2`.
   wire can_deliver = !status_reg[1];
   wire deliver_resp = can_deliver && (resp_count != 2'd0);
   assign deliver_key = can_deliver && (resp_count == 2'd0) && (fifo_cnt != 5'd0) && pace_ready;
   wire st_read    = cs && rd && !a0;
   wire st_errclr  = cs && wr && a0 && !din[6] && din[4];
-  wire st_overrun = !kbd_reset_now && event_valid && !enqueue_key;
-  wire st_deliver = !kbd_reset_now && (deliver_resp || deliver_key);
   wire fifo_can_enqueue = (fifo_cnt < 5'd16) || deliver_key;
   // OE does not occur while the handshake is kept (undoc98vol2 io_kb.txt, port 0x43 bit 4).
-  wire [8:0] fifo_owed = {4'd0, fifo_cnt} + {1'b0, brk_owed} + {7'd0, tap_brk};
+  wire [8:0] fifo_owed = {4'd0, fifo_cnt} + {1'b0, brk_owed} + {5'd0, tap_brk};
   wire       room_1    = (fifo_owed < 9'd16) || (deliver_key && (fifo_owed == 9'd16));
   wire       room_2    = (fifo_owed < 9'd15) || (deliver_key && (fifo_owed == 9'd15));
   wire event_enqueue = event_valid && (normal_break ? fifo_can_enqueue :
                                        normal_make  ? room_2 : room_1);
-  // Pause is STOP (NP2kai sdl/kbtrans.c:22 `{RETROK_PAUSE, 0x60}`). hps_io gives it no release:
-  // sys/hps_io.sv:340 `if(ps2_key_raw == 'hF014F077) ps2_key[9:0] <= 'h377;`
-  wire tap_event = (ev2_code == 8'h60);
+  // Pause is STOP by default (NP2kai sdl/kbtrans.c:22 `{RETROK_PAUSE, 0x60}`), and hps_io gives it no
+  // release (sys/hps_io.sv:340 `ps2_key[9:0] <= 'h377`). Key auto-release on the break-less Pause source
+  // (ev2_tap) rather than output code 0x60 so remapped Pause releases cleanly and remapped STOP stays holdable.
+  wire tap_event = ev2_tap;
   wire tap_brk_set = normal_make && tap_event && event_enqueue;
-  wire tap_enqueue = (tap_brk != 2'd0) && fifo_can_enqueue && !event_valid;
+  wire tap_enqueue = (tap_brk != 4'd0) && fifo_can_enqueue && !event_valid;
   wire repeat_push = (rep_pend != 2'd0) && ((rep_pend == 2'd2) ? room_2 : room_1) &&
                      !event_valid && !tap_enqueue;
   wire [7:0] repeat_push_data = (rep_pend == 2'd2) ? (rep_key | 8'h80) : rep_key;
-  wire enqueue_key = event_enqueue || tap_enqueue || repeat_push;
+  wire       rel_is_lock  = (rel_idx_q == 7'h71) || (rel_idx_q == 7'h72);
+  wire       rel_is_down  = (wq_we && (wq_addr == rel_idx_q)) ? wq_down :
+                            (key_q[0] && (key_q[7:1] == key_epoch));
+  wire       rel_need_brk = rel_active && rel_rd && rel_is_down && !rel_is_lock;
+  wire       rel_need_lk  = rel_active && rel_rd && rel_is_down && rel_is_lock;
+  // A keyboard reset keeps held keys (NP2kai keyboard_resetsignal); a release landing on the
+  // reset cycle still retires the held state and its brk_owed reservation.
+  wire       ev2_kwe   = rst_n && ev2_valid && (!ev2_pressed || (!kbd_reset_now && event_enqueue));
+  wire       ev2_kdown = !kbd_reset_now && ev2_pressed && event_enqueue && !tap_event;
+  wire [7:0] ev2_kdata = {key_epoch, ev2_kdown};
+  wire [6:0] ev2_kaddr = ev2_code[6:0];
+  wire       rel_can_emit = rel_need_brk && !kbd_reset_now && !ev2_kwe && fifo_can_enqueue &&
+                            !event_valid && !tap_enqueue && !repeat_push;
+  wire       rel_clear_lk = rel_need_lk && !ev2_kwe;
+  wire       enqueue_key  = event_enqueue || tap_enqueue || repeat_push || rel_can_emit;
   wire [7:0] enqueue_data = event_enqueue ? event_data :
-                            (tap_enqueue ? (8'h60 | 8'h80) : repeat_push_data);
+                            tap_enqueue   ? {1'b1, tap_code} :
+                            repeat_push   ? repeat_push_data :
+                                            {1'b1, rel_idx_q};
+  wire st_overrun = !kbd_reset_now && event_valid && !enqueue_key;
+  wire st_deliver = !kbd_reset_now && (deliver_resp || deliver_key);
 
-  // NP2kai keyboard_resetsignal()
-  wire kbd_reset_now = cs && wr && a0 && !din[3] && cmd_bit3;
   // An unknown 0x9D parameter gets no answer (NP2kai keystat_ctrlsend, qemu pc98-kbd.c).
   wire cmd_9d_no_reply = cs && wr && !a0 && tx_enabled && cmd_pending &&
                          (cmd_opcode == 8'h9D) &&
@@ -574,39 +690,90 @@ module pc9821_kbd #(
   // The ITF's 0x00, 0x9F identity probe needs the stale byte gone (BANK4@0x1988/0x1992; NP2kai keyboard_ctrl).
   wire st_resp_clear = resp_load && rx_is_resp;
 
-  // A keyboard reset keeps held keys (NP2kai keyboard_resetsignal); a release landing on the
-  // reset cycle still retires the held state and its brk_owed reservation.
-  wire       ev2_kwe   = rst_n && ev2_valid && (!ev2_pressed || (!kbd_reset_now && event_enqueue));
-  wire       ev2_kdown = !kbd_reset_now && ev2_pressed && event_enqueue && !tap_event;
-  wire [7:0] ev2_kdata = {key_epoch, ev2_kdown};
-  wire [6:0] ev2_kaddr = ev2_code[6:0];
   /* verilator lint_off PROCASSINIT */
   reg [6:0] sw_cnt = 7'd0;
   reg [6:0] sw_addr_q = 7'd0;
   reg       sw_rd = 1'b0;
   /* verilator lint_on PROCASSINIT */
-  wire       sw_owns  = !ps_event && !aux_take;
-  wire [6:0] k_raddr  = sw_owns ? sw_cnt : (ps_event ? event_code[6:0] : aux_code);
+  wire       sw_owns  = !ps_event && !aux_take && !rel_active;
+  wire [6:0] k_raddr  = ps_event ? event_code[6:0] :
+                        aux_take ? aux_code :
+                        rel_active ? rel_idx : sw_cnt;
   wire       sw_clear = sw_rd && (key_q[7:1] != key_epoch) &&
                         !(wq_we && (wq_addr == sw_addr_q)) &&
                         !(ev2_kwe && (ev2_kaddr == sw_addr_q));
+  wire       rel_kwe  = rel_can_emit || rel_clear_lk;
   always @(posedge clk) begin
     key_q <= key_state[k_raddr];
     if (ev2_kwe)       key_state[ev2_kaddr] <= ev2_kdata;
+    else if (rel_kwe)  key_state[rel_idx_q] <= {key_epoch, 1'b0};
     else if (sw_clear) key_state[sw_addr_q] <= {key_epoch, 1'b0};
-    wq_addr <= ev2_kaddr;
-    wq_down <= ev2_kdown;
-    wq_we   <= ev2_kwe;
+    wq_addr <= ev2_kwe ? ev2_kaddr : rel_idx_q;
+    wq_down <= ev2_kwe ? ev2_kdown : 1'b0;
+    wq_we   <= ev2_kwe || rel_kwe;
     sw_rd <= sw_owns;
     if (sw_owns) begin
       sw_addr_q <= sw_cnt;
       sw_cnt    <= sw_cnt + 7'd1;
     end
+    if (!rst_n) begin
+      rel_active <= 1'b0;
+      rel_rd     <= 1'b0;
+      rel_idx    <= 7'd0;
+      rel_idx_q  <= 7'd0;
+    end else if (lut_clear || lut_restore) begin
+      rel_active <= 1'b1;
+      rel_rd     <= 1'b0;
+      rel_idx    <= 7'd0;
+    end else if (rel_active) begin
+      if (!rel_rd) begin
+        if (!ps_event && !aux_take) begin
+          rel_rd    <= 1'b1;
+          rel_idx_q <= rel_idx;
+        end
+      end else if ((!rel_need_brk && !rel_need_lk) || rel_can_emit || rel_clear_lk) begin
+        rel_rd <= 1'b0;
+        if (rel_idx_q == 7'd127) rel_active <= 1'b0;
+        else                     rel_idx    <= rel_idx_q + 7'd1;
+      end else if (ps_event || aux_take) begin
+        // Re-issue the read next free cycle because k_raddr was taken by ps_event/aux_take.
+        rel_rd <= 1'b0;
+      end
+    end
   end
+  // synthesis translate_off
+  always @(posedge clk) begin
+    if (rst_n && ev2_kwe && rel_kwe)
+      $fatal(1, "pc9821_kbd: ev2_kwe and rel_kwe collided on key_state write port");
+    if (rst_n && !kbd_reset_now &&
+        ((normal_break && ev2_kwe) || rel_can_emit) &&
+        !(normal_make && event_enqueue && !tap_event) && (brk_owed == 8'd0))
+      $fatal(1, "pc9821_kbd: brk_owed underflow");
+  end
+  // synthesis translate_on
 
   assign rep_load  = ev2_valid && !ev2_lock && ev2_pressed && event_enqueue && !tap_event && !nonrep(ev2_code);
   assign rep_count = !rep_load && (rep_pend == 2'd0) && !repeat_inhibit && !inhibit_wr;
   always @(posedge clk) rep_timer <= rep_next[25:0];
+
+  // Single-writer next-state for rep_key and rep_pend (R2: folds kbd_reset_now, auto-release,
+  // ev2_valid make/break, and repeat timer expiry/push with explicit priority).
+  wire       rep_ev_make  = !kbd_reset_now && ev2_valid && !ev2_lock &&
+                            ev2_pressed && event_enqueue && !tap_event && !nonrep(ev2_code);
+  wire       rep_ev_break = !kbd_reset_now && ev2_valid && !ev2_lock &&
+                            !ev2_pressed && (ev2_code == rep_key);
+  wire       rep_rel_clr  = rel_can_emit && (rep_key == {1'b0, rel_idx_q});
+  wire       rep_expire   = !kbd_reset_now && (rep_key != 8'hFF) &&
+                            (rep_pend == 2'd0) && !repeat_inhibit && !inhibit_wr && rep_next[26];
+  wire       rep_dec      = !kbd_reset_now && (rep_key != 8'hFF) &&
+                            (rep_pend != 2'd0) && repeat_push;
+  wire [7:0] rep_key_nx   = (kbd_reset_now || rep_rel_clr || rep_ev_break) ? 8'hFF :
+                            rep_ev_make ? ev2_code :
+                            rep_key;
+  wire [1:0] rep_pend_nx  = (kbd_reset_now || rep_rel_clr || rep_ev_make || rep_ev_break) ? 2'd0 :
+                            rep_expire ? 2'd2 :
+                            rep_dec    ? (rep_pend - 2'd1) :
+                            rep_pend;
 
   always @(posedge clk) tx_busy <= tx_next[TXB_W-1:0];
 
@@ -643,7 +810,8 @@ module pc9821_kbd #(
       pace_ready   <= 1'b1;
       rep_key      <= 8'hFF;
       rep_pend     <= 2'd0;
-      tap_brk      <= 2'd0;
+      tap_brk      <= 4'd0;
+      tap_code     <= 7'h60;
       brk_owed     <= 8'd0;
       ctrl_writes  <= 8'd0;
       dbg_events   <= 8'd0;
@@ -681,8 +849,6 @@ module pc9821_kbd #(
           // NP2kai `keyctrl.reqparam = 0`.
           cmd_pending <= 1'b0;
           cmd_opcode  <= 8'd0;
-          rep_key   <= 8'hFF;
-          rep_pend  <= 2'd0;
         end
         cmd_bit3 <= din[3];
       end
@@ -709,7 +875,6 @@ module pc9821_kbd #(
                 resp_lock  <= lock_flags[3:2];
                 resp_count <= 2'd2;
               end else if (din[7:4] == 4'h7) begin
-                lock_flags <= din[3:0] & (LOCK_NUM | LOCK_CAPS | LOCK_KANA);
                 resp_id    <= RS_FA;
                 resp_count <= 2'd1;
               end else begin
@@ -749,40 +914,13 @@ module pc9821_kbd #(
         end
       end
 
-      // NP2kai keystat.c keyrepeat_proc: a break and a make, always both.
-      if (!kbd_reset_now && rep_key != 8'hFF) begin
-        if (rep_pend == 2'd0) begin
-          if (!repeat_inhibit && !inhibit_wr) begin
-            if (rep_next[26]) rep_pend <= 2'd2;
-          end
-        end else if (repeat_push) begin
-          rep_pend <= rep_pend - 2'd1;
-        end
-      end
+      // NP2kai keystat.c keyrepeat_proc: a break and a make, always both (R2 single-writer update).
+      rep_key  <= rep_key_nx;
+      rep_pend <= rep_pend_nx;
 
-      // Lock keys send one byte per press (NP2kai keystat.c).
-      if (!kbd_reset_now && ev2_valid) begin
-        if (ev2_lock) begin
-          if (ev2_pressed) begin
-            if (event_enqueue) begin
-              if (ev2_code == 8'h71) lock_flags <= lock_flags ^ LOCK_CAPS;
-              else lock_flags <= lock_flags ^ LOCK_KANA;
-            end
-          end
-        end else begin
-          if (ev2_pressed && event_enqueue && !tap_event) begin
-            if (!nonrep(ev2_code)) begin
-              rep_key   <= ev2_code;
-              rep_pend  <= 2'd0;
-            end
-          end else if (!ev2_pressed) begin
-            if (ev2_code == rep_key) begin
-              rep_key  <= 8'hFF;
-              rep_pend <= 2'd0;
-            end
-          end
-        end
-      end
+      // Lock keys send one byte per press (NP2kai keystat.c); merge with a same-cycle 0x9D 7x lamp write (R2/R4).
+      lock_flags <= lock_base ^ ((!kbd_reset_now && ev2_valid && ev2_lock && ev2_pressed && event_enqueue) ?
+                                 ((ev2_code == 8'h71) ? LOCK_CAPS : LOCK_KANA) : 4'd0);
 
       if (!kbd_reset_now) begin
         if (enqueue_key) begin
@@ -800,13 +938,16 @@ module pc9821_kbd #(
         endcase
       end
 
-      if (kbd_reset_now)    tap_brk <= 2'd0;
-      else if (tap_enqueue) tap_brk <= tap_brk - 2'd1;
-      else if (tap_brk_set) tap_brk <= tap_brk + 2'd1;
+      if (kbd_reset_now)    tap_brk <= 4'd0;
+      else if (tap_enqueue) tap_brk <= tap_brk - 4'd1;
+      else if (tap_brk_set) begin
+        if (tap_brk != 4'd15) tap_brk <= tap_brk + 4'd1;
+        tap_code <= ev2_code[6:0];
+      end
 
       if (!kbd_reset_now && normal_make && event_enqueue && !tap_event)
         brk_owed <= brk_owed + 8'd1;
-      else if (normal_break && (kbd_reset_now || event_enqueue))
+      else if ((normal_break && ev2_kwe) || rel_can_emit)
         brk_owed <= brk_owed - 8'd1;
 
       if (!kbd_reset_now && ev2_valid)                               dbg_events    <= dbg_events + 8'd1;
@@ -859,12 +1000,18 @@ module pc9821_kbd #(
   // NP2kai reloadled(); Num Lock LED also indicates active Shift / embedded numpad layer.
   assign led_status = {lock_flags[3], (lock_flags[0] | layer_active), lock_flags[2]};
 
-`ifdef VERILATOR
+  // synthesis translate_off
   always @(posedge clk) begin
+    if (rst_n && cs && rd && wr)
+      $fatal(1, "pc9821_kbd: cs, rd, and wr asserted in the same cycle");
     if (rst_n && ps_event && aux_take)
-      $error("pc9821_kbd: ps_event and aux_take coincided in the same cycle");
+      $fatal(1, "pc9821_kbd: ps_event and aux_take coincided in the same cycle");
+    if (lut_we && lut_restore)
+      $fatal(1, "pc9821_kbd: lut_we and lut_restore asserted in the same cycle");
+    if (lut_clear && lut_restore)
+      $fatal(1, "pc9821_kbd: lut_clear and lut_restore asserted in the same cycle");
   end
-`endif
+  // synthesis translate_on
 
 endmodule
 

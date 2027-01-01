@@ -102,9 +102,38 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/hwprobe/integ"))
-import fatimg  # noqa: E402
-import integ_manifest as im  # noqa: E402
+DOCS_ROOT = Path(os.environ.get("PC9821_DOCS", str(ROOT.parent / "PC9821_docs")))
+
+
+def _integ_dir() -> Path:
+    return DOCS_ROOT / "tools/hwprobe/integ"
+
+
+def _have_integ_tools() -> bool:
+    d = _integ_dir()
+    return (d / "fatimg.py").is_file() and (d / "integ_manifest.py").is_file()
+
+
+def _load_fatimg():
+    d = _integ_dir()
+    if not (d / "fatimg.py").is_file():
+        print(f"SKIP: fatimg.py not found under {d} (set PC9821_DOCS to the PC9821_docs checkout)")
+        raise SystemExit(2)
+    if str(d) not in sys.path:
+        sys.path.insert(0, str(d))
+    import fatimg  # noqa: E402
+    return fatimg
+
+
+def _load_integ_manifest():
+    d = _integ_dir()
+    if not (d / "integ_manifest.py").is_file():
+        print(f"SKIP: integ_manifest.py not found under {d} (set PC9821_DOCS to the PC9821_docs checkout)")
+        raise SystemExit(2)
+    if str(d) not in sys.path:
+        sys.path.insert(0, str(d))
+    import integ_manifest as im  # noqa: E402
+    return im
 
 TAG = "zreg"
 CORE = "PC9821Z486"
@@ -133,15 +162,15 @@ SPEED_LSB, SPEED_WIDTH = 14, 4
 SPEED_KHZ = {1: 33000, 2: 25000, 3: 16000, 4: 12000, 5: 8000, 6: 6000, 7: 4000, 8: 3000, 9: 2000,
              10: 1500, 11: 1000, 12: 750, 13: 500}
 SPEED_LABELS = {0: "Full", **{p: f"{k / 1000:g} MHz" for p, k in SPEED_KHZ.items()}}
-SPEED = ROOT / "tools/hwprobe/speed"
+SPEED = DOCS_ROOT / "tools/hwprobe/speed"
 SPEED_BAND = 0.10
 SPEED_CAPTURE = "ZSPD{k}.TXT"
 SPEED_POLL_S = 15
 SPEED_TIMEOUT_S = 300       # SPEED takes ~20 s with interrupts off at the Xe10's speed; 16 MHz is slower
 CARD_CFG = f"/media/fat/config/{SETNAME}.CFG"
 CARD_CFG_BAK = f"{CARD_CFG}.{TAG}-bak"
-CPUSUITE = ROOT / "tools/hwprobe/cpusuite"
-CRT31K = ROOT / "tools/hwprobe/crt31k"
+CPUSUITE = DOCS_ROOT / "tools/hwprobe/cpusuite"
+CRT31K = DOCS_ROOT / "tools/hwprobe/crt31k"
 CRT31K_CAPTURE_HZ = 25_168_031     # docs/probes/CRT31K.TXT, calibrated (crt31k_decode.py)
 GAME_ITEMS = ("keymap", "doom", "th05", "rusty", "policenauts", "flamezap")
 
@@ -247,7 +276,7 @@ def check_content(paths):
     st = [frame_stats(p) for p in paths]
     known = [x for x in st if x is not None]
     if not known:
-        return True, "content not checked (screenshots not decodable)"
+        return False, "content check failed (no screenshots decodable)"
     nb = sum(1 for x in known if is_black(x))
     ok = nb < len(known)
     return ok, f"{len(known) - nb}/{len(known)} frames have content (max pixel {max(x[1] for x in known)})"
@@ -449,7 +478,7 @@ def judge_cpusuite(text, expect: list, passes: int):
 def cpusuite_files() -> tuple[dict, list]:
     """Build CPUSUITE.COM and its pack (make; the pack is generated from src/z486/tests/programs)
     -> ({DOS name: bytes}, the program names the pack holds)."""
-    subprocess.run(["make", "-C", str(ROOT / "tools/hwprobe"), "cpusuite"], check=True)
+    subprocess.run(["make", "-C", str(DOCS_ROOT / "tools/hwprobe"), f"CORE_ROOT={ROOT}", "cpusuite"], check=True)
     man = json.loads((CPUSUITE / "build/manifest.json").read_text())
     return ({"CPUSUITE.COM": (CPUSUITE / "cpusuite.com").read_bytes(),
              "CPUSUITE.BIN": (CPUSUITE / "build/CPUSUITE.BIN").read_bytes()}, man["run"])
@@ -457,7 +486,7 @@ def cpusuite_files() -> tuple[dict, list]:
 
 def speed_files() -> dict:
     """Build SPEED.COM (make) -> {DOS name: bytes}."""
-    subprocess.run(["make", "-C", str(ROOT / "tools/hwprobe"), "speed/speed.com"], check=True)
+    subprocess.run(["make", "-C", str(DOCS_ROOT / "tools/hwprobe"), f"CORE_ROOT={ROOT}", "speed/speed.com"], check=True)
     return {"SPEED.COM": (SPEED / "speed.com").read_bytes()}
 
 
@@ -517,7 +546,7 @@ def judge_speeds(runs):
 
 def crt31k_files() -> dict:
     """Build CRT31K.COM (make) -> {DOS name: bytes}."""
-    subprocess.run(["make", "-C", str(ROOT / "tools/hwprobe"), "crt31k/crt31k.com"], check=True)
+    subprocess.run(["make", "-C", str(DOCS_ROOT / "tools/hwprobe"), "crt31k/crt31k.com"], check=True)
     return {"CRT31K.COM": (CRT31K / "crt31k.com").read_bytes()}
 
 
@@ -526,7 +555,10 @@ def judge_crt31k(text):
     (calibrated by the same run's 24 kHz rows) is the Xe10's within 10 ppm."""
     if not text or "END:CRT31K" not in text:
         return False, "no END:CRT31K row (the probe did not finish; see the screenshots)"
-    sys.path.insert(0, str(CRT31K))
+    if not (CRT31K / "crt31k_decode.py").is_file():
+        return False, f"crt31k_decode.py not found under {CRT31K} (set PC9821_DOCS)"
+    if str(CRT31K) not in sys.path:
+        sys.path.insert(0, str(CRT31K))
     import crt31k_decode
     artic, modes = crt31k_decode.decode(text)
     problems = []
@@ -716,6 +748,8 @@ def container_skip(path: Path) -> int:
 
 
 def manifest_for(img: Path, drive: str, kind: str, select: dict) -> str:
+    fatimg = _load_fatimg()
+    im = _load_integ_manifest()
     with open(img, "rb") as f:
         if kind == "cd":
             fs = fatimg.Iso(f, select.get("layout", "iso"))
@@ -737,6 +771,7 @@ def manifest_for(img: Path, drive: str, kind: str, select: dict) -> str:
 
 def patch_hdd(src: Path, dst: Path, files: dict, partition, offset, skip):
     """Copy the image and put the probe's files in its root. A COPY only."""
+    fatimg = _load_fatimg()
     shutil.copyfile(src, dst)
     with open(dst, "r+b") as f:
         fs = fatimg.Fat(f, fatimg.locate_volume(f, partition, offset, skip))
@@ -759,9 +794,9 @@ def bat_text(manifests: dict) -> bytes:
 
 
 def probe_files(manifests: dict) -> dict:
-    com = ROOT / "tools/hwprobe/integ/integ.com"
+    com = DOCS_ROOT / "tools/hwprobe/integ/integ.com"
     if not com.exists():
-        subprocess.run(["make", "-C", str(ROOT / "tools/hwprobe"), "integ/integ.com"], check=True)
+        subprocess.run(["make", "-C", str(DOCS_ROOT / "tools/hwprobe"), "integ/integ.com"], check=True)
     files = {"INTEG.COM": com.read_bytes(), "RUNINTEG.BAT": bat_text(manifests)}
     for drive, text in manifests.items():
         files[f"{drive[0]}_INTEG.MAN"] = text.encode()
@@ -1385,6 +1420,8 @@ def main(argv=None):
         f"{time.strftime('%Y%m%d-%H%M%S')}-{host_slug(a.host)}-{os.getpid()}")
     out.mkdir(parents=True, exist_ok=True)
 
+    fatimg = _load_fatimg()
+    _load_integ_manifest()
     skip = container_skip(Path(a.hdd_image))
     if skip:
         log(out, f"{a.hdd_image}: HDI container, data starts at {skip} bytes")
@@ -1452,7 +1489,7 @@ def main(argv=None):
         for f in ("ztype.py", "zclick.py"):
             m.put(ROOT / "tools/mister" / f, f"{REMOTE_TMP}/{f}")
         for f in ("fatimg.py", "integ_manifest.py"):
-            m.put(ROOT / "tools/hwprobe/integ" / f, f"{REMOTE_TMP}/{f}")
+            m.put(DOCS_ROOT / "tools/hwprobe/integ" / f, f"{REMOTE_TMP}/{f}")
         m.put(a.rbf, REMOTE_RBF)
         m.put(patched, f"{GAMES}/{TAG}-hdd.base")
         if a.fdd0:
@@ -1503,7 +1540,7 @@ def exit_status(results: dict, items: list) -> tuple[int, list]:
     if unproved:
         why.append("EXIT 1: requested but NOT PROVED (" + "/".join(NOT_PROVED) + "): "
                    + ", ".join(f"{k} ({results[k][0]}: {results[k][1]})" for k in unproved))
-    if items and all(k in results and results[k][0] in NOT_PROVED for k in items):
+    if not items or all(k in results and results[k][0] in NOT_PROVED for k in items):
         why.append("EXIT 1: no requested item was run")
     return (1 if why else 0), why
 
@@ -1530,7 +1567,11 @@ def cleanup(m: Mister, out: Path):
 
 
 def selftest() -> int:
-    from PIL import Image, ImageDraw
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError as e:
+        print(f"SKIP: needs {e.name}")
+        return 2
     rc = 0
 
     def check(c, what):
@@ -1677,13 +1718,20 @@ def selftest() -> int:
               "cpusuite: a resumed file (appended, /FROM + /SKIP) keeps the first run's rows and reads SKIP=")
         check(not judge_cpusuite(resumed, ["aaa", "bbb"], 1)[0], "cpusuite: a run that skipped a program does not pass")
         check("cpusuite" in DEFAULT_ITEMS, "cpusuite: in the default set")
-        cap = (ROOT / "docs/probes/CRT31K.TXT").read_text()
-        ok, msg = judge_crt31k(cap)
-        check(ok, f"crt31k: the Xe10's own capture passes ({msg})")
-        old = cap.replace("ticks=306930", "ticks=366433")      # 31K rows at the 21.05 MHz clock
-        check(not judge_crt31k(old)[0], "crt31k: a 31 kHz run at the 24 kHz dot clock fails")
-        check(not judge_crt31k(cap.replace("END:CRT31K", ""))[0], "crt31k: an unfinished run fails")
-        check(not judge_crt31k(cap.replace("now=00", "now=01"))[0], "crt31k: an unrestored 0x09A8 fails")
+        docs_missing = []
+        crt31k_cap = DOCS_ROOT / "docs/probes/CRT31K.TXT"
+        if crt31k_cap.is_file() and (CRT31K / "crt31k_decode.py").is_file():
+            cap = crt31k_cap.read_text()
+            ok, msg = judge_crt31k(cap)
+            check(ok, f"crt31k: the Xe10's own capture passes ({msg})")
+            old = cap.replace("ticks=306930", "ticks=366433")      # 31K rows at the 24 kHz dot clock
+            check(not judge_crt31k(old)[0], "crt31k: a 31 kHz run at the 24 kHz dot clock fails")
+            check(not judge_crt31k(cap.replace("END:CRT31K", ""))[0], "crt31k: an unfinished run fails")
+            check(not judge_crt31k(cap.replace("now=00", "now=01"))[0], "crt31k: an unrestored 0x09A8 fails")
+        else:
+            docs_missing.append("CRT31K.TXT/crt31k_decode.py")
+            print(f"SKIP: CRT31K capture/decoder not found under {DOCS_ROOT} (set PC9821_DOCS): "
+                  "the crt31k cases did not run")
         check("crt31k" not in DEFAULT_ITEMS, "crt31k: not in the default set")
 
         cs = b"DEVICE=X\r\nREM DEFAULT3\r\nREM WAIT5\r\n"
@@ -1698,9 +1746,15 @@ def selftest() -> int:
         check(item_needs("th05", sc) is None and item_needs("rusty", sc) is not None, "scenario: filled items run, absent ones skip")
 
         mtools = all(shutil.which(t) for t in ("mformat", "mcopy"))
+        have_integ = _have_integ_tools()
         if not mtools:
             print("SKIP: mtools (mformat, mcopy) not installed: the image-patch, manifest and SELSYS cases did not run")
-        if mtools:
+        if not have_integ:
+            docs_missing.append("fatimg/integ_manifest")
+            print(f"SKIP: fatimg/integ_manifest not found under {_integ_dir()} (set PC9821_DOCS): "
+                  "the image-patch, manifest and SELSYS cases did not run")
+        if mtools and have_integ:
+            fatimg = _load_fatimg()
             img = d / "disk.img"
             subprocess.run(["mformat", "-C", "-i", str(img), "-t", "400", "-h", "4", "-s", "32", "::"], check=True, capture_output=True)
             src = d / "game.bin"
@@ -2147,8 +2201,13 @@ def selftest() -> int:
     t0 = time.time()
     got = take_lock(Mister("nowhere", "x", dry=True), 0, lambda msg: None)
     check(not got.startswith("got") and time.time() - t0 < 5, "lock: wait 0 on a lock that is not granted returns at once")
-    if rc == 0 and not mtools:
-        print("SKIP: every case that ran passed, but the image cases need mtools (exit 2)")
+    if rc == 0 and (not mtools or docs_missing):
+        needs = []
+        if not mtools:
+            needs.append("mtools")
+        if docs_missing:
+            needs.append(f"PC9821_DOCS ({', '.join(docs_missing)})")
+        print(f"SKIP: every case that ran passed, but skipped cases need {' and '.join(needs)} (exit 2)")
         return 2
     print("PASS" if rc == 0 else "FAIL")
     return rc

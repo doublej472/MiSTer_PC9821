@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATAPI_XE10_TUR: the CD-ROM's answer to the real Xe10 probe's own sequence (docs/probes/XE10T-XE10-CD.TXT, section CD, rows PROBE and PACKETS, a CDU76E with a disc in it that nothing had polled since power-up), replayed against pc9821_atapi with a disc mounted and no command issued since the reset: bank 1 selected, device 0 (0xA0), IDENTIFY PACKET DEVICE reaching DRQ with status 0x58 and word 0 bits 15:14 = 10 (`st=58 atapi=1`), then four TEST UNIT READYs, each answered by REQUEST SENSE when it ends in CHECK. ASSERTED, as the machine answers: the first TEST UNIT READY ends in CHECK (status 0x51, no data phase), and the third and fourth end GOOD (status 0x50, ERROR 0x00). KNOWN DIVERGENCES, printed as WAIVED lines and counted, not asserted (NOT copied into the core: the owner reports that this Xe10's CD drive is faulty, so the capture is not a trusted reference for the drive's error and sense bytes, and the core keeps NP2kai's answer until a known-good drive is captured): the machine's first CHECK carries ERROR 0x64 (key 6 with ABRT) and sense UNIT ATTENTION 06/29/00 (power-on or reset occurred), where the core answers ERROR 0x20 and NOT READY / 0x3A (NP2kai atapicmd.c's first-TUR-after-a-change form); and its second TEST UNIT READY is a second CHECK, ERROR 0x64 and sense 06/28/00 (not-ready-to-ready, medium may have changed), where the core answers GOOD.
@@ -28,10 +29,16 @@ module tb_pc9821_atapi_xe10_tur;
   wire [31:0] cdda_data;
 
   // ==== DUT ====
+  `PC9821_ATAPI_ADDR_DECODE(cd_dec, io_addr)
+  `PC9821_ATAPI_BANK_LATCH(cd_dec, clk, rst_n, io_wr, io_addr, io_din)
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b0)) cd (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
+      .io_rd(io_rd), .io_wr(io_wr),
+      .tf_sel(cd_dec_tf_sel), .tf_reg(cd_dec_tf_reg),
+      .ctl_sel(cd_dec_ctl_sel), .ctl_addr(cd_dec_ctl_addr),
+      .bank1_in(cd_dec_bank1), .bank_b2_in(cd_dec_bank_b2),
+      .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq), .xfer(),
       .img_mounted(img_mounted), .img_size(img_size),
       .sd_lba(sd_lba), .sd_blk_cnt(sd_blk_cnt), .sd_rd(sd_rd), .sd_ack(sd_ack),
@@ -206,6 +213,17 @@ module tb_pc9821_atapi_xe10_tur;
         errors++;
       end
     end
+
+    // P1-RTL-26: S_BUILD commands with zero allocation length must complete immediately with DRQ=0 (no 0-byte S_DATA hang).
+    packet(8'h12, 8'd0, "INQUIRY alloc=0");
+    if (pk_status !== 8'h50 || rlen != 0)
+      fail($sformatf("INQUIRY alloc=0: st=%02x bytes=%0d, want st=50 bytes=0", pk_status, rlen));
+    packet(8'h03, 8'd0, "REQUEST SENSE alloc=0");
+    if (pk_status !== 8'h50 || rlen != 0)
+      fail($sformatf("REQUEST SENSE alloc=0: st=%02x bytes=%0d, want st=50 bytes=0", pk_status, rlen));
+    packet(8'h5A, 8'd0, "MODE SENSE(10) alloc=0");
+    if (pk_status !== 8'h50 || rlen != 0)
+      fail($sformatf("MODE SENSE(10) alloc=0: st=%02x bytes=%0d, want st=50 bytes=0", pk_status, rlen));
 
     // ==== VERDICT ====
     $display("NOTE TB_PC9821_ATAPI_XE10_TUR: %0d known divergence(s) waived", waivers);

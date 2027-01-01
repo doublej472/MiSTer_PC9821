@@ -13,7 +13,6 @@ module tb_pc9821_gdc2_equiv;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_addr = 8'hA0, io_din = 0;
   reg        pixel_ce = 1;
-  reg        frame_end = 0, cfg_snap = 0, cfg_pending = 0;
   reg  [9:0] vline = 0;
   reg  [9:0] vtotal = 10'd440;
   reg  [9:0] vtotal_next = 10'd440;
@@ -33,7 +32,7 @@ module tb_pc9821_gdc2_equiv;
   pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) dut (
     .clk_sys(clk), .rst_n_sys(rst_n), .pixel_ce(pixel_ce),
     .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(d_io_dout),
-    .frame_end(frame_end), .cfg_snap(cfg_snap), .cfg_pending(cfg_pending), .vline(vline),
+    .vline(vline),
     .vtotal(vtotal), .m_vbp(m_vbp), .display_page(display_page), .pegc_256(pegc_256), .gdc_5m(gdc_5m),
     .stat_blank(stat_blank), .stat_vsync(stat_vsync),
     .gfx_line_addr(d_line), .gfx_walk_page(d_walk_page), .gfx_disp(d_disp),
@@ -45,7 +44,7 @@ module tb_pc9821_gdc2_equiv;
   pc9821_gdc2_ref ref0 (
     .clk_sys(clk), .rst_n_sys(rst_n), .pixel_ce(pixel_ce),
     .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(r_io_dout),
-    .frame_end(frame_end), .cfg_snap(cfg_snap), .cfg_pending(cfg_pending), .vline(vline),
+    .vline(vline),
     .vtotal(vtotal), .m_vbp(m_vbp), .display_page(display_page), .pegc_256(pegc_256), .gdc_5m(gdc_5m),
     .stat_blank(stat_blank), .stat_vsync(stat_vsync),
     .gfx_line_addr(r_line), .gfx_walk_page(r_walk_page), .gfx_disp(r_disp),
@@ -127,19 +126,15 @@ module tb_pc9821_gdc2_equiv;
     pixel_ce <= (rnd[7:4] != 0);
     if (pixel_ce) begin
       h = h + 1;
-      frame_end <= 0; cfg_snap <= 0;
       if (h == 40) begin
         h = 0;
         vline <= (vline == vtotal - 1) ? 10'd0 : vline + 10'd1;
         // pc9821_crtc loads its vertical total only at frame_end (crtc s_y_r).
         if (vline == vtotal - 1) vtotal <= vtotal_next;
-        if (vline == vtotal - 2) begin
-          frame_end <= 1; cfg_snap <= cfg_pending;
-        end
       end
     end
     if (cycles % 20000 == 0) begin
-      cfg_pending <= rnd[0]; pegc_256 <= rnd[1]; display_page <= rnd[2]; gdc_5m <= rnd[3];
+      pegc_256 <= rnd[1]; display_page <= rnd[2]; gdc_5m <= rnd[3];
       m_vbp <= 6'd20 + rnd[8:5]; vtotal_next <= 10'd400 + {1'b0, rnd[17:9]} % 10'd100;
       stat_blank <= rnd[18]; stat_vsync <= rnd[19];
     end
@@ -149,7 +144,9 @@ module tb_pc9821_gdc2_equiv;
     io_wr <= 0; io_rd <= 0;
     if (wait_n > 0) wait_n = wait_n - 1;
     else if (q_i < q_n) begin
-      if ((dut.pend_valid === 1'b0) && (dut.d_state === 3'd0)) begin
+      if (io_addr !== 8'hA0) begin
+        io_addr <= 8'hA0;
+      end else if (d_io_dout[3] === 1'b0) begin
         io_wr <= 1; io_addr <= q_cmd[q_i] ? 8'hA2 : 8'hA0; io_din <= q_val[q_i];
         q_i = q_i + 1; wait_n = rnd[22:20] % 4;
       end

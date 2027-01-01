@@ -73,7 +73,8 @@ NOT_CHECKED = {
                            "consumer each; there is no shared select to omit",
     "core_dbg_uart_we / debug_uart_*": "an arbiter at the top level, not a consumer: several "
                                       "PRODUCERS share the one UART, each arm is guarded by the "
-                                      "arbiter's own accept (z486_mister.sv debug_uart_*_accept)",
+                                      "arbiter's own accept (pc9821_debug_uart.sv wdg_accept / "
+                                      "trace_ready, instanced at z486_mister.sv g_dbg_uart)",
     "fmem_resp_valid / pmem_resp_valid": "dedicated per-port SDRAM resp_valid1/2 (sdram.v "
                                          "req_id_buf decode already qualifies them at the source)",
     "sd_buff_din": "driven, not consumed: block_share fans ONE engine value to every slot and "
@@ -225,8 +226,13 @@ def parse_modules(path, text):
         mod = Module(m.group(1), path)
         i = m.end()
         j = i
-        if re.compile(r"\s*#\s*\(").match(clean, i):
-            j = balanced(clean, clean.index("(", i)) + 1
+        while True:
+            im = re.compile(r"\s*import\b[^;]*;").match(clean, j)
+            if not im:
+                break
+            j = im.end()
+        if re.compile(r"\s*#\s*\(").match(clean, j):
+            j = balanced(clean, clean.index("(", j)) + 1
         k = clean.find("(", j)
         semi = clean.find(";", j)
         if 0 <= k < semi:
@@ -234,6 +240,7 @@ def parse_modules(path, text):
             direction = None
             for seg in split_top(clean[k + 1:close]):
                 seg = re.sub(r"\[[^\]]*\]", " ", seg)
+                seg = seg.split("=", 1)[0]
                 words = re.findall(r"[A-Za-z_]\w*", seg)
                 if not words:
                     continue
@@ -242,9 +249,10 @@ def parse_modules(path, text):
                         direction = w
                 if words[-1] not in ("input", "output", "inout", "wire", "reg", "logic"):
                     mod.ports[words[-1]] = direction
-            body_start = semi + 1
+            end_semi = clean.find(";", close + 1)
+            body_start = (end_semi + 1) if end_semi >= 0 else (close + 1)
         else:
-            body_start = semi + 1
+            body_start = (semi + 1) if semi >= 0 else j
         body = clean[body_start:end]
         base_line = clean.count("\n", 0, body_start) + 1
         blanked = list(body)
@@ -847,6 +855,18 @@ def selftest():
     renamed = {k: v.replace("sd_buff_wr", "sd_buff_we") for k, v in sd_tree(BLOCK_IO_GOOD).items()}
     if ("sd_hps", "emu", "sd_buff_wr") not in missing_seeds(tree_from(renamed), sd_only):
         fails.append("a renamed seed (sd_buff_wr -> sd_buff_we) must be reported missing")
+    imp_mods = parse_modules("imp.sv",
+                             "module foo import my_pkg::*; #(parameter int N = (1 + 2)) "
+                             "(input logic clk, input logic ce, output logic q); endmodule")
+    if len(imp_mods) != 1 or imp_mods[0].ports != {"clk": "input", "ce": "input", "q": "output"}:
+        fails.append("import pkg::*; module header ports failed to parse: %r" %
+                     ([m.ports for m in imp_mods],))
+    imp_bad = ("module imp_user import my_pkg::*; (input logic clk, input logic sd_ack, "
+               "input logic sd_buff_wr, output logic w);\n"
+               "  always @(posedge clk) w <= sd_buff_wr;\nendmodule\n")
+    inst = "imp_user u (.clk(clk), .sd_ack(sd_ack[0]), .sd_buff_wr(sd_buff_wr), .w());"
+    case("import header module unqualified", {"z486_mister.sv": TOP % inst, "imp.sv": imp_bad},
+         {"sd_hps": 1})
     return fails
 
 

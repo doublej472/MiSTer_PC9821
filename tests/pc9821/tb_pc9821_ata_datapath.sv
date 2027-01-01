@@ -1,6 +1,7 @@
 // tb_pc9821_ata_datapath — the IDE sector data path through the REAL block adapter.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_DATAPATH:
@@ -22,6 +23,7 @@ module tb_pc9821_ata_datapath;
   wire       irq;
   wire [7:0]  dbg_state;
   wire [31:0] dbg_cmd;
+  wire [15:0] dbg_sec;
 
   reg         img_mounted = 0, img_readonly = 0;
   reg  [63:0] img_size = 0;
@@ -45,10 +47,11 @@ module tb_pc9821_ata_datapath;
   wire [15:0] ata_buf_rd_data;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .block_read(ata_block_read), .block_write(ata_block_write),
@@ -57,7 +60,7 @@ module tb_pc9821_ata_datapath;
       .block_buf_we(ata_buf_we), .block_buf_addr(ata_buf_addr),
       .block_buf_data(ata_buf_data),
       .block_rd_addr(ata_buf_rd_addr), .block_rd_data(ata_buf_rd_data),
-      .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd)
+      .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd), .dbg_sec(dbg_sec)
   );
 
   /* verilator lint_off PINCONNECTEMPTY */
@@ -223,20 +226,22 @@ module tb_pc9821_ata_datapath;
   task automatic wait_idle;
     begin
       n = 0;
-      while (ata.xfer_state !== 3'd0 && n < 200000) begin
+      while (dbg_state[4:2] !== 3'd0 && n < 200000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (ata.xfer_state !== 3'd0) fail("transfer did not return to X_IDLE");
+      if (dbg_state[4:2] !== 3'd0) fail("transfer did not return to X_IDLE");
     end
   endtask
 
   task automatic wait_status_bit(input integer bitn);
     integer k;
+    reg [7:0] st;
     begin
       k = 0;
-      while (!ata.status_reg[bitn] && k < 64) begin
-        @(negedge clk);
+      read_byte(16'h074C, st);
+      while (!st[bitn] && k < 64) begin
+        read_byte(16'h074C, st);
         k = k + 1;
       end
     end
@@ -347,7 +352,7 @@ module tb_pc9821_ata_datapath;
     @(negedge clk);
     rst_n = 1;
     mount(64'd200000 * 64'd512, 1'b0);
-    while (ata.current_cylinders !== 16'd1470) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     // ---- (a) full 512-byte PIO sector read, byte-exact ----
@@ -357,12 +362,14 @@ module tb_pc9821_ata_datapath;
     write_byte(16'h064E, 8'h20);
     wait_status_bit(7);
     // The Xe10 reads 0xD0 there, not NP2kai's 0x80: docs/probes/XAUTO2-XE10-IDEKI.TXT RD_0M.
-    check_machine("read_command_status_bsy", ata.status_reg, 8'hD0);
+    read_byte(16'h074C, value);
+    check_machine("read_command_status_bsy", value, 8'hD0);
     read_one_sector(32'h00001234);
     check("read_sector_byte_exact", data_bad, 0);
-    check("read_final_status", ata.status_reg, 8'h50);
-    check("read_final_drq_clear", ata.status_reg[3], 1'b0);
-    check("read_final_sector_count", ata.sector_count, 8'h00);
+    read_byte(16'h074C, value);
+    check("read_final_status", value, 8'h50);
+    check("read_final_drq_clear", value[3], 1'b0);
+    check("read_final_sector_count", dbg_sec[15:8], 8'h00);
     check("read_block_lba", last_req_lba, 32'h00001234);
     settle;
 
@@ -370,13 +377,15 @@ module tb_pc9821_ata_datapath;
     set_lba28(32'h00002000, 8'h01);
     write_byte(16'h064E, 8'h30);
     wait_status_bit(3);
-    check("write_command_status_drq", ata.status_reg, 8'h58);
+    read_byte(16'h074C, value);
+    check("write_command_status_drq", value, 8'h58);
     wait_drq;
     for (i = 0; i < 256; i = i + 1) write_word(image_word(32'h00002000, i[7:0]));
     wait_idle;
     check("write_sector_byte_exact", write_bad, 0);
-    check("write_final_status", ata.status_reg, 8'h50);
-    check("write_final_sector_count", ata.sector_count, 8'h00);
+    read_byte(16'h074C, value);
+    check("write_final_status", value, 8'h50);
+    check("write_final_sector_count", dbg_sec[15:8], 8'h00);
     check("write_host_writes", host_writes >= 1 ? 1 : 0, 1);
     settle;
 
@@ -466,14 +475,16 @@ module tb_pc9821_ata_datapath;
     check("read_irq_at_data_ready_pending", {31'b0, irq}, 32'd0);
     wait_drq;
     check("read_irq_at_data_ready", {31'b0, irq}, 32'd1);
-    check("read_drq_status", ata.status_reg, 8'h58);
+    read_byte(16'h074C, value);
+    check("read_drq_status", value, 8'h58);
     for (i = 0; i < 256; i = i + 1) begin
       read_byte(16'h0640, lo);
       read_byte(16'h0641, hi);
     end
     // NP2kai: the interrupt readsec raised is STILL pending until 0x064E is read.
     check("read_irq_pending_after_last_word", {31'b0, irq}, 32'd1);
-    check("read_status_after_last_word", ata.status_reg, 8'h50);
+    read_byte(16'h074C, value);
+    check("read_status_after_last_word", value, 8'h50);
     read_byte(16'h064E, value);
     check("read_status_read_clears_irq", {31'b0, irq}, 32'd0);
     settle;
@@ -493,13 +504,15 @@ module tb_pc9821_ata_datapath;
     set_lba28(32'h00005000, 8'h01);
     write_byte(16'h064E, 8'h30);
     wait_status_bit(3);
-    check("write_drq_at_command", ata.status_reg, 8'h58);
+    read_byte(16'h074C, value);
+    check("write_drq_at_command", value, 8'h58);
     check("write_no_irq_at_command", {31'b0, irq}, 32'd0);
     wait_drq;
     for (i = 0; i < 256; i = i + 1) write_word(image_word(32'h00005000, i[7:0]));
     wait_idle;
     check("write_irq_at_completion", {31'b0, irq}, 32'd1);
-    check("write_status_read_clears_irq_after", ata.status_reg, 8'h50);
+    read_byte(16'h074C, value);
+    check("write_status_read_clears_irq_after", value, 8'h50);
     settle;
 
     // A data read DURING a write data phase. Both references answer 0: NP2kai
@@ -525,8 +538,9 @@ module tb_pc9821_ata_datapath;
     end
     check("multi_read_byte_exact", data_bad, 0);
     check("multi_read_requests", host_reads, 3);
-    check("multi_read_final_status", ata.status_reg, 8'h50);
-    check("multi_read_sector_count", ata.sector_count, 8'h00);
+    read_byte(16'h074C, value);
+    check("multi_read_final_status", value, 8'h50);
+    check("multi_read_sector_count", dbg_sec[15:8], 8'h00);
     settle;
 
     // ---- (b) the task-file address advances as each sector transfers (incsec) ----
@@ -534,21 +548,26 @@ module tb_pc9821_ata_datapath;
     // LBA mode, the sn/hd/cy carry in CHS mode.
     set_lba28(32'h00000005, 8'h01);
     write_byte(16'h064E, 8'h20); read_one_sector(32'd5);
-    check("read_advances_lba_sector", ata.sector_number, 8'h06);
+    read_byte(16'h0646, value);
+    check("read_advances_lba_sector", value, 8'h06);
     settle;
 
     set_lba28(32'h00000020, 8'h01);
     write_byte(16'h064E, 8'h30); wait_drq;
     for (i = 0; i < 256; i = i + 1) write_word(image_word(32'h20, i[7:0]));
     wait_idle;
-    check("write_advances_lba_sector", ata.sector_number, 8'h21);
+    read_byte(16'h0646, value);
+    check("write_advances_lba_sector", value, 8'h21);
     settle;
 
     set_chs(16'd1, 4'd7, 8'd17, 8'h01);
     write_byte(16'h064E, 8'h20); read_one_sector(32'd271);
-    check("chs_advance_sector", ata.sector_number, 8'h01);
-    check("chs_advance_head", {4'b0, ata.drive_head[3:0]}, 4'd0);
-    check("chs_advance_cylinder", {8'b0, ata.cylinder_low}, 32'd2);
+    read_byte(16'h0646, value);
+    check("chs_advance_sector", value, 8'h01);
+    read_byte(16'h064C, value);
+    check("chs_advance_head", {4'b0, value[3:0]}, 4'd0);
+    read_byte(16'h0648, value);
+    check("chs_advance_cylinder", {8'b0, value}, 32'd2);
     settle;
 
     // ---- (a)/(c) a failed block read aborts the command ----
@@ -560,8 +579,10 @@ module tb_pc9821_ata_datapath;
     write_byte(16'h064E, 8'h20);
     wait_status_bit(7);
     wait_idle;
-    check_machine("block_error_abort_status", ata.status_reg, 8'h51);
-    check("block_error_abort_error", ata.error_reg, 8'h04);
+    read_byte(16'h074C, value);
+    check_machine("block_error_abort_status", value, 8'h51);
+    read_byte(16'h0642, value);
+    check("block_error_abort_error", value, 8'h04);
     settle;
 
     begin : throughput

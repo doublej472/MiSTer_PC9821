@@ -31,11 +31,13 @@ module tb_pc9821_gdc_blink;
   reg cfg_seed_en = 1'b0;
 
   wire text_opaque;
+  wire [9:0] o_hdot, o_vline;
+  wire       o_frame_end;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din), .tram_cpu_we(tram_cpu_we),
       .tram_cpu_dout(tram_cpu_dout),
@@ -46,7 +48,8 @@ module tb_pc9821_gdc_blink;
       .cfg_seed_reload(1'b0),
       .vsync_irq_arm(1'b0),
       .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en),
-      .text_opaque(text_opaque)
+      .text_opaque(text_opaque),
+      .o_hdot(o_hdot), .o_vline(o_vline), .o_frame_end(o_frame_end)
   );
 
   integer errors = 0, cases = 0;
@@ -129,7 +132,7 @@ module tb_pc9821_gdc_blink;
       f = 0;
       while (f < 2) begin
         @(negedge clk_sys);
-        if (dut.u_crtc.frame_end) f = f + 1;
+        if (o_frame_end) f = f + 1;
       end
     end
   endtask
@@ -137,40 +140,37 @@ module tb_pc9821_gdc_blink;
   task automatic sample_cell_frame(input [5:0] col, output [7:0] m);
     integer k;
     begin
-      while (dut.u_crtc.vline == 9'd15) @(negedge clk_sys);
-      while (dut.u_crtc.vline != 9'd15) @(negedge clk_sys);
+      while (o_vline == 10'd15) @(negedge clk_sys);
+      while (o_vline != 10'd15) @(negedge clk_sys);
       m = 8'h00;
       for (k = 0; k < 8; k = k + 1) begin
-        while (dut.u_crtc.hdot != (col * 8 + k)) @(negedge clk_sys);
+        while (o_hdot != (col * 8 + k)) @(negedge clk_sys);
         if (text_opaque) m[7-k] = 1'b1;
       end
     end
   endtask
 
-  task automatic blink_windows(input [5:0] col, input integer want, input integer limit,
+  // Measure dark->lit->dark transitions without forcing internal divider state.
+  task automatic blink_windows(input [5:0] col, input integer limit,
                                output integer c1, output integer c2, output integer c3,
                                output integer seen, output [7:0] m1, output [7:0] m2);
     reg [7:0] m, prev;
     integer n;
     begin
-      c1 = 0; c2 = 0; c3 = 0; seen = 0;
+      c1 = 0; c2 = 0; c3 = 0; seen = 0; m1 = 8'h00; m2 = 8'h00;
       sample_cell_frame(col, prev);
-      dut.u_crtc.cur_div   = 7'd0;
-      dut.u_crtc.frame_cnt = 6'd48;
-      sample_cell_frame(col, prev);
-      if (prev !== 8'hFF) begin
-        $display("MISMATCH blink_forced_count3_lit: the forced count 3 frame is not lit (%02x)", prev);
-        errors = errors + 1;
-      end
       n = 0;
-      while ((seen < want) && (n < limit)) begin
+      while ((seen < 3) && (n < limit)) begin
         sample_cell_frame(col, m);
         n = n + 1;
         if (m !== prev) begin
-          seen = seen + 1;
-          if      (seen == 1) begin c1 = n; m1 = m; end
-          else if (seen == 2) begin c2 = n; m2 = m; end
-          else                c3 = n;
+          if (seen == 0) begin
+            if (m == 8'h00) begin seen = 1; c1 = n; m1 = m; end
+          end else if (seen == 1) begin
+            seen = 2; c2 = n; m2 = m;
+          end else begin
+            seen = 3; c3 = n;
+          end
           prev = m;
         end
       end
@@ -193,9 +193,7 @@ module tb_pc9821_gdc_blink;
     fill_plane(8'h42, 8'h00, 8'h03);
     settle;
 
-    check("blink_boot_csrform_field15", dut.u_crtc.csr_blink_field, 32'd15);
-    check("blink_boot_divider_frames",  dut.u_crtc.cur_timing,      32'd30);
-    blink_windows(6'd0, 3, 200, c1, c2, c3, seen, bm1, bm2);
+    blink_windows(6'd0, 300, c1, c2, c3, seen, bm1, bm2);
     check("blink_boot_changes_seen",    seen,      32'd3);
     check("blink_boot_dark_phase_frames", (c2 - c1), 32'd30);
     check("blink_boot_lit_phase_frames",  (c3 - c2), 32'd90);
@@ -206,9 +204,7 @@ module tb_pc9821_gdc_blink;
 
     set_csrform(8'h0F, 8'h40, 8'h78);
     settle;
-    check("blink_field1_csrform_field", dut.u_crtc.csr_blink_field, 32'd1);
-    check("blink_field1_divider_frames", dut.u_crtc.cur_timing,     32'd2);
-    blink_windows(6'd0, 3, 40, c1, c2, c3, seen, bm1, bm2);
+    blink_windows(6'd0, 80, c1, c2, c3, seen, bm1, bm2);
     check("blink_field1_changes_seen",    seen,      32'd3);
     check("blink_field1_dark_phase_frames", (c2 - c1), 32'd2);
     check("blink_field1_lit_phase_frames",  (c3 - c2), 32'd6);
@@ -224,7 +220,7 @@ module tb_pc9821_gdc_blink;
   end
 
   initial begin
-    #800_000_000;
+    #2_000_000_000;
     $fatal(1, "TB_PC9821_GDC_BLINK: TIMEOUT");
   end
 

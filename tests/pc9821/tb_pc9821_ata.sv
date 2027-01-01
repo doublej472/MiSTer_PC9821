@@ -1,6 +1,7 @@
 // tb_pc9821_ata - focused PC-98 ATA task-file, PIO read and PIO write checks.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA:
@@ -27,15 +28,18 @@ module tb_pc9821_ata;
   reg [7:0] block_rd_addr = 0;
   wire [15:0] block_rd_data;
   wire irq;
+  wire [7:0] dbg_state;
+  wire [15:0] dbg_sec;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -51,7 +55,9 @@ module tb_pc9821_ata;
       .block_buf_data(block_buf_data),
       .block_rd_addr(block_rd_addr),
       .block_rd_data(block_rd_data),
-      .irq(irq)
+      .irq(irq),
+      .dbg_state(dbg_state),
+      .dbg_sec(dbg_sec)
   );
 
   integer errors = 0;
@@ -111,11 +117,11 @@ module tb_pc9821_ata;
   task wait_idle;
     begin
       n = 0;
-      while (dut.xfer_state !== 3'd0 && n < 8000) begin
+      while (dbg_state[4:2] !== 3'd0 && n < 8000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (dut.xfer_state !== 3'd0) fail("ATA transfer did not complete");
+      if (dbg_state[4:2] !== 3'd0) fail("ATA transfer did not complete");
     end
   endtask
 
@@ -130,14 +136,27 @@ module tb_pc9821_ata;
     end
   endtask
 
+  task wait_not_bsy;
+    reg [7:0] alt_st;
+    begin
+      n = 0;
+      read_byte(16'h074C, alt_st);
+      while (alt_st[7] && n < 200) begin
+        read_byte(16'h074C, alt_st);
+        n = n + 1;
+      end
+      if (alt_st[7]) fail("ATA BSY timeout");
+    end
+  endtask
+
   task wait_drq;
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 2000) begin
+      while (!dbg_state[0] && n < 2000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail("ATA DRQ timeout");
+      if (!dbg_state[0]) fail("ATA DRQ timeout");
     end
   endtask
 
@@ -201,16 +220,38 @@ module tb_pc9821_ata;
     @(negedge clk);
     rst_n = 1;
 
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
+    repeat (80) @(negedge clk);
 
     read_byte(16'h0430, value);
     if (value !== 8'h40) fail("0x0430 connection report (measured 0x40, docs/probes/XUNI-XE10-XPIDE.TXT)");
+    // XPBANK: 0x0430 reads 0x40 and 0x0435 reads 0x00 as-found and across all 0x0432 bank writes
+    // (docs/probes/XUNI-XE10-XPBANK.TXT:25-36 `AF0`/`B00`..`B03`/`REST`: `p430=40,40 p435=00,00`).
+    begin : xpbank_chk
+      integer bk;
+      reg [7:0] v2;
+      read_byte(16'h0430, value); read_byte(16'h0430, v2);
+      if (value !== 8'h40 || v2 !== 8'h40) fail("XPBANK AF0: 0x0430 != 40,40");
+      read_byte(16'h0435, value); read_byte(16'h0435, v2);
+      if (value !== 8'h00 || v2 !== 8'h00) fail("XPBANK AF0: 0x0435 != 00,00");
+      for (bk = 0; bk < 5; bk = bk + 1) begin
+        write_byte(16'h0432, (bk == 4) ? 8'h00 : bk[7:0]);
+        read_byte(16'h0432, value);
+        if (value !== ((bk == 4) ? 8'h00 : {7'd0, bk[0]}))
+          fail("XPBANK: 0x0432 bank readback mismatch");
+        read_byte(16'h0430, value); read_byte(16'h0430, v2);
+        if (value !== 8'h40 || v2 !== 8'h40) fail("XPBANK: 0x0430 != 40,40 after bank select");
+        read_byte(16'h0435, value); read_byte(16'h0435, v2);
+        if (value !== 8'h00 || v2 !== 8'h00) fail("XPBANK: 0x0435 != 00,00 after bank select");
+      end
+    end
     write_byte(16'h0432, 8'h00);
     read_byte(16'h064E, value);
     if (value !== 8'h50) fail("reset status is not DRDY|DSC");
 
     write_byte(16'h064E, 8'hEC);
-    if (!irq || dut.status_reg !== 8'h58) fail("IDENTIFY did not raise DRQ/IRQ");
+    wait_not_bsy();
+    read_byte(16'h074C, value);
+    if (!irq || value !== 8'h58) fail("IDENTIFY did not raise DRQ/IRQ");
     // A status read of the absent device 1 leaves device 0's request (NP2kai cbus/ideio.c ideio_i64e, getidedrv NULL;
     // MAME atahle.cpp `if (device_selected())`).
     write_byte(16'h064C, 8'hB0);
@@ -230,12 +271,14 @@ module tb_pc9821_ata;
         // not check DRQ (BANK3@0x9603), so word 47 is 0 here.
         47: if (word_value !== 16'h0000) fail("IDENTIFY multiple count");
         49: if (word_value !== 16'h0200) fail("IDENTIFY LBA capability");
+        54: if (word_value !== 16'd7) fail("IDENTIFY current cylinders");
         60: if (word_value !== 16'd1000) fail("IDENTIFY LBA capacity low");
         61: if (word_value !== 16'd0) fail("IDENTIFY LBA capacity high");
         default: ;
       endcase
     end
-    if (dut.status_reg !== 8'h50 || dut.xfer_state !== 0) fail("IDENTIFY did not finish");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_state[4:2] !== 3'd0) fail("IDENTIFY did not finish");
 
     seen_count = 0;
     write_byte(16'h0644, 8'h01);
@@ -245,7 +288,8 @@ module tb_pc9821_ata;
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h064E, 8'h20);
     // A READ SECTORS waiting for its sector reads 0xD0: docs/probes/XAUTO2-XE10-IDEKI.TXT RD_0M.
-    if (dut.status_reg !== 8'hD0) fail("READ did not enter BSY");
+    read_byte(16'h074C, value);
+    if (value !== 8'hD0) fail("READ did not enter BSY");
     wait_drq();
     if (seen_count != 1 || seen_lba[0] !== 32'd5) fail("LBA28 block request");
     read_word(word_value);
@@ -255,7 +299,8 @@ module tb_pc9821_ata;
       if (word_value !== sector_word_for(32'd5, n[7:0]))
         fail("LBA 5 sector word mismatch");
     end
-    if (dut.status_reg !== 8'h50) fail("single-sector read did not finish");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("single-sector read did not finish");
 
     write_byte(16'h0644, 8'h01);
     write_byte(16'h0646, 8'h04);
@@ -290,7 +335,8 @@ module tb_pc9821_ata;
       if (word_value !== sector_word_for(32'd11, n[7:0]))
         fail("multi-sector read, second sector word mismatch");
     end
-    if (dut.status_reg !== 8'h50 || dut.sector_count !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[15:8] !== 8'h00)
       fail("multi-sector read did not finish");
 
     write_byte(16'h0644, 8'h01);
@@ -303,7 +349,7 @@ module tb_pc9821_ata;
     for (n = 0; n < 256; n = n + 1) begin
       if (n == 100) begin
         read_byte(16'h0641, value);
-        if (!dut.status_reg[3] || dut.xfer_state !== 3'd4)
+        if (!dbg_state[0] || dbg_state[4:2] !== 3'd4)
           fail("a stray 0x641 read during a PIO write disturbed the write phase");
       end
       write_word(sector_word_for(32'h20, n[7:0]));
@@ -313,7 +359,8 @@ module tb_pc9821_ata;
       fail("single-sector write pattern mismatch (a stray 0x641 read during the PIO write was not ignored)");
     if (seen_write_count != 1 || seen_write_lba[0] !== 32'd32)
       fail("single-sector write LBA");
-    if (dut.status_reg !== 8'h50 || dut.sector_count !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[15:8] !== 8'h00)
       fail("single-sector write did not finish");
 
     write_byte(16'h0644, 8'h02);
@@ -336,7 +383,8 @@ module tb_pc9821_ata;
     readonly = 1;
     write_byte(16'h064E, 8'h30);
     // The Xe10's aborts read 0x51: docs/probes/XAUTO2-XE10-IDEKI.TXT EF_0M, docs/probes/XAUTO-XE10-IDEK.TXT SETMULT.
-    if (dut.status_reg !== 8'h51 || dut.error_reg !== 8'h04)
+    read_byte(16'h074C, value);
+    if (value !== 8'h51 || dbg_sec[7:0] !== 8'h04)
       fail("write to a read-only image was not rejected");
     readonly = 0;
 
@@ -347,28 +395,34 @@ module tb_pc9821_ata;
     write_byte(16'h064A, 8'h00);
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h064E, 8'hC5);
-    if (dut.status_reg !== 8'h58 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h58 || dbg_sec[7:0] !== 8'h00)
       fail("WRITE MULTIPLE did not arm the write path");
     for (n = 0; n < 256; n = n + 1) write_word(sector_word_for(32'h60, n[7:0]));
     wait_write_count(4, "WRITE MULTIPLE did not request its block");
     wait_idle();
-    if (dut.status_reg !== 8'h50) fail("WRITE MULTIPLE did not finish READY|DSC");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("WRITE MULTIPLE did not finish READY|DSC");
     if (seen_write_lba[3] !== 32'd96) fail("WRITE MULTIPLE LBA");
     if (write_errors != 0) fail("WRITE MULTIPLE pattern mismatch");
 
     write_byte(16'h064E, 8'hE1);
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00)
       fail("IDLE IMMEDIATE did not complete successfully");
     write_byte(16'h064E, 8'hE5);
-    if (dut.status_reg !== 8'h50 || dut.sector_count !== 8'hFF)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[15:8] !== 8'hFF)
       fail("CHECK POWER MODE did not report the drive active");
     write_byte(16'h064E, 8'h90);
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h01)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h01)
       fail("EXECUTE DEVICE DIAGNOSTIC did not leave the pass signature");
     write_byte(16'h064E, 8'h08);
     // The machine, not NP2kai: "after 0x08 status = 51 ; after 0x08 ERROR(0642) = 04"
     // (docs/probes/IDE.TXT:343, tools/hwprobe/ideprobe/ideprobe.s:1111 (`/* DEVICE RESET */`)).
-    if (dut.status_reg !== 8'h51 || dut.error_reg !== 8'h04)
+    read_byte(16'h074C, value);
+    if (value !== 8'h51 || dbg_sec[7:0] !== 8'h04)
       fail("DEVICE RESET did not leave the machine's 0x51/0x04 abort signature");
 
     write_byte(16'h0644, 8'd17);
@@ -376,16 +430,19 @@ module tb_pc9821_ata;
     // encoded as 7 (NP2kai: surfaces = hd + 1; QEMU: heads = (select & 0xF) + 1).
     write_byte(16'h064C, 8'hA7);
     write_byte(16'h064E, 8'h91);
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00)
       fail("INITIALIZE DEVICE PARAMETERS with the PC-98 geometry");
     write_byte(16'h0644, 8'd16);
     write_byte(16'h064E, 8'h91);
     // QEMU's cmd_init_drive_params and NP2kai's ideio.c both adopt the host's geometry.
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00)
       fail("INITIALIZE DEVICE PARAMETERS did not adopt a foreign geometry");
     write_byte(16'h0644, 8'd17);
     write_byte(16'h064E, 8'h91);
-    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_sec[7:0] !== 8'h00)
       fail("INITIALIZE DEVICE PARAMETERS did not restore the PC-98 geometry");
 
     write_byte(16'h0644, 8'h01);
@@ -393,7 +450,8 @@ module tb_pc9821_ata;
     write_byte(16'h0646, 8'h00);
     write_byte(16'h064C, 8'hA0);
     write_byte(16'h064E, 8'h20);
-    if (dut.status_reg !== 8'h51 || dut.error_reg !== 8'h04)
+    read_byte(16'h074C, value);
+    if (value !== 8'h51 || dbg_sec[7:0] !== 8'h04)
       fail("invalid CHS request was not rejected");
 
     write_byte(16'h0432, 8'h00);
@@ -425,9 +483,11 @@ module tb_pc9821_ata;
     read_byte(16'h064E, value);
 
     capacity = 32'd272;
-    while (dut.current_cylinders !== 16'd2) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h064E, 8'hEC);
-    if (!irq || dut.status_reg !== 8'h58) fail("IDENTIFY after capacity change");
+    wait_not_bsy();
+    read_byte(16'h074C, value);
+    if (!irq || value !== 8'h58) fail("IDENTIFY after capacity change");
     read_byte(16'h064E, value);
     for (n = 0; n < 256; n = n + 1) begin
       read_word(word_value);
@@ -458,7 +518,8 @@ module tb_pc9821_ata;
       if (word_value !== sector_word_for(32'd5, n[7:0]))
         fail("sector word read through the ROM's bracket");
     end
-    if (dut.status_reg !== 8'h50) fail("the bracketed READ did not finish");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("the bracketed READ did not finish");
 
     // The ROM's IDENTIFY probe accepts on the completion status (BANK3@0x8A4B classifies from the [es:0x200C] pair)
     // and derives the geometry from words 1/3/6 (BANK3@0x8A6B).
@@ -468,7 +529,8 @@ module tb_pc9821_ata;
     write_byte(16'h064E, 8'hEC);
     write_byte(16'h0433, 8'h01);
     write_byte(16'h0432, value);
-    if (!irq || dut.status_reg !== 8'h58)
+    read_byte(16'h074C, value);
+    if (!irq || value !== 8'h58)
       fail("IDENTIFY through the bracket did not raise DRQ/IRQ");
     read_byte(16'h064E, value);
     for (n = 0; n < 256; n = n + 1) begin
@@ -476,7 +538,8 @@ module tb_pc9821_ata;
       if (n == 0 && word_value !== 16'h044A)
         fail("IDENTIFY word 0 read through the ROM's bracket");
     end
-    if (dut.status_reg !== 8'h50) fail("the bracketed IDENTIFY did not finish");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("the bracketed IDENTIFY did not finish");
 
     // The absent device 1 selected inside device 0's data phases: NP2kai getidedrv() is NULL (cbus/ideio.c:50-62), so ideio_r16
     // returns without advancing bufpos (:1584-1595) and ideio_w16 leaves the buffer alone (:1503-1515); 0x0641 reads FF
@@ -503,7 +566,8 @@ module tb_pc9821_ata;
       if (word_value !== sector_word_for(32'd7, n[7:0]))
         fail("LBA 7 word after the device-1 select (device 0's pointer moved)");
     end
-    if (dut.status_reg !== 8'h50) fail("the READ around the device-1 select did not finish");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("the READ around the device-1 select did not finish");
 
     n_writes = seen_write_count;
     write_byte(16'h0644, 8'h01);
@@ -522,7 +586,8 @@ module tb_pc9821_ata;
     if (seen_write_count != n_writes + 1 || seen_write_lba[n_writes] !== 32'h48)
       fail("the WRITE around the device-1 select did not write LBA 0x48 once");
     if (write_errors != 0) fail("words written with device 1 selected reached device 0's sector");
-    if (dut.status_reg !== 8'h50) fail("the WRITE around the device-1 select did not finish");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("the WRITE around the device-1 select did not finish");
   // ==== VERDICT ====
 
     if (errors == 0) begin

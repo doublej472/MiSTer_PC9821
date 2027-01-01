@@ -36,6 +36,7 @@ module tb_pc9821_grcg;
   reg [7:0]  cpu_burstcount = 8'd1;
   reg        cpu_line_read = 0;
   wire       gv_cpu_ready, gv_cpu_resp_valid, gv_cpu_line_word_valid;
+  wire       gv_grcg_expand, gv_dbg_gr_owned, gv_dbg_walk_cycle;
   wire [31:0] gv_cpu_dout;
   wire [31:0] gv_cpu_line_word;
   wire       cpu_ready           = gvram_window ? gv_cpu_ready : map_cpu_ready;
@@ -113,13 +114,15 @@ module tb_pc9821_grcg;
       .cpu_ready(gv_cpu_ready), .cpu_resp_valid(gv_cpu_resp_valid),
       .cpu_line_word_valid(gv_cpu_line_word_valid),
       .grcg_we(port_we), .grcg_addr(port_addr), .grcg_din(port_din),
+      .grcg_expand(gv_grcg_expand),
       .egc_gate(1'b0),
       .egc_access(16'hFFFF), .egc_fgbg(16'd0), .egc_ope(16'd0),
       .egc_fg(16'd0), .egc_mask(16'hFFFF), .egc_bg(16'd0),
       .egc_sft(16'd0), .egc_leng(16'd0), .egc_shift_we(1'b0),
       .scan_enable(1'b0), .scan_line_tick(1'b0), .scan_page(1'b0),
       .scan_line_base(15'd0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
-      .line_data(), .line_sel(), .line_ready());
+      .line_data(), .line_sel(), .line_ready(),
+      .dbg_walk_cycle(gv_dbg_walk_cycle), .dbg_gr_owned(gv_dbg_gr_owned));
 
   integer mi;
 
@@ -214,8 +217,8 @@ module tb_pc9821_grcg;
         #1;
         wd = wd + 1;
         if (wd == 400) begin
-          $display("PROBE LOAD HANG addr=%08x cs=%0d bstate=%0d cc_valid=%b cc_ready=%b b_done_r=%b",
-                   addr, dut.u_arb.cs, dut.u_arb.gstate, dut.u_arb.cc_valid, dut.u_arb.cc_ready, dut.u_arb.b_done_r);
+          $display("PROBE LOAD HANG addr=%08x ready=%b resp=%b gr_owned=%b walk=%b",
+                   addr, cpu_ready, cpu_resp_valid, gv_dbg_gr_owned, gv_dbg_walk_cycle);
           fail("a GVRAM read never returned a response");
           $fatal(1, "TB_PC9821_GRCG: FAIL (hang: a GVRAM read never returned a response)");
         end
@@ -314,9 +317,8 @@ module tb_pc9821_grcg;
     port_w(8'h7C, 8'hC0);
     put_tiles(8'hAA, 8'hBB, 8'hCC, 8'hDD);
     cpu_store(WIN_B + 32'h0500, 32'h0F0F_0F0F, 4'hF);
-    $display("PROBE after the RMW store: grcg_cl_valid=%b cl_write=%b cl_addr=%04x cc_done=%b cc_rdata=%08x expand=%b owns_grcg=%b",
-             dut.grcg_cl_valid, dut.grcg_cl_write, dut.grcg_cl_addr, dut.u_arb.cc_done,
-             dut.u_arb.cc_rdata, dut.grcg_expand_gate, dut.u_arb.cc_owns_grcg);
+    $display("PROBE after the RMW store: expand=%b gr_owned=%b walk=%b",
+             gv_grcg_expand, gv_dbg_gr_owned, gv_dbg_walk_cycle);
     expect_planes(WIN_B, 15'h0500, 32'hFAFA_FAFA, 32'hFBFB_FBFB,
                   32'hFCFC_FCFC, 32'hFDFD_FDFD);
 

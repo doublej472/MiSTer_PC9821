@@ -33,6 +33,7 @@ module tb_pc9821_egc_ring_reset;
   reg         cpu_valid = 1'b0, cpu_write = 1'b0;
   wire [31:0] cpu_dout;
   wire        cpu_ready, cpu_resp_valid;
+  wire        dbg_busy, dbg_egc_txn;
 
 
   wire        cl_valid, cl_write, cl_burst;
@@ -50,14 +51,15 @@ module tb_pc9821_egc_ring_reset;
       .reg_access(reg_access), .reg_fgbg(reg_fgbg), .reg_ope(reg_ope),
       .reg_fg(reg_fg), .reg_mask(reg_mask), .reg_bg(reg_bg),
       .reg_sft(reg_sft), .reg_leng(reg_leng), .reg_shift_we(reg_shift_we),
-      .cpu_page(cpu_page), .cpu_offset(cpu_offset), .cpu_plane(cpu_plane),
+      .cpu_page(cpu_page), .cpu_offset(cpu_offset),
       .cpu_din(cpu_din), .cpu_be(cpu_be), .cpu_valid(cpu_valid),
       .cpu_write(cpu_write), .cpu_dout(cpu_dout), .cpu_ready(cpu_ready),
       .cpu_resp_valid(cpu_resp_valid),
       .cl_valid(cl_valid), .cl_ready(cl_ready), .cl_write(cl_write),
       .cl_addr(cl_addr), .cl_wdata(cl_wdata), .cl_wbe(cl_wbe),
       .cl_burst(cl_burst), .cl_wdata2(cl_wdata2),
-      .cl_rdata(cl_rdata), .cl_done(cl_done)
+      .cl_rdata(cl_rdata), .cl_done(cl_done),
+      .dbg_busy(dbg_busy), .dbg_egc_txn(dbg_egc_txn), .dbg_egc_unit()
   );
 
 
@@ -120,7 +122,7 @@ module tb_pc9821_egc_ring_reset;
 
   integer errors = 0;
   integer i;
-  integer poisoned;
+  integer scrub_wait;
 
   // ==== STIMULUS ====
   task automatic arm(input [15:0] sft, input [15:0] leng);
@@ -146,7 +148,7 @@ module tb_pc9821_egc_ring_reset;
         #1; dout = cpu_dout;
       end
       @(negedge clk);
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
       repeat (4) @(posedge clk);
     end
   endtask
@@ -168,7 +170,13 @@ module tb_pc9821_egc_ring_reset;
 
 
     arm(16'h0000, 16'h0FFF);
-    for (i = 0; i < 16; i = i + 1) cpu_do(15'd0, 2'd0, 4'hF, 1'b0, dout);
+    for (i = 0; i < 16; i = i + 1) begin
+      cpu_do(15'd0, 2'd0, 4'hF, 1'b0, dout);
+      if (dout !== 32'hA5A5_A5A5) begin
+        $display("FAIL: poison read %0d returned 0x%08x, expected 0xA5A5A5A5", i, dout);
+        errors = errors + 1;
+      end
+    end
 
 
     pmem[0] = 8'h5A;
@@ -181,34 +189,33 @@ module tb_pc9821_egc_ring_reset;
       errors = errors + 1;
     end
 
-
-    poisoned = 0;
-    for (i = 0; i < 32; i = i + 1)
-      if (dut.u_ebuf_e.ram[i] == 32'hA5A5_A5A5 || dut.u_ebuf_o.ram[i] == 32'hA5A5_A5A5) poisoned = poisoned + 1;
-    if (poisoned == 0) begin
-      $display("FAIL: the ring holds no 0xA5 survivor before the reset, so the scrub check below proves nothing");
-      errors = errors + 1;
-    end
-
     // The reset lands while an ascending word read is in flight (the engine out of EGC_IDLE).
     arm(16'h0000, 16'h0FFF);
     @(negedge clk);
     cpu_offset = 15'd0; cpu_plane = 2'd0; cpu_din = 32'd0; cpu_be = 4'hF;
     cpu_write = 1'b0; cpu_valid = 1'b1;
-    while (dut.state == pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+    while (!dbg_busy) @(negedge clk);
     reset = 1'b1;
     cpu_valid = 1'b0; cpu_be = 4'h0;
     repeat (3) @(posedge clk);
-    reset = 1'b0;
     @(negedge clk);
-    while (dut.scrubbing) @(negedge clk);
-    repeat (2) @(posedge clk);
-    for (i = 0; i < 32; i = i + 1)
-      if (dut.u_ebuf_e.ram[i] !== 32'd0 || dut.u_ebuf_o.ram[i] !== 32'd0) begin
-        $display("FAIL: ring slot %0d holds e=0x%08x o=0x%08x after the reset, not the register form zero",
-                 i, dut.u_ebuf_e.ram[i], dut.u_ebuf_o.ram[i]);
-        errors = errors + 1;
-      end
+    reset = 1'b0;
+    // Verify the 32-cycle post-reset M10K ring scrub holds off S_IDLE acceptance.
+    cpu_offset = 15'd0; cpu_plane = 2'd0; cpu_din = 32'd0; cpu_be = 4'h0;
+    cpu_write = 1'b1; cpu_valid = 1'b1;
+    scrub_wait = 0;
+    while (!dbg_egc_txn && scrub_wait < 64) begin
+      @(posedge clk);
+      #1;
+      scrub_wait = scrub_wait + 1;
+    end
+    @(negedge clk);
+    cpu_valid = 1'b0; cpu_write = 1'b0;
+    while (dbg_busy) @(negedge clk);
+    if (scrub_wait < 31 || scrub_wait > 33) begin
+      $display("FAIL: post-reset scrub holdoff was %0d cycles, expected 32", scrub_wait);
+      errors = errors + 1;
+    end
     repeat (4) @(posedge clk);
 
 

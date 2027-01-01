@@ -11,18 +11,18 @@ module tb_pc9821_vpll_burst;
   reg clk = 0;
   always #10 clk = ~clk;
 
-  reg  want_31k = 1'b0;
+  reg  want_31k = 1'b0, want_15k = 1'b0;
   reg  pll_locked = 1'b0;
-  wire waitreq, mgmt_write, vclk_31, busy;
+  wire waitreq, mgmt_write, vclk_31, vclk_15, busy;
   wire [5:0]  mgmt_address;
   wire [31:0] mgmt_writedata;
 
   // ==== DUT ====
   pc9821_vpll_ctl #(.SETTLE(SETTLE)) dut (
-    .clk(clk), .want_31k(want_31k), .want_15k(1'b0), .pll_locked(pll_locked),
+    .clk(clk), .want_31k(want_31k), .want_15k(want_15k), .pll_locked(pll_locked),
     .mgmt_waitrequest(waitreq),
     .mgmt_write(mgmt_write), .mgmt_address(mgmt_address), .mgmt_writedata(mgmt_writedata),
-    .pll_rst(), .vclk_31(vclk_31), .vclk_15(), .busy(busy)
+    .pll_rst(), .vclk_31(vclk_31), .vclk_15(vclk_15), .busy(busy)
   );
 
   integer n_writes = 0, wcnt = 0, gap = 0, n_starts = 0;
@@ -97,8 +97,9 @@ module tb_pc9821_vpll_burst;
     wait (mgmt_write); t_write = cyc;
     expect_true(t_write - t_change >= STABLE, $sformatf("the held change was written %0d clocks after it, want >= %0d", t_write - t_change, STABLE));
     expect_true(t_write - t_change <= STABLE + 8, $sformatf("the held change was written %0d clocks after it, want <= %0d", t_write - t_change, STABLE + 8));
-    expect_true(busy && vclk_31, "busy and vclk_31 move with the first write");
+    expect_true(busy && !vclk_31, "busy rises on first write before vclk_31 changes");
     wait (!busy);
+    expect_true(vclk_31, "vclk_31 is high after the 31 kHz switch settles");
     expect_true(cyc - t_change <= STABLE + 64 + LOCK_GAP + SETTLE + 64,
                 $sformatf("the switch completed %0d clocks after the change, want <= STABLE + writes + relock + SETTLE", cyc - t_change));
     expect_true(n_starts == 3, $sformatf("%0d starts by the 31 kHz switch, want 3 (the short hold and its return, the switch; none at power-up)", n_starts));
@@ -107,6 +108,22 @@ module tb_pc9821_vpll_burst;
     expect_true(t_write - t_change >= STABLE, "the change back waits STABLE clocks too");
     wait (!busy);
     expect_true(!vclk_31 && n_starts == 4, "settled back at 24 kHz after one more start");
+
+    // ---- V-RTL-22: cross-mode transient glitch near STABLE must reset debounce counter ----
+    // Hold want_15k=1 for STABLE - 64 cycles, then inject a 100-cycle want_31k=1 glitch (which
+    // keeps differs=1 past STABLE total cycles!), then drop both to 24 kHz. Neither 15 kHz nor
+    // 31 kHz was stably held for STABLE cycles, so ZERO VPLL writes may occur.
+    w0 = n_writes; b0 = busy_rises; m0 = v31_moves;
+    @(posedge clk); want_15k = 1'b1;
+    repeat (STABLE - 64) @(posedge clk);
+    want_31k = 1'b1;
+    repeat (100) @(posedge clk);
+    want_31k = 1'b0;
+    want_15k = 1'b0;
+    repeat (2 * STABLE) @(posedge clk);
+    expect_true(n_writes == w0, $sformatf("cross-mode glitch triggered %0d write(s), want 0", n_writes - w0));
+    expect_true(busy_rises == b0, $sformatf("cross-mode glitch raised busy %0d time(s), want 0", busy_rises - b0));
+    expect_true(!busy && !vclk_31 && !vclk_15, "after cross-mode glitch: still settled at 24 kHz");
 
     // ==== VERDICT ====
     if (errors == 0) begin

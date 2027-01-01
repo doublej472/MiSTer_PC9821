@@ -1,5 +1,29 @@
-// The scan-clock half of pc9821_sdram_phase_ctl. Protocol: Cyclone V Device Handbook, "Dynamic Phase Shift".
+// Scan-clock dynamic phase-shift driver. Protocol: Cyclone V Device Handbook, "Dynamic Phase Shift".
+//
+// Port contract:
+// - Clock / reset: single scan-clock `clk` domain; no reset port. All internal registers
+//   power up idle (`phase_en_q=0`, `updn_q=0`, `step_ack_q=0`, `fault_q=0`,
+//   `req_sync=2'b00`, `done_sync=2'b11`, `req_seen=0`, `state=S_IDLE`, `cnt=0`).
+// - Handshake:
+//   - Controller side: single-in-flight toggle CDC handshake (`step_req_async` 2-FF
+//     synchronized against `req_seen`; registered `step_ack` toggles on completion or
+//     fault). `step_up_async` is unsynchronized and sampled directly on accept in
+//     `S_IDLE`, so the requester MUST hold `step_up_async` stable from before toggling
+//     `step_req_async` until `step_ack` toggles (both single-in-flight and stability
+//     preconditions are checked by sim-only `$fatal`).
+//   - PLL side: `phase_done_async` is idle-high (active-low busy, 2-FF synchronized);
+//     registered `phase_en`, `updn`, and constant `cntsel` drive the PLL DPS interface.
+// - Latency / mode asymmetry: on request accept (`S_IDLE`), `fault` clears immediately
+//   (`fault_q <= 1'b0`), `updn` latches `step_up_async`, and `phase_en` asserts for at
+//   least `MIN_EN` scan clocks until `!done`, then deasserts in `S_WAIT` until `done`
+//   returns high and `step_ack` toggles. If `S_EN` or `S_WAIT` reaches `TIMEOUT` cycles,
+//   `fault` asserts and `S_FLT` holds `fault` high for `FLT_LEAD` scan clocks before
+//   toggling `step_ack` (CDC lead guarantee so the controller's synchronizer sees `fault=1`
+//   before the `step_ack` toggle arrives).
+// - Packing / valid ranges: `CNTSEL[4:0]` selects the PLL output counter; `TIMEOUT` >= 1,
+//   `1 <= MIN_EN <= TIMEOUT + 1`, and `1 <= FLT_LEAD <= TIMEOUT + 1` (all elaboration-guarded).
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 /* verilator lint_off PROCASSINIT */
@@ -19,25 +43,26 @@ module pc9821_sdram_dps #(
     output wire       step_ack,
     output wire       fault
 );
+  generate
+    if (TIMEOUT < 1) begin : g_bad_timeout
+      pc9821_sdram_dps_requires_timeout_ge_1 bad_timeout ();
+    end
+    if (MIN_EN < 1 || (MIN_EN - 1) > TIMEOUT) begin : g_bad_min_en
+      pc9821_sdram_dps_requires_valid_min_en bad_min_en ();
+    end
+    if (FLT_LEAD < 1 || (FLT_LEAD - 1) > TIMEOUT) begin : g_bad_flt_lead
+      pc9821_sdram_dps_requires_valid_flt_lead bad_flt_lead ();
+    end
+  endgenerate
+
   assign cntsel = CNTSEL;
   reg phase_en_q = 1'b0, updn_q = 1'b0, step_ack_q = 1'b0, fault_q = 1'b0;
   assign phase_en = phase_en_q;
   assign updn = updn_q;
   assign step_ack = step_ack_q;
   assign fault = fault_q;
-  localparam integer TW = $clog2(TIMEOUT + 1);
-  // synthesis translate_off
-  // Declared parameter range: MIN_EN, TIMEOUT and FLT_LEAD are counts held in the TW-bit cnt, so
-  // each (less one) is at most TIMEOUT; PHASEEN is held at least one scan clock (MIN_EN >= 1).
-  initial begin
-    if (MIN_EN < 1 || MIN_EN - 1 > TIMEOUT)
-      $fatal(1, "pc9821_sdram_dps: MIN_EN %0d outside 1..TIMEOUT+1 (%0d)", MIN_EN, TIMEOUT + 1);
-    if (FLT_LEAD < 1 || FLT_LEAD - 1 > TIMEOUT)
-      $fatal(1, "pc9821_sdram_dps: FLT_LEAD %0d outside 1..TIMEOUT+1 (%0d)", FLT_LEAD, TIMEOUT + 1);
-    if (TIMEOUT < 1)
-      $fatal(1, "pc9821_sdram_dps: TIMEOUT %0d below 1", TIMEOUT);
-  end
-  // synthesis translate_on
+  localparam integer TIMEOUT_SAFE = (TIMEOUT >= 1) ? TIMEOUT : 1;
+  localparam integer TW = $clog2(TIMEOUT_SAFE + 1);
   reg [1:0] req_sync = 2'b00;
   reg [1:0] done_sync = 2'b11;
   reg       req_seen = 1'b0;
@@ -94,6 +119,15 @@ module pc9821_sdram_dps #(
       default: state <= S_IDLE;
     endcase
   end
+
+  // synthesis translate_off
+  always @(posedge clk) begin
+    if ((state != S_IDLE) && (req_sync[1] != req_seen))
+      $fatal(1, "pc9821_sdram_dps: new step_req_async arrived while busy (state=%0d)", state);
+    if ((state != S_IDLE) && (step_up_async !== updn_q))
+      $fatal(1, "pc9821_sdram_dps: step_up_async changed (%0b -> %0b) while step in flight", updn_q, step_up_async);
+  end
+  // synthesis translate_on
 endmodule
 /* verilator lint_on PROCASSINIT */
 

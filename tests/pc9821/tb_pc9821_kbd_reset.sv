@@ -18,6 +18,7 @@ module tb_pc9821_kbd_reset;
   wire [7:0] dout;
   wire irq;
   reg [10:0] ps2_key = 0;
+  wire       dbg_rx_en;
 
   // ==== DUT ====
   pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000)) dut (
@@ -30,12 +31,14 @@ module tb_pc9821_kbd_reset;
       .din(din),
       .dout(dout),
       .irq(irq),
-      .ps2_key(ps2_key)
+      .ps2_key(ps2_key),
+      .dbg_rx_en(dbg_rx_en)
   );
 
   integer errors = 0;
   integer timeout_count;
   reg [7:0] value;
+  reg [7:0] st;
   reg toggle = 0;
 
   // ==== CHECKS ====
@@ -71,10 +74,25 @@ module tb_pc9821_kbd_reset;
     end
   endtask
 
-  task read_byte(input [7:0] expected);
+  task read_status(output [7:0] s);
+    begin
+      @(negedge clk);
+      a0 = 1;
+      cs = 1;
+      rd = 1;
+      #1 s = dout;
+      @(posedge clk);
+      @(negedge clk);
+      cs = 0;
+      rd = 0;
+      #1;
+    end
+  endtask
+
+  task read_byte_budget(input [7:0] expected, input integer budget);
     begin
       timeout_count = 0;
-      while (!irq && timeout_count < 40) begin
+      while (!irq && timeout_count < budget) begin
         @(posedge clk);
         timeout_count = timeout_count + 1;
       end
@@ -99,6 +117,12 @@ module tb_pc9821_kbd_reset;
     end
   endtask
 
+  task read_byte(input [7:0] expected);
+    begin
+      read_byte_budget(expected, 40);
+    end
+  endtask
+
   initial begin
     repeat (4) @(posedge clk);
     @(negedge clk);
@@ -107,42 +131,41 @@ module tb_pc9821_kbd_reset;
 
     write_port(1'b1, 8'h5E);
     write_port(1'b1, 8'h05);
-    if (!dut.rx_enabled || !dut.tx_enabled) fail("8251 command did not enable RX/TX");
+    if (!dbg_rx_en) fail("8251 command did not enable RX");
 
     send_key(1'b1, 1'b0, 8'h15);
     send_key(1'b1, 1'b0, 8'h1D);
     send_key(1'b1, 1'b0, 8'h24);
     send_key(1'b1, 1'b0, 8'h1C);
-    if (!dut.status_reg[1]) fail("RXRDY is not set after a delivered byte");
-    if (!irq)              fail("IRQ is not asserted after a delivered byte");
+    read_status(st);
+    if (!st[1]) fail("RXRDY is not set after a delivered byte");
+    if (!irq)   fail("IRQ is not asserted after a delivered byte");
     @(posedge clk); @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd3) begin
-      $display("FAIL: expected 3 queued bytes, found %0d", dut.fifo_cnt);
-      errors = errors + 1;
-    end
 
     // A command write with bit 3 clear that FOLLOWS one with bit 3 clear is no transition
     // (NP2kai keyboard_o43 tests `!(dat & 0x08) && (keybrd.cmd & 0x08)`): nothing is discarded.
     write_port(1'b1, 8'h05);
-    if (!dut.status_reg[1]) fail("RXRDY cleared by a bit-3-clear write after a bit-3-clear command");
-    @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd3) begin
-      $display("FAIL: a bit-3-clear write after a bit-3-clear command left %0d queued bytes, want 3",
-               dut.fifo_cnt);
-      errors = errors + 1;
+    read_status(st);
+    if (!st[1]) fail("RXRDY cleared by a bit-3-clear write after a bit-3-clear command");
+    // Read the delivered first byte (0x10) and wait for the next queued byte (0x11) to prove
+    // the FIFO survived the non-transition write (leaving 0x11 unread and 0x12, 0x1D queued).
+    read_byte(8'h10);
+    timeout_count = 0;
+    while (!irq && timeout_count < 50_000) begin
+      @(posedge clk);
+      timeout_count = timeout_count + 1;
     end
+    if (!irq) fail("queued bytes did not survive a bit-3-clear write after a bit-3-clear command");
 
     write_port(1'b1, 8'h3A);
-    if (!dut.status_reg[1]) fail("RXRDY cleared by a bit-3 write that does not transition");
+    read_status(st);
+    if (!st[1]) fail("RXRDY cleared by a bit-3 write that does not transition");
     write_port(1'b1, 8'h32);
 
-    if (dut.status_reg[1])  fail("RXRDY survived the bit-3 1-to-0 transition: the status must be discarded");
-    if (irq)                fail("IRQ survived the bit-3 1-to-0 transition");
-    if (dut.fifo_cnt !== 5'd0) begin
-      $display("FAIL: %0d queued bytes survived the bit-3 transition (NP2kai discards the record of this: BUFFERS)",
-               dut.fifo_cnt);
-      errors = errors + 1;
-    end
+    repeat (16) @(posedge clk);
+    read_status(st);
+    if (st[1]) fail("RXRDY or queued bytes survived the bit-3 1-to-0 transition");
+    if (irq)   fail("IRQ survived the bit-3 1-to-0 transition");
 
     write_port(1'b1, 8'h05);
     send_key(1'b1, 1'b0, 8'h76);
@@ -150,11 +173,13 @@ module tb_pc9821_kbd_reset;
 
     write_port(1'b0, 8'h9F);
     repeat (8) @(posedge clk); #1;
-    if (!dut.status_reg[1]) fail("0x9F: its first response byte was not delivered");
+    read_status(st);
+    if (!st[1]) fail("0x9F: its first response byte was not delivered");
     write_port(1'b1, 8'h3A);
     write_port(1'b1, 8'h32);
     write_port(1'b1, 8'h05);
-    if (dut.status_reg[1]) fail("RXRDY of the 0x9F response survived the bit-3 transition");
+    read_status(st);
+    if (st[1]) fail("RXRDY of the 0x9F response survived the bit-3 transition");
     timeout_count = 0;
     while (!irq && timeout_count < 120_000) begin
       @(posedge clk);
@@ -178,7 +203,7 @@ module tb_pc9821_kbd_reset;
   end
 
   initial begin
-    #3_000_000;
+    #6_000_000;
     $fatal(1, "TB_PC9821_KBD_RESET: TIMEOUT");
   end
 

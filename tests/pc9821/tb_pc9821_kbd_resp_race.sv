@@ -101,23 +101,21 @@ module tb_pc9821_kbd_resp_race;
     cs = 0; wr = 0;
 
     repeat (2) @(negedge clk);
-    if (dut.rx_latch !== 8'hFC) begin
-      $display("FAIL: rx_latch = %02x want FC (the in-flight byte must still reach the guest)", dut.rx_latch);
-      errors = errors + 1;
-    end
-    if (dut.resp_count !== 2'd3) begin
-      $display("FAIL: resp_count = %0d want 3: the same-cycle command response was lost", dut.resp_count);
-      errors = errors + 1;
-    end
-    if (dut.resp_id !== dut.RS_ID83) begin
-      $display("FAIL: resp_id = %0d want the FA A0 83 sequence: the new response was clobbered by the deliver", dut.resp_id);
-      errors = errors + 1;
-    end
 
     read_byte(8'hFC);
     read_byte(8'hFA);
     read_byte(8'hA0);
     read_byte(8'h83);                      // byte 3 (NP2kai keystat_ctrlsend: FA A0 83)
+
+    repeat (16) @(posedge clk);
+    if (irq) fail("unexpected extra byte after FC FA A0 83");
+    @(negedge clk);
+    a0 = 1; cs = 1; rd = 1;
+    #1 value = dout;
+    @(posedge clk);
+    @(negedge clk);
+    cs = 0; rd = 0;
+    if (value[1]) fail("RXRDY remained set after reading FC FA A0 83");
 
     // ==== VERDICT ====
     if (errors == 0) begin

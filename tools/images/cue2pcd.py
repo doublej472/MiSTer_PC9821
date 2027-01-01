@@ -103,12 +103,29 @@ class Disc:
 
 
 def resolve(base: str, name: str) -> str:
-    """The FILE's path; CUEs written on Windows often differ from the file name in case only."""
-    path = os.path.join(base, name)
+    """The FILE's path; CUEs written on Windows often use backslashes and differ in case."""
+    norm = name.replace("\\", "/")
+    path = os.path.join(base, norm)
     if os.path.exists(path):
         return path
-    folded = [f for f in os.listdir(base) if f.lower() == name.lower()]
-    return os.path.join(base, folded[0]) if len(folded) == 1 else path
+    cur = base
+    for part in norm.split("/"):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            cur = os.path.join(cur, "..")
+            continue
+        cand = os.path.join(cur, part)
+        if os.path.exists(cand):
+            cur = cand
+            continue
+        if not os.path.isdir(cur):
+            return path
+        folded = [f for f in os.listdir(cur) if f.lower() == part.lower()]
+        if len(folded) != 1:
+            return path
+        cur = os.path.join(cur, folded[0])
+    return cur if os.path.exists(cur) else path
 
 
 def read_sheet(path: str) -> list[str]:
@@ -846,6 +863,22 @@ def selftest() -> int:
                 os.path.join(d, "x.cue"))), "a latin-1 sheet that is also valid cp932")
         except (ValueError, OSError) as e:
             check(False, f"a latin-1 sheet that is also valid cp932: {e}")
+        tracks_dir = os.path.join(d, "Tracks")
+        os.makedirs(tracks_dir)
+        shutil.copy(os.path.join(d, "x.bin"), os.path.join(tracks_dir, "Track01.BIN"))
+        for label, ref in (("backslash + mixed case", r"tracks\track01.bin"),
+                           ("forward slash + mixed case", "tracks/track01.bin")):
+            got_path = resolve(d, ref)
+            check(os.path.exists(got_path) and os.path.samefile(
+                got_path, os.path.join(tracks_dir, "Track01.BIN")),
+                f"resolve {label}: {ref!r} -> {got_path!r}")
+        with open(os.path.join(d, "win.cue"), "w") as f:
+            f.write(sheet.replace(f'"{uname}"', r'"tracks\track01.bin"'))
+        try:
+            check(header(parse_cue(os.path.join(d, "win.cue"))) == header(parse_cue(
+                os.path.join(d, "x.cue"))), "a CUE with Windows backslash and case-mismatched subdir")
+        except (ValueError, OSError) as e:
+            check(False, f"a CUE with Windows backslash and case-mismatched subdir: {e}")
         import contextlib
         import io
         err = io.StringIO()

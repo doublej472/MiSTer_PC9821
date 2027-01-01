@@ -3,6 +3,18 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PORTHARNESS:
 // A script of port operations runs against the real I/O bus and prints one machine-readable line per access with its cycle; a failed expectation exits non-zero and an unknown op is reported rather than ignored.
+//
+// Script grammar (one command per line; blank lines and lines whose first non-whitespace byte is '#' are ignored):
+//   w <port> <val>             8-bit hex port write
+//   W <port> <val>             16-bit hex port write (port, port+1)
+//   r <port>                   8-bit hex port read
+//   R <port>                   16-bit hex port read (port, port+1)
+//   e <port> <want>            8-bit read; fail if got != want
+//   m <port> <want> <mask>     8-bit read; fail if (got & mask) != (want & mask)
+//   scan <lo> <hi>             8-bit read of every port lo..hi inclusive
+//   i <cycles>                 idle for <cycles> (hex) clock edges
+//   reset                      pulse DUT reset
+//   note <text...>             emit MEASURE="<line>" marker
 
 module tb_pc9821_portharness;
   reg  gdc_clock_5m = 1'b0;
@@ -114,7 +126,7 @@ module tb_pc9821_portharness;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0;
@@ -155,7 +167,7 @@ module tb_pc9821_portharness;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -174,7 +186,7 @@ module tb_pc9821_portharness;
       cpu_valid = 0;
       cpu_be = 0;
       cpu_write = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -225,12 +237,18 @@ module tb_pc9821_portharness;
   reg [7:0]  got8;
   reg [15:0] got16;
 
-  function automatic bit line_has_hash(input [8*256-1:0] l);
+  function automatic bit line_is_comment(input [8*256-1:0] l);
     integer i;
+    reg [7:0] ch;
     begin
-      line_has_hash = 1'b0;
-      for (i = 0; i < 256; i = i + 1)
-        if (l[i*8 +: 8] == 8'h23) line_has_hash = 1'b1;
+      line_is_comment = 1'b0;
+      for (i = 255; i >= 0; i = i - 1) begin
+        ch = l[i*8 +: 8];
+        if (ch != 8'h00 && ch != 8'h20 && ch != 8'h09) begin
+          line_is_comment = (ch == 8'h23);
+          break;
+        end
+      end
     end
   endfunction
 
@@ -335,7 +353,7 @@ module tb_pc9821_portharness;
         pulse_reset;
       end else if (op == "note") begin
         $display("MEASURE=\"%0s\" cyc=%0d", line, clk_count);
-      end else if (line_has_hash(line)) begin
+      end else if (line_is_comment(line)) begin
       end else begin
         bad_line;
       end

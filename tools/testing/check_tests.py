@@ -34,10 +34,62 @@ SILENT_FINISH = re.compile(
     r'(?:\s*end\s*\n)?'
     r'\s*\$finish\s*;', re.S)
 BARE_TRAILING_FATAL = re.compile(r"\$finish;\s*\n\s*end\s*\n\s*\$fatal\s*\(", re.S)
-HARD_FAIL = re.compile(r"\$fatal\s*\(\s*1\s*,", re.S)
+HARD_FAIL = re.compile(r"\$fatal\s*\(\s*1\s*[,)]", re.S)
+WD_DELAY = r"#\s*(?:[\d_]+(?:\.\d+)?\s*(?:fs|ps|ns|us|ms|s)?|\([^;\n]*\))\s*;"
+WD_CYCLE = (r"(?:repeat\s*\([^;\n]*\)\s*@\s*\([^;\n]*\)\s*;"
+            r"|for\s*\([^;\n]*;[^;\n]*;[^;\n]*\)\s*@\s*\([^;\n]*\)\s*;)")
+WD_PAT = re.compile(rf"(?:{WD_DELAY}|{WD_CYCLE})[\s\S]{{0,240}}?\$fatal")
+ERR_INC = re.compile(
+    r"(?:\+\+|\b(?:err\w*|fail\w*|bad\w*|mism\w*|n_err\w*|n_bad\w*)\s*=\s*"
+    r"(?:err\w*|fail\w*|bad\w*|mism\w*|n_err\w*|n_bad\w*)\s*\+)", re.I)
 
 SECTIONS = ["WHAT THIS PROVES", "DUT", "CHECKS", "VERDICT"]
 OPTIONAL_SECTIONS = ["STIMULUS"]
+
+
+def _strip_watchdogs(src: str) -> str:
+    """Strip pure watchdog `initial` blocks so a watchdog alone cannot satisfy rule 3."""
+    out, pos = [], 0
+    for m in re.finditer(r"\binitial\b", src):
+        if m.start() < pos:
+            continue
+        i = m.end()
+        while i < len(src) and src[i].isspace():
+            i += 1
+        if re.match(r"begin\b", src[i:i + 6]):
+            depth, end = 0, len(src)
+            for bm in re.finditer(r"\b(begin|end)\b", src[i:]):
+                depth += 1 if bm.group(1) == "begin" else -1
+                if depth == 0:
+                    end = i + bm.end()
+                    break
+        else:
+            semi = src.find(";", i)
+            end = len(src) if semi < 0 else semi + 1
+        blk = src[m.start():end]
+        if ("==== VERDICT ====" not in blk and "$finish" not in blk
+                and ": PASS" not in blk and WD_PAT.search(blk)):
+            out.append(src[pos:m.start()])
+            pos = end
+    out.append(src[pos:])
+    return "".join(out)
+
+
+def _has_silent_fail_branch(verdict_src: str) -> bool:
+    """True if any FAIL $display in verdict_src exits without $fatal and without counting an error."""
+    v = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", verdict_src, flags=re.S))
+    for m in re.finditer(r'\$display\s*\(\s*"[^"]*FAIL[^"]*"[^;]*;', v):
+        tail = v[m.end():]
+        stop = re.search(r"\$fatal\s*\(\s*1\s*[,)]|\bend\b|\belse\b|\$finish\b", tail)
+        if stop and stop.group(0).startswith("$fatal"):
+            continue
+        before_raw = v[max(0, m.start() - 160):m.start()]
+        bcut = max(before_raw.rfind("begin"), before_raw.rfind("else"))
+        before = before_raw[bcut:] if bcut >= 0 else before_raw
+        after = tail[:stop.start()] if stop else tail[:160]
+        if not ERR_INC.search(before + after):
+            return True
+    return False
 
 def load_table():
     spec = importlib.util.spec_from_file_location("gb", ROOT / "tools/gen/gen_bench_sources.py")
@@ -49,31 +101,63 @@ def load_table():
     return table
 
 
+def _while_conditions(code: str) -> list[str]:
+    out = []
+    for m in re.finditer(r"\bwhile\s*\(", code):
+        depth = 1
+        i = m.end()
+        while i < len(code) and depth > 0:
+            if code[i] == "(":
+                depth += 1
+            elif code[i] == ")":
+                depth -= 1
+            i += 1
+        if depth == 0:
+            out.append(code[m.end():i - 1])
+    return out
+
+
 def check_bench(name, marker, manifest_claim, src):
     problems = []
 
     if "==== WHAT THIS PROVES ====" not in src:
         problems.append(("banner-absent", "no 'WHAT THIS PROVES' banner"))
 
-    has_watchdog = re.search(r"#(?:[\d_]+|\([^;\n]*\))\s*;[\s\S]{0,240}?\$fatal",
-                             src) is not None
-    cycle_bounded = re.search(
-        r"repeat\s*\(\s*[\d_'eE]+\s*\)\s*@\s*\(\s*posedge"
-        r"|tb_cycle\s*<\s*budget"
-        r"|while\s*\([^)]*<\s*(?:budget|[\d_]+)"
-        r"|for\s*\(\s*\w+\s*=[^;]*;\s*\w+\s*<\s*(?:[\w']+\s*\+\s*)?[\d_']{4,}\s*;"
-        r"[^)]*\)[\s\S]{0,300}?@\s*\("
-        r"|for\s*\(\s*\w+\s*=[^;]*;\s*\w+\s*<\s*(?:[\w']+\s*\+\s*)?[\d_']{4,}\s*;"
-        r"[^)]*\)\s*@\s*\(", src) is not None
+    verdict_idx = src.find("==== VERDICT ====")
+    pre_verdict = src[:verdict_idx] if verdict_idx >= 0 else src
+    no_wd = _strip_watchdogs(src)
+    has_watchdog = (no_wd != src) or (WD_PAT.search(pre_verdict) is not None)
+    code_only = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", src, flags=re.S))
+    has_unbounded_wait = re.search(r"\bwait\s*\(", code_only) is not None
+    has_unbounded_while = any(
+        "<" not in cond and ">" not in cond
+        for cond in _while_conditions(code_only)
+    )
+    cycle_bounded = (
+        not has_unbounded_wait
+        and not has_unbounded_while
+        and re.search(
+            rf"repeat\s*\(\s*[\d_'eE]+\s*\)\s*@\s*\(\s*posedge"
+            rf"|tb_cycle\s*<\s*budget"
+            rf"|while\s*\([^)]*<\s*(?:budget|[\d_]+)"
+            rf"|for\s*\(\s*\w+\s*=[^;]*;\s*\w+\s*<\s*(?:[\w']+\s*\+\s*)?[\d_']{{4,}}\s*;"
+            rf"[^)]*\)[\s\S]{{0,300}}?@\s*\("
+            rf"|for\s*\(\s*\w+\s*=[^;]*;\s*\w+\s*<\s*(?:[\w']+\s*\+\s*)?[\d_']{{4,}}\s*;"
+            rf"[^)]*\)\s*@\s*\("
+            rf"|\binitial\s+begin\s+{WD_DELAY}", src) is not None
+    )
     if not (has_watchdog or cycle_bounded):
         problems.append(("bound", "no bound: neither a watchdog nor a cycle-limited run"))
-    code_only = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", src, flags=re.S))
     wait_pos = code_only.find("wait (")
     if wait_pos < 0:
         wait_pos = code_only.find("wait(")
     bounds = [m.start() for m in re.finditer(r"repeat\s*\(|tb_cycle\s*<", code_only)]
     bound_pos = bounds[-1] if bounds else -1
     early_wait = wait_pos >= 0 and bound_pos >= 0 and wait_pos < bound_pos and not has_watchdog
+
+    verdict_pos = no_wd.find("==== VERDICT ====")
+    verdict_src = no_wd[verdict_pos:] if verdict_pos >= 0 else no_wd
+    fail_display_in_verdict = re.search(r'\$display\s*\(\s*"[^"]*FAIL[^"]*"', verdict_src) is not None
 
     if BARE_TRAILING_FATAL.search(src):
         problems.append(("bare-trailing-fatal",
@@ -82,13 +166,14 @@ def check_bench(name, marker, manifest_claim, src):
     elif SILENT_PASS.search(src):
         problems.append(("silent-pass",
                          "CAN PASS SILENTLY: `if (errors == 0) $display(PASS)` with no $fatal"))
-    elif SILENT_FINISH.search(src):
+    elif (SILENT_FINISH.search(src) or _has_silent_fail_branch(verdict_src)
+          or (fail_display_in_verdict and not HARD_FAIL.search(verdict_src))):
         problems.append(("silent-pass",
                          "CAN PASS SILENTLY: a FAIL $display followed by $finish, with no "
                          "$fatal on that path (the process exits 0)"))
-    elif not HARD_FAIL.search(src):
+    elif not HARD_FAIL.search(no_wd):
         problems.append(("no-fatal",
-                         "no $fatal(1, ...) anywhere: a failing run would not exit non-zero"))
+                         "no $fatal(1, ...) outside the watchdog: a failing run would not exit non-zero"))
 
     if f'"{marker}: PASS"' not in src:
         problems.append(("marker", f"does not print the declared marker '{marker}: PASS'"))
@@ -114,11 +199,16 @@ SELFTEST_CLAIM = "a planted bench: the claim line the checker must find verbatim
 
 
 def _planted_bench(verdict: str, *, bound: bool = True, claim: bool = True,
-                   sections: bool = True) -> str:
-    watchdog = ("initial begin\n"
-                "  #(20_000_000);\n"
-                "  $fatal(1, \"timeout\");\n"
-                "end\n") if bound else ""
+                   sections: bool = True, watchdog_src: str | None = None) -> str:
+    if watchdog_src is not None:
+        watchdog = watchdog_src
+    elif bound:
+        watchdog = ("initial begin\n"
+                    "  #(20_000_000);\n"
+                    "  $fatal(1, \"timeout\");\n"
+                    "end\n")
+    else:
+        watchdog = ""
     return ("`timescale 1ns/1ps\n"
             "// ==== WHAT THIS PROVES ====\n"
             + (f"// {SELFTEST_CLAIM}\n" if claim else "")
@@ -146,18 +236,39 @@ def _cases() -> list:
     trailing_fatal = ("  // ==== VERDICT ====\n"
                       f"  if (fails == 0) begin\n    $display({marker});\n    $finish;\n  end\n"
                       "  $fatal(1, \"FAIL (%0d failures)\", fails);\n")
+    silent_nonadj = ("  // ==== VERDICT ====\n"
+                     f"  if (fails == 0) begin\n    $display({marker});\n  end else begin\n"
+                     "    $display(\"  FAIL: %0d mismatches\", fails);\n"
+                     "    $display(\"  done\");\n"
+                     "  end\n  $finish;\n")
     no_fatal = ("  // ==== VERDICT ====\n"
                 f"  if (fails == 0) $display({marker});\n  $finish;\n")
     wrong_marker = ('  // ==== VERDICT ====\n'
                     '  if (fails == 0) $display("TB_PC9821_OTHER: PASS");\n'
                     '  else $fatal(1, "FAIL");\n  $finish;\n')
+    mixed_silent = ("  // ==== VERDICT ====\n"
+                    f"  if (fails == 0) begin\n    $display({marker});\n  end else if (fails == 1) begin\n"
+                    "    $display(\"  FAIL: single mismatch\");\n  end else begin\n"
+                    "    $fatal(1, \"FAIL (%0d)\", fails);\n  end\n  $finish;\n")
+    unit_wd = "initial begin\n  #400ms;\n  $fatal(1, \"timeout\");\nend\n"
+    repeat_wd = "initial begin\n  repeat (100000) @(posedge clk);\n  $fatal(1, \"timeout\");\nend\n"
+    for_wd = "initial begin\n  for (wd = 0; wd < 100000; wd = wd + 1) @(posedge clk);\n  $fatal(1, \"timeout\");\nend\n"
     return [
         ("the correct verdict (the control)", set(), good, {}),
         ("a FAIL $display then $finish", {"silent-pass"}, silent_bare, {}),
         ("the same FAIL $display inside begin/end", {"silent-pass"}, silent_wrapped, {}),
+        ("a FAIL $display with intermediate line then $finish", {"silent-pass"}, silent_nonadj, {}),
+        ("mixed silent-FAIL arm plus $fatal arm", {"silent-pass"}, mixed_silent, {}),
         ("a bare trailing $fatal", {"bare-trailing-fatal"}, trailing_fatal, {}),
+        ("no $fatal(1, ...) outside watchdog", {"no-fatal"}, no_fatal, dict(bound=True)),
+        ("no $fatal(1, ...) outside time-unit watchdog", {"no-fatal"}, no_fatal, dict(watchdog_src=unit_wd)),
+        ("no $fatal(1, ...) outside repeat watchdog", {"no-fatal"}, no_fatal, dict(watchdog_src=repeat_wd)),
+        ("no $fatal(1, ...) outside for-loop watchdog", {"no-fatal"}, no_fatal, dict(watchdog_src=for_wd)),
         ("no $fatal(1, ...) at all", {"bound", "no-fatal"}, no_fatal, dict(bound=False)),
         ("no bound", {"bound"}, good, dict(bound=False)),
+        ("reset repeat does not excuse unbounded while", {"bound"},
+         "  initial begin repeat (4) @(posedge clk); while (!ready) @(posedge clk); end\n" + good,
+         dict(bound=False)),
         ("a marker that is not the manifest's", {"marker"}, wrong_marker, {}),
         ("a missing section banner", {"banner"}, good, dict(sections=False)),
         ("a banner with no claim under it", {"claim"}, good, dict(claim=False)),

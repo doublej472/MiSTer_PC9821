@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VENDORED = ("src/z486/", "src/opna/")
+VENDORED = ("src/z486/", "src/opna/jt12/", "src/opna/jt49/", "src/opna/rhythm_rom/", "src/opna/jtopna.v")
 SUFFIXES = (".v", ".sv", ".vh", ".svh")
 
 PRAGMA = re.compile(

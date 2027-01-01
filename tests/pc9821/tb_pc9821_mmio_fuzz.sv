@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_MMIO_FUZZ: a seeded randomized-access bench over every CPU-visible memory-mapped device of the real pc9821_memory_subsystem (with the real pc9821_text_mem behind its text port), each access shaped as z486 presents it (a dword-aligned address, the operand's lanes only in cpu_be, an operand that crosses a dword split into two ascending beats: z486_mmu_arb.sv:774 `cur_chunk_len = (rem_b < max_in_dw) ? rem_b : max_in_dw;`), at byte, word and dword width and every alignment, as loads, stores, load-then-store pairs (`or [mem],al`, `xchg`) and 16-byte line fills, held until ready and one at a time as z486's direct port issues them, with the GRCG mode and tile ports and the access page written in the cycle after the previous access completes and MODE FF1 bit 6 once a posted text store's byte walk has ended (an OUT 0x68 is held 823 ns first: pc9821_iobus.sv:227 `IO_NS_SLOW_W  = 16'((SYS_CLOCK_HZ * 64'd823`), a GDC visitor reading and writing the planes at random, the plane scanout running and a backend that accepts and answers at random. Every load is checked byte by byte against a reference model applied in issue order: guest RAM; text code bytes; attribute bytes, the odd ones reading 0xFF and storing nothing (NP2kai mem/memtram.c memtram_wr8 `if (!(address & 1))`; docs/probes/VRAM2.TXT `A200wrote= 00 FF 55 AA`) and the memory-switch cells 0xA3FE2+4n storing only with MODE FF1 bit 6 set (memtram_wr8 `if ((!(address & 2)) || (gdcs.msw_accessable))`, io/gdc.c `gdcs.msw_accessable = gdc.mode1 & 0x40;`); the CG window's byte at offset a as the glyph's left (even a) or right (odd a) half of row (a >> 1) & 15 (memtram_rd8 `return(fontrom[cgwindow.high + ((address >> 1) & 0x0f)]);`) storing only on odd offsets (memtram_wr8 `if ((address & 1) && (cgwindow.writable & 1))`); the four plane windows at the access page with the GRCG off, TDW (every enabled plane takes its tile byte), RMW (`vram[VRAM_B] &= mask; vram[VRAM_B] |= ((v) & grcg.tile[0].b[0]);`) and the compare read with 0x7C bit 7 set (docs/probes/KIT13-XE10-GDCMH.TXT:49; `ret |= vram[VRAM_B] ^ grcg.tile[0].b[0]; ... return(ret ^ 0xff);`, all mem/memvram.c, the mode table i386c/cpumem.c vacctbl, the tile counter io/crtc.c `grcg.counter = (cnt + 1) & 3;` reset by the 0x7C write); open bus reading 0xFF and dropping stores at 0xA6000 (docs/probes/VRAM.TXT:141-142 `A600wrote= 00 FF 55 AA`) and 0xA5000, which no capture reads and which follows the 0xA6000 row (todo/capture-pending/tram-gap-a5000.md), 0xC0000-0xCBFFF and 0xD0000 (docs/probes/KIT13-XE10-SHADOW.TXT:151-200 `ffblocks=0028`) and 0xE0000 in the 8-colour mode (docs/probes/VRAM2.TXT); the ROM windows (0xCC000, 0xE8000, 0xF0000, 0xF8000) reading the same bytes before and after a store (NP2kai i386c/cpumem.c memnc_wr8); and, in 256-colour mode, the packed banks at 0xA8000/0xB0000 as VRAM[(bank & 15) << 15 | offset] (mem/memvga.c VGARD8 `(mio1[p*2] & 15) << 15`), the banks reading back bits 5-0 and the odd bytes 0x00 (docs/probes/DMAROUTE-XE10.TXT case P4), 0xE0102 bit 0 opening the 0xF00000 aperture onto VRAM[a & 0x7FFFF] and the only 0xE0100-0xE019F bit that reads back (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50, :58-82; memvgaf_rd8 `return 0xff;` when shut), and 0xB8000 open (docs/probes/README.md CELLS finding). Each run also checks one response per load and none for a store, the GDC visitor's loads against the same model, and the final plane contents through the plain window. Line fills are left out of the GRCG compare modes, and the 0xE0000 registers' line fill (pc9821_pegc answers one dword four times; tb_pc9821_pegc_equiv pins it) is not drawn.
+// TB_PC9821_MMIO_FUZZ: a seeded randomized-access bench over every CPU-visible memory-mapped device of the real pc9821_memory_subsystem (with the real pc9821_text_mem behind its text port), each access shaped as z486 presents it (a dword-aligned address, the operand's lanes only in cpu_be, an operand that crosses a dword split into two ascending beats: z486_mmu_arb.sv:774 `cur_chunk_len = (rem_b < max_in_dw) ? rem_b : max_in_dw;`), at byte, word and dword width and every alignment, as loads, stores, load-then-store pairs (`or [mem],al`, `xchg`) and 16-byte line fills, held until ready and one at a time as z486's direct port issues them, with the GRCG mode and tile ports and the access page written in the cycle after the previous access completes and MODE FF1 bit 6 once a posted text store's byte walk has ended (an OUT 0x68 is held 823 ns first: pc9821_iobus.sv:228 `IO_NS_SLOW_W  = 16'((SYS_CLOCK_HZ * 64'd823`), a GDC visitor reading and writing the planes at random, the plane scanout running and a backend that accepts and answers at random. Every load is checked byte by byte against a reference model applied in issue order: guest RAM; text code bytes; attribute bytes, the odd ones reading 0xFF and storing nothing (NP2kai mem/memtram.c memtram_wr8 `if (!(address & 1))`; docs/probes/VRAM2.TXT `A200wrote= 00 FF 55 AA`) and the memory-switch cells 0xA3FE2+4n storing only with MODE FF1 bit 6 set (memtram_wr8 `if ((!(address & 2)) || (gdcs.msw_accessable))`, io/gdc.c `gdcs.msw_accessable = gdc.mode1 & 0x40;`); the CG window's byte at offset a as the glyph's left (even a) or right (odd a) half of row (a >> 1) & 15 (memtram_rd8 `return(fontrom[cgwindow.high + ((address >> 1) & 0x0f)]);`) storing only on odd offsets (memtram_wr8 `if ((address & 1) && (cgwindow.writable & 1))`); the four plane windows at the access page with the GRCG off, TDW (every enabled plane takes its tile byte), RMW (`vram[VRAM_B] &= mask; vram[VRAM_B] |= ((v) & grcg.tile[0].b[0]);`) and the compare read with 0x7C bit 7 set (docs/probes/KIT13-XE10-GDCMH.TXT:49; `ret |= vram[VRAM_B] ^ grcg.tile[0].b[0]; ... return(ret ^ 0xff);`, all mem/memvram.c, the mode table i386c/cpumem.c vacctbl, the tile counter io/crtc.c `grcg.counter = (cnt + 1) & 3;` reset by the 0x7C write); open bus reading 0xFF and dropping stores at 0xA5000-0xA7FFF (docs/probes/VRAM.TXT:141-142 `A600wrote= 00 FF 55 AA`; docs/probes/TRAMGAP-XE10.TXT:10-14 `got= FF FF FF FF`), 0xC0000-0xCBFFF and 0xD0000 (docs/probes/KIT13-XE10-SHADOW.TXT:151-200 `ffblocks=0028`) and 0xE0000 in the 8-colour mode (docs/probes/VRAM2.TXT); the ROM windows (0xCC000, 0xE8000, 0xF0000, 0xF8000) reading the same bytes before and after a store (NP2kai i386c/cpumem.c memnc_wr8); and, in 256-colour mode, the packed banks at 0xA8000/0xB0000 as VRAM[(bank & 15) << 15 | offset] (mem/memvga.c VGARD8 `(mio1[p*2] & 15) << 15`), the banks reading back bits 5-0 and the odd bytes 0x00 (docs/probes/DMAROUTE-XE10.TXT case P4), 0xE0102 bit 0 opening the 0xF00000 aperture onto VRAM[a & 0x7FFFF] and the only 0xE0100-0xE019F bit that reads back (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50, :58-82; memvgaf_rd8 `return 0xff;` when shut), and 0xB8000 open (docs/probes/README.md CELLS finding). Each run also checks one response per load and none for a store, the GDC visitor's loads against the same model, and the final plane contents through the plain window. Line fills are left out of the GRCG compare modes, and the 0xE0000 registers' line fill (pc9821_pegc answers one dword four times; tb_pc9821_pegc_equiv pins it) is not drawn.
 
 module tb_pc9821_mmio_fuzz;
   wire hps_apply_reset = 1'b0;
@@ -62,10 +62,9 @@ module tb_pc9821_mmio_fuzz;
   wire font_req = 1'b0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   wire fmem_ready = 1'b1;
   wire fmem_resp_valid = 1'b0;
   wire [31:0] fmem_dout = 32'd0;
@@ -93,7 +92,8 @@ module tb_pc9821_mmio_fuzz;
   reg        scan_page = 0;
   reg        scan_walk_page = 0;
   reg [14:0] scan_line_base = 0;
-  reg  [6:0] line_rd_addr = 0;
+  reg  [6:0] line_rd_raw = 0;
+  wire [6:0] line_rd_addr = pegc_256 ? line_rd_raw : ((line_rd_raw > 7'd79) ? 7'd0 : line_rd_raw);
   reg        line_rd_sel = 0;
   wire [31:0] line_data;
   wire        line_sel;
@@ -138,10 +138,9 @@ module tb_pc9821_mmio_fuzz;
   reg  [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   reg  [31:0] pmem_dout = 32'b0;
   reg  pmem_resp_valid = 1'b0;
@@ -155,6 +154,8 @@ module tb_pc9821_mmio_fuzz;
   reg  mode1_bit6 = 1'b1;
 
   // ==== DUT ====
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   pc9821_text_mem u_text (
@@ -164,7 +165,7 @@ module tb_pc9821_mmio_fuzz;
       /* verilator lint_off PINCONNECTEMPTY */
       .vid_q(),
       /* verilator lint_on PINCONNECTEMPTY */
-      .mode1_bit6(mode1_bit6), .cfg_fdd_mode(3'd0)
+      .mode1_bit6(mode1_bit6), .boot_order_sel(3'd0)
   );
 
   // ==== RANDOM SOURCE ====
@@ -272,8 +273,8 @@ module tb_pc9821_mmio_fuzz;
       pmem_dout <= 32'd0;
       pq_left = pq_left - 1;
     end
-    if (pmem_valid && pmem_ready && !pmem_write)
-      pq_left = pq_left + ((pmem_burstcount == 8'd0) ? 1 : 32'(pmem_burstcount));
+    if (pmem_valid && pmem_ready)
+      pq_left = pq_left + ((pmem_burst == 4'd0) ? 1 : 32'(pmem_burst));
   end
 
   // The raster: a line tick every 400 clk_sys, the dot clock every other one.
@@ -287,7 +288,7 @@ module tb_pc9821_mmio_fuzz;
       scan_line_base <= scan_line_base + 15'd80;
       scan_page <= env_rng[9];
     end
-    line_rd_addr <= (line_rd_addr >= 7'd79) ? 7'd0 : line_rd_addr + 7'd1;
+    line_rd_raw <= (line_rd_raw >= (pegc_256 ? 7'd126 : 7'd79)) ? 7'd0 : line_rd_raw + 7'd1;
   end
 
 
@@ -769,10 +770,9 @@ module tb_pc9821_mmio_fuzz;
         return;
       end
       if (r < 22) begin
-        // An OUT 0x68 reaches the CRTC only after its I/O hold, 823 ns in Xe10 timing
-        // (src/pc9821/core/pc9821_iobus.sv:227 `IO_NS_SLOW_W  = 16'((SYS_CLOCK_HZ * 64'd823`), which outlasts a
-        // posted text store's byte walk; in Fast timing that store is not posted. So the flip waits for the walk.
-        while (dut.u_window.state != 4'd0) @(negedge clk);
+        // Wait for any posted text store walk to finish via public cpu_mem_busy before toggling mode1_bit6.
+        while (cpu_mem_busy) @(negedge clk);
+        repeat (2) @(negedge clk);
         mode1_bit6 = !mode1_bit6;
         n_mode = n_mode + 1;
         return;

@@ -21,42 +21,55 @@ module tb_pc9821_pcm86_bufrst;
   reg         io_wr = 0, io_rd = 0;
   reg  [7:0]  io_din = 0;
   wire [7:0]  io_dout;
-  wire        io_rd_wait;
   wire        io_wr_wait;
   wire signed [15:0] snd_l, snd_r;
   wire        irq;
   wire [15:0] dbg_count;
 
-wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
-wire [31:0] sdram_addr, sdram_din, sdram_dout;
-wire  [3:0] sdram_be;
-wire  [7:0] sdram_burstcount;
-pcm86_sdram_model u_sdram (
+wire        mem_valid, mem_ready, mem_write, mem_resp_valid;
+wire [14:0] mem_addr;
+wire  [7:0] mem_wdata, mem_rdata;
+pcm86_byte_mem u_sdram (
   .clk(clk), .reset(reset),
-  .valid(sdram_valid), .ready(sdram_ready), .write(sdram_write),
-  .addr(sdram_addr), .din(sdram_din), .dout(sdram_dout),
-  .resp_valid(sdram_resp_valid), .be(sdram_be)
+  .valid(mem_valid), .ready(mem_ready), .write(mem_write),
+  .addr(mem_addr), .wdata(mem_wdata), .rdata(mem_rdata),
+  .resp_valid(mem_resp_valid)
 );
 
 pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
-    .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
-    .io_dout(io_dout), .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
+    .clk(clk), .reset(reset), .soft_reset(1'b0),
+    .reg_sel(io_addr[3:1]), .io_wr(io_wr), .io_din(io_din),
+    .io_dout(io_dout), .io_wr_wait(io_wr_wait),
     .snd_l(snd_l), .snd_r(snd_r), .irq(irq),
     .dbg_count(dbg_count),
-    .buf_base(32'd0),
-    .sdram_valid(sdram_valid), .sdram_ready(sdram_ready), .sdram_write(sdram_write),
-    .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
-    .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
-    .sdram_burstcount(sdram_burstcount)
+    .mem_valid(mem_valid), .mem_ready(mem_ready), .mem_write(mem_write),
+    .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
+    .mem_resp_valid(mem_resp_valid)
   );
 
   reg [7:0]  drain_stream [0:40];
-  integer    drain_n;
-  initial drain_n = 0;
-  always @(posedge clk) if (!reset && dut.rd_valid && (drain_n < 41)) begin
-    drain_stream[drain_n] = dut.rd_q;
-    drain_n = drain_n + 1;
+  reg [14:0] drain_addr   [0:40];
+  integer    drain_n, drain_req_n;
+  reg        wr_seen;
+  reg [14:0] last_wr_addr;
+  initial begin
+    drain_n = 0; drain_req_n = 0; wr_seen = 1'b0; last_wr_addr = 15'd0;
+  end
+  always @(posedge clk) begin
+    if (!reset) begin
+      if (mem_valid && mem_ready && !mem_write && (drain_req_n < 41)) begin
+        drain_addr[drain_req_n] = mem_addr;
+        drain_req_n = drain_req_n + 1;
+      end
+      if (mem_valid && mem_ready && mem_write) begin
+        wr_seen      <= 1'b1;
+        last_wr_addr <= mem_addr;
+      end
+      if (mem_resp_valid && (drain_n < 41)) begin
+        drain_stream[drain_n] = mem_rdata;
+        drain_n = drain_n + 1;
+      end
+    end
   end
 
   integer errors = 0;
@@ -170,7 +183,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
     // `DRAIN DEEP dac=E0 n=32768 d=0 tr=1`, `empty=228319`; :225 `empty=230103`), so either order
     // of the write and the frame gives count = 0x8000 - nbyte + 1.
     begin : collision
-      integer nb, ci, fmt, nbf, x_slot, moff;
+      integer nb, ci, fmt, nbf, x_slot, moff, rd_head, wr_next, guard;
       integer cbase;
       reg [7:0] want;
       for (nb = 0; nb < 3; nb = nb + 1) begin
@@ -183,27 +196,43 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
         fill_bp(32768);
         if (dbg_count !== 16'h8000)
           fail("the collision fill did not reach exactly 0x8000 (the full case is the defect's condition)");
-        drain_n = 0;
+        // Wait for the 32768th posted write to drain to memory before starting playback.
+        repeat (20) @(posedge clk);
+        drain_n = 0; drain_req_n = 0; wr_seen = 1'b0;
         wr(16'h0A468, 8'h80);
-        @(negedge clk);
-        while (dut.dstate !== 2'd3) @(negedge clk);
-        x_slot = dut.wrptr;
+        // Wait until the nbf-th read response completes on the public memory port (sampled at negedge):
+        // posedge #1 (mem_resp_valid) -> drain_n==nbf and u_buf sets rd_valid;
+        // negedge #1 -> loop exits; posedge #2 -> dut enters D_DONE;
+        // negedge #2 -> drive io_wr so wr_take collides with D_DONE on posedge #3.
+        guard = 0;
+        while (drain_n < nbf && guard < 10000) begin @(negedge clk); guard = guard + 1; end
+        if (drain_n < nbf) fail("collision setup: first frame never fetched from memory");
+        @(negedge clk); // D_WAIT -> D_DONE
+        if (dbg_count !== 16'h8000)
+          fail("collision timing: dbg_count already changed before D_DONE cycle");
+        x_slot = 0;     // 32768 writes from buf_rst wrapped wrptr back to 0
         cbase  = drain_n;
+        wr_seen = 1'b0;
         io_addr = 16'h0A46C; io_din = 8'h5A; io_wr = 1'b1;
         @(posedge clk);
         #1 io_wr = 1'b0;
         @(negedge clk);
-        moff = ((dut.wrptr - dut.rdptr) & 15'h7FFF);
-        if (moff != (dbg_count & 16'h7FFF)) begin
-          fail("the full+write+D_DONE collision broke the ring invariant (count != wrptr - rdptr)");
-          $display("     count=%0d wrptr=%0d rdptr=%0d (nbyte=%0d)", dbg_count, dut.wrptr, dut.rdptr, nbf);
-        end
         if (dbg_count !== 16'(16'h8000 - nbf + 1))
           fail("the collision's count is not 0x8000 - nbyte + 1 (drain the frame, then the byte joins)");
-        if (((x_slot - dut.rdptr) & 15'h7FFF) >= dbg_count)
+        // Wait for the collision write to hit memory and for the next frame (nbf bytes) to drain.
+        guard = 0;
+        while ((drain_n < cbase + nbf || !wr_seen) && guard < 10000) begin @(posedge clk); guard = guard + 1; end
+        if (!wr_seen || last_wr_addr !== 15'd0)
+          fail("the collision's new byte did not write to expected ring slot 0");
+        rd_head = int'(drain_addr[cbase]);
+        wr_next = (x_slot + 1) & 15'h7FFF;
+        moff    = ((wr_next - rd_head) & 15'h7FFF);
+        if (moff != ((16'h8000 - nbf + 1) & 16'h7FFF)) begin
+          fail("the full+write+D_DONE collision broke the ring invariant (count != wrptr - rdptr)");
+          $display("     count=%0d wr_next=%0d rd_head=%0d (nbyte=%0d)", 16'h8000 - nbf + 1, wr_next, rd_head, nbf);
+        end
+        if (((x_slot - rd_head) & 15'h7FFF) >= (16'h8000 - nbf + 1))
           fail("the collision's new byte fell outside the managed range: it is dropped (newest must survive)");
-        @(negedge clk);
-        while (dut.dstate !== 2'd3) @(negedge clk);
         for (ci = 0; ci < nbf; ci = ci + 1) begin
           want = 8'((x_slot + nbf + ci) & 15'h7FFF);
           if (drain_stream[cbase + ci] !== want) begin
@@ -215,7 +244,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
         end
         if (errors == 0) begin
           $display("  collision nbyte=%0d: count=%0d invariant ok, new byte in range, golden stream ok",
-                   nbf, dbg_count);
+                   nbf, 16'h8000 - nbf + 1);
         end
       end
     end
@@ -223,6 +252,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
     // #63: 0xA468 write combining buf_rst (bit 3) + play (bit 7) + irq_en (bit 5) + irq_ack (bit 4=0)
     // when pre-reset count == thr_m1 must clear count to 0 and MUST NOT latch a spurious IRQ12.
     begin : start_hit_cases
+      integer guard;
       wr(16'h0A468, 8'h00);
       wr(16'h0A468, 8'h08);
       wr(16'h0A468, 8'h00);
@@ -244,16 +274,24 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
       wr(16'h0A468, 8'h00);
       wr(16'h0A46A, 8'h20);
       fill_bp(129);
+      repeat (20) @(posedge clk);
+      drain_n = 0; drain_req_n = 0;
       wr(16'h0A468, 8'h80);   // start playing (irq disabled)
-      @(negedge clk);
-      while (dut.dstate !== 2'd1) @(negedge clk);  // D_REQ started
-      // Stop playback while frame is in flight to SDRAM, then restart on exact D_DONE cycle.
+      // Wait for byte 0 read request to appear on public memory port, then stop playback mid-frame.
+      guard = 0;
+      while (!(mem_valid && !mem_write) && guard < 10000) begin @(negedge clk); guard = guard + 1; end
+      if (!(mem_valid && !mem_write)) fail("start_hit C2 setup: first frame read never launched");
       io_addr = 16'h0A468; io_din = 8'h00; io_wr = 1'b1;
       @(posedge clk);
       #1 io_wr = 1'b0;
-      @(negedge clk);
-      while (dut.dstate !== 2'd3) @(negedge clk);  // D_DONE with !fifo[7]
-      io_addr = 16'h0A468; io_din = 8'hA0; io_wr = 1'b1; // play + irq_en, !buf_rst
+      // Wait for the 2nd byte's mem_resp_valid (negedge #1), then advance to negedge #2 (exact D_DONE).
+      guard = 0;
+      while (drain_n < 2 && guard < 1000) begin @(negedge clk); guard = guard + 1; end
+      if (drain_n < 2) fail("start_hit C2 setup: 2-byte frame never finished memory fetch");
+      @(negedge clk); // D_WAIT -> D_DONE
+      if (dbg_count !== 16'd129)
+        fail("start_hit C2 timing: dbg_count already changed before D_DONE cycle");
+      io_addr = 16'h0A468; io_din = 8'hA0; io_wr = 1'b1; // play + irq_en, !buf_rst on exact D_DONE
       @(posedge clk);
       #1 io_wr = 1'b0;
       @(negedge clk);
@@ -293,23 +331,22 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
 
 endmodule
 
-module pcm86_sdram_model (
+module pcm86_byte_mem (
   input  wire        clk, reset,
   input  wire        valid,
   output reg         ready,
   input  wire        write,
-  input  wire [31:0] addr,
-  input  wire [31:0] din,
-  output reg  [31:0] dout,
-  output reg         resp_valid,
-  input  wire  [3:0] be
+  input  wire [14:0] addr,
+  input  wire  [7:0] wdata,
+  output reg   [7:0] rdata,
+  output reg         resp_valid
 );
   reg [7:0]  mem [0:32767];
   reg [1:0]  st;
-  reg [31:0] lat_addr;
+  reg [14:0] lat_addr;
+  reg  [7:0] lat_wdata;
   reg        lat_wr;
   integer    i;
-  wire [14:0] wbase = {lat_addr[14:2], 2'b00};
   always @(posedge clk) begin
     ready      <= 1'b0;
     resp_valid <= 1'b0;
@@ -318,21 +355,19 @@ module pcm86_sdram_model (
       for (i = 0; i < 32768; i = i + 1) mem[i] <= 8'h00;
     end else case (st)
       2'd0: if (valid) begin
-              ready    <= 1'b1;
-              lat_addr <= addr;
-              lat_wr   <= write;
-              st       <= 2'd1;
+              ready     <= 1'b1;
+              lat_addr  <= addr;
+              lat_wdata <= wdata;
+              lat_wr    <= write;
+              st        <= 2'd1;
             end
       2'd1: begin
               if (lat_wr) begin
-                if (be[0]) mem[wbase]     <= din[7:0];
-                if (be[1]) mem[wbase + 1] <= din[15:8];
-                if (be[2]) mem[wbase + 2] <= din[23:16];
-                if (be[3]) mem[wbase + 3] <= din[31:24];
-                st <= 2'd0;
+                mem[lat_addr] <= lat_wdata;
+                st            <= 2'd0;
               end else begin
-                dout <= {mem[wbase + 3], mem[wbase + 2], mem[wbase + 1], mem[wbase]};
-                st   <= 2'd2;
+                rdata <= mem[lat_addr];
+                st    <= 2'd2;
               end
             end
       default: begin

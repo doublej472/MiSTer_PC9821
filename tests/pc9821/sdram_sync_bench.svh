@@ -1,12 +1,9 @@
-// The SDRAM bench clock, for a bench that drives sdram_sync_bridge directly.
+// Default 50 MHz SDRAM bench clock macros for benches that drive sdram_backend directly
+// at 50 MHz (benches that run the shipped 90 MHz clock override or supply their own frequency).
 //
-// The SDRAM controller runs on clk_sys in every build (the split-clock configuration and its
-// clock-domain bridge were removed on 2026-10-09), so a
-// bridge bench clocks the controller AND its device model from its own clk_sys. The benches that
-// include this file run clk_sys at 50 MHz (a `--custom --clk-sys-mhz 50` build; the shipped build
-// is 90 MHz, which tb_pc9821_sdram_sync and tb_pc9821_sdram_bw run), so the controller is a 50 MHz
-// one and the device model's tRP/tWR are sdram.v's own derivation there (ceil(20 ns)/ceil(15 ns)
-// at 20 ns = 1 cycle each).
+// The SDRAM controller runs on clk_sys in every build, so a bridge bench clocks both the
+// controller and its device model from clk_sys. At 50 MHz (20 ns period), sdram.v derives
+// tRP = ceil(20 ns / 20 ns) = 1 cycle and tWR = ceil(15 ns / 20 ns) = 1 cycle.
 `ifndef SDRAM_SYNC_BENCH_SVH
 `define SDRAM_SYNC_BENCH_SVH
   `define TB_SDRAM_FREQ     50_000_000

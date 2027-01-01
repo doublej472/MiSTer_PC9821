@@ -1,97 +1,169 @@
 // SDRAM controller for x16 MiSTer modules of 32, 64 or 128 MB -- nand2mario
 // Four round-robin requesters; port 0 alone can also write a two-word pair, or a gather session of up to GATHER_K
-// partial stores to one row. The supported parts and their timing: docs/dev/sdram.md.
+// partial stores to one row. Supported x16 parts meet -7 limits (tRCD/tRP 21, tRC 68, tWR 15, tRAS 42 ns).
+//
+// Port-group contract:
+//   1. Clock / reset: single clock `clk` at `SYS_CLOCK_HZ` Hz. Active-low synchronous `resetn` runs the full
+//      200 us power-up and dual-chip init sequence (clock loss only). Active-high synchronous `warm_reset`
+//      latches `drop <= resetn && (warm_reset || (drop && ((state != IDLE) || pnd_valid)))`: it drains any
+//      in-flight request and reserved pre-ACT row while keeping SDRAM contents and refresh running, and
+//      `drop` persists after `warm_reset` deasserts until `state == IDLE && !pnd_valid`, blocking new accepts
+//      and suppressing `readyN`/`resp_validN`/`burst_doneN` until the drain completes. Power-up exception:
+//      `busy_buf`, `busy_r`, `dq_oen`, `cmd` (NOP), `a`/`dqm_a` (DQM high), and `nce_r` hold power-up values
+//      on internal regs from configuration until the first clock.
+//   2. Handshake: `validN`/`readyN` hold contract per port N in 0..3 — the requester holds `validN` and its
+//      request payload (`wrN`, `addrN`, `dinN`, `beN`, `burst_cntN`, plus `din0_hi`/`gath0`/`gath0_extra` on
+//      port 0) unchanged until the 1-cycle `readyN` accept pulse. `nce` inhibits new accepts (including
+//      `pnd_take` and pre-ACT) and new AUTO REFRESH launches in `IDLE` while allowing any already in-flight
+//      access or refresh to finish. `refresh_allowed` gates AUTO REFRESH in `IDLE` (must not stay low long
+//      enough to violate `tREFI = 64 ms / 8192 = 7.8125 us`). `busy` is `1` during power-up/init and while any
+//      request or refresh is in flight (`0` in `IDLE`), except under `nce`: `nce_r` registers `nce` by 1 cycle
+//      and `busy = ~nce_r ? busy_buf : busy_r` freezes `busy` at its 1-cycle-registered pre-`nce` copy while
+//      `nce_r == 1`; `busy == 0` is therefore NOT an accept enable (e.g. `nce`, `warm_reset`/`drop`, or a due
+//      refresh can still block accepts).
+//   3. Latency / mode asymmetry: `readyN` pulses on accept (1 cycle), not completion. `resp_validN` (1 cycle,
+//      with `doutN` valid in that cycle only) and `burst_doneN` (1 cycle, coincident with the final beat's
+//      `resp_validN`) fire on reads only; writes produce neither. Exact read latency from the `readyN` accept
+//      cycle to the first `resp_validN` beat is `rd_cas0 + CAS + 4` cycles for a normal `IDLE -> ACT -> READ`
+//      accept (where `rd_cas0 = T_RCD + ((RD_GUARD && seg_halfs == 2) ? RD_SHIFT2 : 0)`), or
+//      `(rd_cas0 - (pnd_age + 1)) + CAS + 4` cycles for a pre-ACT reserved `pnd_take` (`CAS + 4` when
+//      `pnd_age + 1 >= T_RCD + rd_shift`); subsequent beats within a row arrive every 2 cycles (so an in-row
+//      N-dword burst finishes `2*(N-1)` cycles after beat 0), and a row-crossing split read adds
+//      `rd_cas0_2 + CAS + 2` extra cycles between row 1's last beat and row 2's first beat (gap
+//      `rd_cas0_2 + CAS + 4` instead of 2). Port 0 alone supports 2-word full-be writes (`wr0 && !gath0 &&
+//      burst_cnt0 == 2`, which requires `be0 == 4'hF`, checked by sim-only `$fatal`; any other non-gather
+//      `burst_cnt0` writes 1 dword) and single-row gather-RMW (`gath0 == 1`, which requires `wr0 == 1` and
+//      `1 <= burst_cnt0 <= GATHER_K`, with `0` fatal unlike reads; when `ADQM == 0`, no later gather entry may
+//      merge a partial half already touched by an earlier entry in the same session, all checked by sim-only
+//      `$fatal`); ports 1..3 execute single-word writes regardless of `burst_cntN`. Port 3 carries a bounded
+//      starvation deadline (`SB_WAIT_MAX = 3` accepts).
+//   4. Packing / valid ranges: `0 < SYS_CLOCK_HZ <= 133_000_000` (elaboration-guarded along with timing-shape
+//      and LFSR feasibility: `T_RAS_WR_I <= T_RCD_I + 1`, `T_RAS_I <= T_RCD_I + 4`,
+//      `T_RCD_I + T_DAL_I + 2 - EXIT_TRIM >= T_RC_I`, `T_RP_I <= CAS_I + 2`, `RST_TERM < 32767`),
+//      `1 <= GATHER_K <= 8`, `DBG_CL in {0, 2, 3}`, `DBG_TRCD_TRP >= 0`, `GENT_W == 63`, `GATH_EXTRA_W == 441`
+//      (all elaboration-guarded), and boolean (`1'b0`/`1'b1`) `ADQM`, `FAST_GRADE`, `DQ_IN_DDIO`, `OUT_DDIO`.
+//      `sdram_size` selects geometry (1/2/3 = 32/64/128 MB; 0 = 32 MB). `addrN` is a 27-bit byte address
+//      (`[1:0]` ignored) within the selected capacity; 32-bit words are little-endian across two 16-bit SDRAM
+//      halves (`[15:0]` low half, `[31:16]` high half); for non-gather requests `burst_cntN == 0` acts as 1
+//      dword (reads 1..15 dwords; gather writes require `1 <= burst_cnt0 <= GATHER_K`, `be0 == 4'hF` for
+//      2-word non-gather writes). `gath0_extra` packs 7 x 63-bit slots `{addr[26:0], din[31:0], be[3:0]}`
+//      (entries 1..GATHER_K-1), all in entry 0's physical row.
+
+`timescale 1ns / 1ps
+`default_nettype none
 
 module sdram
 #(
     parameter         SYS_CLOCK_HZ = 0,
-    // 1: the byte mask rides A[12:11]. 0: a partial store is a read-modify-write. docs/dev/sdram.md, "DQM wiring".
+    // 1: the byte mask rides A[12:11] (XSDS DQM wiring). 0: a partial store is a read-modify-write.
     parameter         ADQM = 1'b0,
-    parameter         FAST_GRADE = 1'b1,  // 1: -6 speed grade, 0: -7
+    parameter         FAST_GRADE = 1'b0,  // 1: -6 speed grade, 0: -7
     // the most entries one gather session carries (1..GATHER_MAX)
     parameter integer GATHER_K = 4,
     // DQ_IN_DDIO and OUT_DDIO, 1: instantiated I/O cells; 0: fabric registers the fitter packs, which crashes Quartus
-    // 17.0.2 on some netlists (docs/dev/build.md, "SDRAM I/O registers").
+    // 17.0.2 on some netlists (keep instantiated altddio_in/out cells on shipping fits).
     parameter         DQ_IN_DDIO = 1'b0,
     parameter         OUT_DDIO = 1'b0,
-    // Measurement builds only (docs/dev/sdram-margin.md section 3): forced CAS latency and tRCD/tRP cycles; 0 =
-    // derived.
+    // Measurement builds only: forced CAS latency and tRCD/tRP cycles; 0 = derived.
     parameter integer DBG_CL = 0,
-    parameter integer DBG_TRCD_TRP = 0
+    parameter integer DBG_TRCD_TRP = 0,
+    // Gather-entry layout (must match sdram_pkg::GENT_W / sdram_pkg::GATH_EXTRA_W).
+    parameter integer GENT_W = 63,
+    parameter integer GATH_EXTRA_W = 441
 )
 (
-    inout      [15:0] SDRAM_DQ,
-    output     [12:0] SDRAM_A,
-    output     [1:0]  SDRAM_DQM,
-    output     [1:0]  SDRAM_BA,
-    output            SDRAM_nWE,
-    output            SDRAM_nRAS,
-    output            SDRAM_nCAS,
-    output            SDRAM_nCS,
-    output            SDRAM_CKE,
+    inout      wire [15:0] SDRAM_DQ,
+    output     wire [12:0] SDRAM_A,
+    output     wire [1:0]  SDRAM_DQM,
+    output     wire [1:0]  SDRAM_BA,
+    output            wire SDRAM_nWE,
+    output            wire SDRAM_nRAS,
+    output            wire SDRAM_nCAS,
+    output            wire SDRAM_nCS,
+    output            wire SDRAM_CKE,
 
-    input             clk,
-    input             resetn,         // the clock was lost: full power-up sequence (AS4C32M16SB Rev 1.4, Note 11)
-    input             warm_reset,     // drop the requesters' work, keep the SDRAM running
-    input             nce,            // 1: accept no request and no refresh
-    input             refresh_allowed,
-    output            busy,
-    input       [1:0] sdram_size,    // 1/2/3 = 32/64/128 MB; 0 = 32 MB geometry
+    input             wire clk,
+    input             wire resetn,         // the clock was lost: full power-up sequence (AS4C32M16SB Rev 1.4, Note 11)
+    input             wire warm_reset,     // drop the requesters' work, keep the SDRAM running
+    input             wire nce,            // 1: accept no request and no refresh
+    input             wire refresh_allowed,
+    output            wire busy,
+    input       wire [1:0] sdram_size,    // 1/2/3 = 32/64/128 MB; 0 = 32 MB geometry
 
     // A request and its payload are held until the one-cycle ready.
-    input             valid0,
-    output            ready0,
-    input             wr0,          // 1: write, 0: read
-    input      [26:0] addr0,        // [1:0] ignored
-    input      [31:0] din0,
-    input      [31:0] din0_hi,      // word 1 of the two-word write
+    input             wire valid0,
+    output            wire ready0,
+    input             wire wr0,          // 1: write, 0: read
+    input      wire [26:0] addr0,        // [1:0] ignored
+    input      wire [31:0] din0,
+    input      wire [31:0] din0_hi,      // word 1 of the two-word write
     // gath0: burst_cnt0 partial stores to one row. Entry 0 is addr0/din0/be0; the others follow in gath0_extra,
     // {addr[26:0], din[31:0], be[3:0]} each.
-    input             gath0,
-    input      [440:0] gath0_extra,   // 7 x GENT_W
-    output     [31:0] dout0,        // valid in the resp_valid0 cycle only
-    input       [3:0] be0,
-    output            resp_valid0,
-    input       [3:0] burst_cnt0,   // dwords; a read takes up to 15
-    output            burst_done0,
+    input             wire gath0,
+    input      wire [GATH_EXTRA_W-1:0] gath0_extra,   // (GATHER_MAX - 1) x GENT_W
+    output     wire [31:0] dout0,        // valid in the resp_valid0 cycle only
+    input       wire [3:0] be0,
+    output            wire resp_valid0,
+    input       wire [3:0] burst_cnt0,   // dwords; a read takes up to 15
+    output            wire burst_done0,
 
-    input             valid1,
-    output            ready1,
-    input             wr1,
-    input      [26:0] addr1,
-    input      [31:0] din1,
-    output     [31:0] dout1,
-    input       [3:0] be1,
-    output            resp_valid1,
-    input       [3:0] burst_cnt1,
-    output            burst_done1,
+    input             wire valid1,
+    output            wire ready1,
+    input             wire wr1,
+    input      wire [26:0] addr1,
+    input      wire [31:0] din1,
+    output     wire [31:0] dout1,
+    input       wire [3:0] be1,
+    output            wire resp_valid1,
+    input       wire [3:0] burst_cnt1,
+    output            wire burst_done1,
 
-    input             valid2,
-    output            ready2,
-    input             wr2,
-    input      [26:0] addr2,
-    input      [31:0] din2,
-    output     [31:0] dout2,
-    input       [3:0] be2,
-    output            resp_valid2,
-    input       [3:0] burst_cnt2,
-    output            burst_done2,
+    input             wire valid2,
+    output            wire ready2,
+    input             wire wr2,
+    input      wire [26:0] addr2,
+    input      wire [31:0] din2,
+    output     wire [31:0] dout2,
+    input       wire [3:0] be2,
+    output            wire resp_valid2,
+    input       wire [3:0] burst_cnt2,
+    output            wire burst_done2,
 
-    // requester 3: the packed scanout's line fetch
-    input             valid3,
-    output            ready3,
-    input             wr3,
-    input      [26:0] addr3,
-    input      [31:0] din3,
-    output     [31:0] dout3,
-    input       [3:0] be3,
-    output            resp_valid3,
-    input       [3:0] burst_cnt3,
-    output            burst_done3
+    // Port 3: requester with bounded starvation deadline (SB_WAIT_MAX = 3)
+    input             wire valid3,
+    output            wire ready3,
+    input             wire wr3,
+    input      wire [26:0] addr3,
+    input      wire [31:0] din3,
+    output     wire [31:0] dout3,
+    input       wire [3:0] be3,
+    output            wire resp_valid3,
+    input       wire [3:0] burst_cnt3,
+    output            wire burst_done3
 );
 
   localparam integer GATHER_MAX = 8;
-  localparam integer GENT_W     = 27 + 32 + 4;  // {addr, din, be}
+
+  generate
+    if (SYS_CLOCK_HZ <= 0) begin : g_bad_sys_clock_hz
+      sdram_requires_sys_clock_hz_gt_0 bad_sys_clock_hz ();
+    end
+    if ((GATHER_K < 1) || (GATHER_K > GATHER_MAX)) begin : g_bad_gather_k
+      sdram_requires_gather_k_in_1_to_8 bad_gather_k ();
+    end
+    if ((DBG_CL != 0) && (DBG_CL != 2) && (DBG_CL != 3)) begin : g_bad_dbg_cl
+      sdram_requires_dbg_cl_0_2_or_3 bad_dbg_cl ();
+    end
+    if (DBG_TRCD_TRP < 0) begin : g_bad_dbg_trcd_trp
+      sdram_requires_dbg_trcd_trp_ge_0 bad_dbg_trcd_trp ();
+    end
+    if (GENT_W != (27 + 32 + 4)) begin : g_bad_gent_w
+      sdram_requires_gent_w_eq_63 bad_gent_w ();
+    end
+    if (GATH_EXTRA_W != ((GATHER_MAX - 1) * GENT_W)) begin : g_bad_gath_extra_w
+      sdram_requires_gath_extra_w_eq_441 bad_gath_extra_w ();
+    end
+  endgenerate
 
   function integer ns_to_cycles;
     input integer ns;
@@ -104,17 +176,17 @@ module sdram
     end
   endfunction
 
-  // -6: AS4C32M16SB datasheet Rev 1.4, Table 16. -7: the supported set's bounds (docs/dev/sdram.md).
+  // -6: AS4C32M16SB datasheet Rev 1.4, Table 16. -7: slowest supported x16 SDRAM limits.
   localparam integer T_RP_NS = FAST_GRADE ? 18 : 21;
   localparam integer T_RCD_NS = FAST_GRADE ? 18 : 21;
   localparam integer T_RC_NS = FAST_GRADE ? 60 : 68;
   localparam integer T_WR_NS = FAST_GRADE ? 12 : 15;
   // tRAS and the part's own tWR (Table 16): the earliest an auto-precharge may begin after a write, so T_WR_NS's 15
-  // ns must not be used here. docs/dev/sdram.md, "Auto-precharge and tRAS".
+  // ns must not be used here (auto-precharge still requires tRAS from ACT).
   localparam integer T_RAS_NS   = 42;
   localparam integer T_WR_DS_NS = FAST_GRADE ? 12 : 14;
 
-  // CL2's shortest clock is 10 ns (Table 16); at 100 MHz CL2 failed on hardware (docs/dev/trade-candidates.md T58).
+  // CL2's shortest clock is 10 ns (Table 16); at 100 MHz CL2 failed on DE10-Nano hardware, so use CL3 >= 100 MHz.
   localparam integer CAS_I   = (DBG_CL != 0) ? DBG_CL : (SYS_CLOCK_HZ < 100_000_000) ? 2 : 3;
   localparam integer T_WR_I  = ns_to_cycles(T_WR_NS);
   localparam integer T_MRD_I = 2;
@@ -147,33 +219,30 @@ module sdram
 
   generate
     if (SYS_CLOCK_HZ > 133_000_000) begin : gen_freq_check
-      initial
-        $error("ERROR: This timing table is only characterized up to 133MHz.");
+      sdram_requires_sys_clock_hz_le_133mhz freq_check ();
     end
     // The shapes the guards assume safe: a two-half write and a four-half read segment.
+    // FAST_GRADE=1 at 101-111 MHz has T_RCD=2 and T_RAS_WR=4, failing elaboration here.
     if ((T_RAS_WR_I > T_RCD_I + 1) || (T_RAS_I > T_RCD_I + 4)) begin : gen_tras_check
-      initial
-        $error("ERROR: tRAS is not met by a two-half write or a four-half read at this SYS_CLOCK_HZ.");
+      sdram_tRAS_unsupported_for_clock_and_grade tras_check ();
     end
     // tRC between a store's ACT and the next one.
     if (T_RCD_I + T_DAL_I + 2 - EXIT_TRIM < T_RC_I) begin : gen_trc_check
-      initial
-        $error("ERROR: a store's write exit would break tRC at this SYS_CLOCK_HZ.");
+      sdram_store_exit_breaks_trc trc_check ();
     end
     // A read's exits start the next row command CAS + 3 clocks after its last READ without checking tRP.
     if (T_RP_I > CAS_I + 2) begin : gen_rp_check
-      initial
-        $error("ERROR: tRP exceeds CAS + 2 clocks, which a read's exit assumes.");
+      sdram_trp_exceeds_cas_plus_2 rp_check ();
     end
   endgenerate
 
   /* verilator lint_off PROCASSINIT */   // no reset arm: must power up busy, or a request
   // is accepted before the 200 us initialisation.
   reg busy_buf = 1'b1;
+  reg nce_r    = 1'b0;
+  reg busy_r   = 1'b1;
   /* verilator lint_on PROCASSINIT */
-  reg nce_r;
   always @(posedge clk) nce_r <= nce;
-  reg busy_r;
   always @(posedge clk) busy_r <= busy;
   assign busy = ~nce_r ? busy_buf : busy_r;
 
@@ -184,7 +253,7 @@ module sdram
   wire [15:0] dq_in = SDRAM_DQ;
 
   // The only register that reads the DQ pins, so the capture sits in the I/O cell. The SDC names it
-  // (tools/fit/profile_gen.py, render_sdc).
+  // (tools/profile/profile_gen.py, render_sdc).
   wire [15:0] dq_r;
   generate if (DQ_IN_DDIO) begin : g_dq_ddio
 `ifdef VERILATOR
@@ -217,7 +286,7 @@ module sdram
   reg [2:0]  cmd = 3'b111;   // NOP
   reg [12:0] a = 13'h1800;
   // A twin of a[12:11] for the DQM pins: every full-width write of `a` goes through ax(). Keep it: one register
-  // driving both pin groups crashes the fitter (docs/dev/build.md, "SDRAM I/O registers").
+  // driving both pin groups crashes Quartus 17.0.2's fitter.
   (* dont_merge *) reg [1:0] dqm_a = 2'b11;
   /* verilator lint_on PROCASSINIT */
   function [14:0] ax(input [12:0] v);
@@ -332,10 +401,10 @@ module sdram
   reg  [4:0] pnd_age;           // clocks since the pre-ACT
   // Latched from the request at the reservation; asserted unchanged at the take (pnd_take_contract).
   reg  [3:0] pnd_burst;
-`ifdef VERILATOR
+  // synthesis translate_off
   reg  [3:0] pb_burst_chk;      // simulation check
   reg        pnd_take_d;
-`endif
+  // synthesis translate_on
 
   reg [REFRESH_CNT_W-1:0] refresh_cnt;
   reg        need_refresh;
@@ -367,36 +436,39 @@ module sdram
   reg  [3:0] gk_rmap [0:2*GATHER_MAX-1];   // {entry[2:0], half}
   reg  [3:0] gk_wmap [0:2*GATHER_MAX-1];
   reg  [5:0] gk_rtot, gk_wtot;
-  // the maps are formed the cycle after the accept (docs/dev/timing.md S2-b)
+  // the maps are formed the cycle after the accept (registered to break accept-to-pin timing)
   reg        gk_map_d;
-  reg        gk_padded;           // padded to two write slots (gk_map_form)
-  // set by a trimmed write exit (EXIT_TRIM)
+  // set by a trimmed write exit (EXIT_TRIM) or where tRCD + tDAL + 1 < tRC (SPLIT_ACT_WAIT)
   reg        rp_hold;
-`ifdef VERILATOR
+  // synthesis translate_off
   reg  [3:0] gk_rmap_chk [0:2*GATHER_MAX-1];
   reg  [3:0] gk_wmap_chk [0:2*GATHER_MAX-1];
   reg  [5:0] gk_rtot_chk, gk_wtot_chk;
-`endif
+  // synthesis translate_on
 
   // The merged word per entry: the read halves with the enabled bytes replaced.
-  wire [31:0] gk_mword [0:GATHER_K-1];
+  wire [31:0] gk_mword [0:GATHER_MAX-1];
   generate
     genvar gme;
-    for (gme = 0; gme < GATHER_K; gme = gme + 1) begin : gen_gk_mword
-      assign gk_mword[gme] = {
-          gk_be[gme][3] ? gk_din[gme][31:24] : gk_old[gme][31:24],
-          gk_be[gme][2] ? gk_din[gme][23:16] : gk_old[gme][23:16],
-          gk_be[gme][1] ? gk_din[gme][15:8]  : gk_old[gme][15:8],
-          gk_be[gme][0] ? gk_din[gme][7:0]   : gk_old[gme][7:0]};
+    for (gme = 0; gme < GATHER_MAX; gme = gme + 1) begin : gen_gk_mword
+      if (gme < GATHER_K) begin : gen_live
+        assign gk_mword[gme] = {
+            gk_be[gme][3] ? gk_din[gme][31:24] : gk_old[gme][31:24],
+            gk_be[gme][2] ? gk_din[gme][23:16] : gk_old[gme][23:16],
+            gk_be[gme][1] ? gk_din[gme][15:8]  : gk_old[gme][15:8],
+            gk_be[gme][0] ? gk_din[gme][7:0]   : gk_old[gme][7:0]};
+      end else begin : gen_pad
+        assign gk_mword[gme] = 32'd0;
+      end
     end
   endgenerate
-  wire  [2:0] gk_ws   = gk_wmap[gk_wc[3:0]][2:0];
-  wire  [1:0] gk_ws_e = gk_ws[2:1];
-  wire        gk_ws_h = gk_ws[0];
-  wire [15:0] gk_wdat = gk_ws_h ? gk_mword[gk_ws_e][31:16] : gk_mword[gk_ws_e][15:0];
+  wire  [3:0] gk_ws    = gk_wmap[gk_wc[3:0]];
+  wire  [2:0] gk_ws_e  = gk_ws[3:1];
+  wire        gk_ws_h  = gk_ws[0];
+  wire [15:0] gk_wdat  = gk_ws_h ? gk_mword[gk_ws_e][31:16] : gk_mword[gk_ws_e][15:0];
 
   // ADQM: each slot is one masked write of the entry's own half; nothing is read.
-  wire [2:0]  gk_ws_gi  = {1'b0, gk_ws_e};
+  wire [2:0]  gk_ws_gi  = gk_ws_e;
   wire [15:0] gk_gd_dat  = gk_ws_h ? gk_din[gk_ws_gi][31:16] : gk_din[gk_ws_gi][15:0];
   wire [1:0]  gk_gd_mask = gk_ws_h ? {~gk_be[gk_ws_gi][3], ~gk_be[gk_ws_gi][2]}
                                    : {~gk_be[gk_ws_gi][1], ~gk_be[gk_ws_gi][0]};
@@ -407,10 +479,10 @@ module sdram
                       : {2'b0, T_RCD} + {2'b0, CAS} + ((gk_rtot > 6'd3) ? gk_rtot : 6'd3);
   wire        gk_on = (state == GATH_RD) || (state == GATH_WR);
 
-  // The next write slot's fields, one cycle early (docs/dev/timing.md S1-b); not gk_wdat, which a read can change.
+  // The next write slot's fields, one cycle early; not gk_wdat, which a read can change.
   wire  [5:0] gk_wn    = (state == GATH_WR) ? (gk_wc + 6'd1) : 6'd0;
   wire  [3:0] gk_wn_m  = gk_wmap[gk_wn[3:0]];
-  wire  [2:0] gk_wn_gi = {1'b0, gk_wn_m[2:1]};
+  wire  [2:0] gk_wn_gi = gk_wn_m[3:1];
   wire  [8:0] gk_wn_col = gk_col[gk_wn_m[3:1]];
   reg  [15:0] gk_la_dat;
   reg   [1:0] gk_la_mask;
@@ -424,7 +496,7 @@ module sdram
     gk_la_last  <= (gk_wn == (gk_wtot - 6'd1));
   end
 
-  // Pin-arm look-ahead flops (docs/dev/timing.md S1-b), checked by la_contract; la_gw reads gk_wtot, set only in ACT.
+  // Pin-arm look-ahead flops, checked by la_contract; la_gw reads gk_wtot, set only in ACT.
   reg        la_c0, la_crp, la_crc, la_crcmrd, la_c2rc;   // cycle == 0 / T_RP / T_RC / T_RC+T_MRD / 2 T_RC
   reg        la_cwr0, la_crcd1, la_cge_rcd;               // cycle == wr_c0 / T_RCD+1, cycle >= T_RCD
   reg  [4:0] la_wb_h;                                     // WRITE_BURST's half index
@@ -434,7 +506,7 @@ module sdram
   reg        la_rmw_iss;
   reg        la_gw;
 
-  // {bank,row} + 1 into the next bank and chip, for an access that crosses a row (docs/dev/timing.md S2-a).
+  // {bank,row} + 1 into the next bank and chip, for an access that crosses a row.
   /* verilator lint_off UNUSEDSIGNAL */   // only the {bank,row} field is read
   function [14:0] rc_of(input [26:0] ad, input lg);
     rc_of = {lg ? ad[25:24] : ad[24:23],
@@ -445,10 +517,10 @@ module sdram
   reg         rc_chip_buf;
   reg         rc_acc_d;     // the cycle after an accept
   reg         rc_sz3_buf;   // two-chip geometry
-`ifdef VERILATOR
+  // synthesis translate_off
   reg  [14:0] rc_next_chk;  // simulation check: the accept-time form
   reg         rc_chip_chk;
-`endif
+  // synthesis translate_on
 
   function [31:0] byte_merge(input [31:0] old_data, input [31:0] new_data, input [3:0] be);
     byte_merge = {be[3] ? new_data[31:24] : old_data[31:24],
@@ -500,16 +572,24 @@ module sdram
                            !(need_refresh && refresh_allowed) && arb_new;
   wire [1:0] take_id     = pnd_take ? pnd_id : arb_pick;
 
-  // The reserved port's address must not have moved by the take.
-`ifdef VERILATOR
+  // The reserved port's address and read mode must not have moved by the take.
+  // synthesis translate_off
   wire [26:0] pnd_live_addr = (pnd_id == 2'd0) ? addr0 : (pnd_id == 2'd1) ? addr1 :
                               (pnd_id == 2'd2) ? addr2 : addr3;
+  wire        pnd_live_wr   = (pnd_id == 2'd0) ? wr0 : (pnd_id == 2'd1) ? wr1 :
+                              (pnd_id == 2'd2) ? wr2 : wr3;
   wire  [3:0] pnd_live_burst = (pnd_id == 2'd0) ? burst_cnt0 : (pnd_id == 2'd1) ? burst_cnt1 :
                                (pnd_id == 2'd2) ? burst_cnt2 : burst_cnt3;
-  always @(posedge clk)
-    if (resetn && accept_en && pnd_take && (pnd_live_addr !== pnd_addr))
-      $error("sdram: pre-ACT reservation taken with a moved payload: reserved=%h live=%h",
-             pnd_addr, pnd_live_addr);
+  always @(posedge clk) begin
+    if (resetn && accept_en && pnd_take) begin
+      if (pnd_live_addr !== pnd_addr)
+        $fatal(1, "sdram: pre-ACT reservation taken with a moved payload: reserved=%h live=%h",
+               pnd_addr, pnd_live_addr);
+      if (pnd_live_wr !== 1'b0)
+        $fatal(1, "sdram: pre-ACT read reservation taken with wr%0d=%b (expected 1'b0)",
+               pnd_id, pnd_live_wr);
+    end
+  end
 
   // A gather is port 0's, a write of 1..GATHER_K entries, all in entry 0's physical row: the session opens one row
   // only.
@@ -526,7 +606,7 @@ module sdram
   always @(posedge clk) begin : gk_contract
     integer gi;
     /* verilator lint_off UNUSEDSIGNAL */
-    reg [62:0] lent;
+    reg [GENT_W-1:0] lent;
     /* verilator lint_on UNUSEDSIGNAL */
     if (resetn && !warm_reset && ready_pulse[0] && gath0) begin
       if (!wr0 || (burst_cnt0 == 4'd0) || (burst_cnt0 > GATHER_K[3:0]))
@@ -545,13 +625,13 @@ module sdram
   /* verilator lint_on WIDTHEXPAND */
 
   // ADQM = 0 gather sessions read every partial half before writing any, so a later entry cannot merge a partial
-  // half over a half an earlier entry in the same session already touched (docs/dev/sdram.md).
+  // half over a half an earlier entry in the same session already touched.
   /* verilator lint_off WIDTHEXPAND */
   always @(posedge clk) begin : gk_contract_adqm0
     integer ai, aj, ah;
     reg [3:0] mn;
     /* verilator lint_off UNUSEDSIGNAL */
-    reg [62:0] ei, ej;
+    reg [GENT_W-1:0] ei, ej;
     /* verilator lint_on UNUSEDSIGNAL */
     reg [8:0] ci, cj;
     reg [3:0] bi, bj;
@@ -590,7 +670,7 @@ module sdram
   always @(posedge clk)
     if (resetn && !warm_reset && ready_pulse[0] && wr0 && !gath0 && (burst_cnt0 == 4'd2) && (be0 != 4'hF))
       $fatal(1, "sdram: port 0 two-word write with be0=%h; the pair path writes all four bytes of both words", be0);
-`endif
+  // synthesis translate_on
 
   // synthesis translate_off
   // Request contract: the capacity sdram_size names (its port: 1/2/3 = 32/64/128 MB; 0 = 32 MB geometry).
@@ -609,7 +689,7 @@ module sdram
   always @(posedge clk) begin : req_contract
     integer p;
     reg [4:0] n;
-    // A warm reset drops the beats still owed (docs/dev/sdram.md#resets).
+    // A warm reset drops the beats still owed while preserving SDRAM contents.
     if (!resetn || warm_reset) begin
       c_valid_q <= '0;
       c_wr_q    <= '0;
@@ -645,6 +725,12 @@ module sdram
       sb_wait <= (take_id == 2'd3) ? 2'd0 :
                  ((sb_wait == SB_WAIT_MAX) ? SB_WAIT_MAX : sb_wait + 2'd1);
   end
+  // synthesis translate_off
+  always @(posedge clk) begin
+    if (resetn && (pnd_take || arb_take) && sb_deadline && (take_id != 2'd3))
+      $fatal(1, "sdram: non-scanout port %0d won arbitration while scanout deadline was active", take_id);
+  end
+  // synthesis translate_on
 
   /* verilator lint_off WIDTHEXPAND */   // see the declarations
   // Next state (*_n), registered once: the output cells load the next values.
@@ -668,7 +754,6 @@ module sdram
   reg [8:0] gk_col_n [0:GATHER_MAX-1];
   reg [31:0] gk_din_n [0:GATHER_MAX-1];
   reg gk_map_d_n;
-  reg gk_padded_n;
   reg rp_hold_n;
   reg [31:0] gk_old_n [0:GATHER_MAX-1];
   reg [5:0] gk_rc_n;
@@ -719,7 +804,7 @@ module sdram
   reg wr_second_n;
   reg [2:0] wr_seg_h_n;
   reg wr_split_n;
-`ifdef VERILATOR
+  // synthesis translate_off
   reg [3:0] gk_rmap_chk_n [0:2*GATHER_MAX-1];
   reg [5:0] gk_rtot_chk_n;
   reg [3:0] gk_wmap_chk_n [0:2*GATHER_MAX-1];
@@ -727,7 +812,7 @@ module sdram
   reg [3:0] pb_burst_chk_n;
   reg rc_chip_chk_n;
   reg [14:0] rc_next_chk_n;
-`endif
+  // synthesis translate_on
 
   always @* begin
     automatic reg new_req;
@@ -760,7 +845,6 @@ module sdram
       for (hi = 0; hi < GATHER_MAX; hi = hi + 1) gk_col_n[hi] = gk_col[hi];
       for (hi = 0; hi < GATHER_MAX; hi = hi + 1) gk_din_n[hi] = gk_din[hi];
       gk_map_d_n = gk_map_d;
-      gk_padded_n = gk_padded;
       for (hi = 0; hi < GATHER_MAX; hi = hi + 1) gk_old_n[hi] = gk_old[hi];
       gk_rc_n = gk_rc;
       gk_ri_n = gk_ri;
@@ -810,7 +894,7 @@ module sdram
       wr_second_n = wr_second;
       wr_seg_h_n = wr_seg_h;
       wr_split_n = wr_split;
-`ifdef VERILATOR
+      // synthesis translate_off
       for (hi = 0; hi < 2*GATHER_MAX; hi = hi + 1) gk_rmap_chk_n[hi] = gk_rmap_chk[hi];
       gk_rtot_chk_n = gk_rtot_chk;
       for (hi = 0; hi < 2*GATHER_MAX; hi = hi + 1) gk_wmap_chk_n[hi] = gk_wmap_chk[hi];
@@ -818,7 +902,7 @@ module sdram
       pb_burst_chk_n = pb_burst_chk;
       rc_chip_chk_n = rc_chip_chk;
       rc_next_chk_n = rc_next_chk;
-`endif
+      // synthesis translate_on
     end
 
     cmd_n               = CMD_NOP;
@@ -929,19 +1013,19 @@ module sdram
           req_chip_buf_n   = pnd_chip;
           rc_acc_d_n       = 1'b1;
           rc_sz3_buf_n     = (sdram_size == 2'd3);
-`ifdef VERILATOR
+          // synthesis translate_off
           rc_next_chk_n    = rc_of(pnd_addr, pnd_large);
           rc_chip_chk_n    = pnd_chip ^ ((sdram_size == 2'd3) && (rc_of(pnd_addr, pnd_large) == 15'd0));
-`endif
+          // synthesis translate_on
           req_wr_buf_n     = 1'b0;
           ready_pulse_n[pnd_id] = 1'b1;
           rr_ptr_n         = pnd_id + 2'd1;
           busy_buf_n       = 1'b1;
           rd_col_base_n    = pnd_large ? pnd_addr[10:2] : {1'b0, pnd_addr[9:2]};
           rd_total_halfs_n = {(pnd_burst == 0) ? 4'd1 : pnd_burst, 1'b0};
-`ifdef VERILATOR
+          // synthesis translate_off
           pb_burst_chk_n   = pnd_live_burst;
-`endif
+          // synthesis translate_on
           rd_seg_halfs_n   = (pb_left >= {6'd0, pb_burst}) ? {pb_burst, 1'b0}
                                                           : (pb_left[3:0] << 1);
           rd_row2_n        = 1'b0;
@@ -976,11 +1060,11 @@ module sdram
           req_chip_buf_n   = (sdram_size == 2'd3) && req_addr[26];
           rc_acc_d_n       = 1'b1;
           rc_sz3_buf_n     = (sdram_size == 2'd3);
-`ifdef VERILATOR
+          // synthesis translate_off
           rc_next_chk_n    = rc_of(req_addr, sdram_size[1]);
           rc_chip_chk_n    = ((sdram_size == 2'd3) && req_addr[26])
                           ^ ((sdram_size == 2'd3) && (rc_of(req_addr, sdram_size[1]) == 15'd0));
-`endif
+          // synthesis translate_on
           req_wr_buf_n     = req_wr;
           req_gath_buf_n   = req_gath;
           burst_buf_n      = req_burst;
@@ -988,7 +1072,7 @@ module sdram
           if (req_gath) begin : gk_latch
             integer li;
             /* verilator lint_off UNUSEDSIGNAL */   // the row bits are for the assertion above
-            reg [62:0] lent;
+            reg [GENT_W-1:0] lent;
             /* verilator lint_on UNUSEDSIGNAL */
             for (li = 0; li < GATHER_K; li = li + 1) begin
               if (li == 0) begin
@@ -1010,7 +1094,7 @@ module sdram
             gk_wc_n = 6'd0;
 
             gk_map_d_n = 1'b1;
-`ifdef VERILATOR
+            // synthesis translate_off
             // simulation check: the accept-time form
             begin : gk_map_latch
               integer mi, mh, mra, mwa;
@@ -1049,7 +1133,7 @@ module sdram
                 gk_wtot_chk_n    = 6'd1;
               end
             end
-`endif
+            // synthesis translate_on
           end
           ready_pulse_n[req_id] = 1'b1;
           rr_ptr_n         = req_id + 2'd1;
@@ -1140,7 +1224,7 @@ module sdram
       READ: begin
         // tRP before the pre-ACT, measured from the last data out, as the split read's second ACT does.
         automatic reg [5:0] rp_need = {1'b0, rd_total_halfs} + T_RP + CAS - 6'd2
-                                    + (RD_GUARD ? {1'b0, rd_cas0} : {2'b0, T_RCD});
+                                    + {1'b0, rd_cas0};
         automatic reg       rd_finish = (cycle >= (rd_cas0 + CAS + 2)) &&
                                         (rd_received < rd_issued) &&
                                         ((rd_received + 5'd1) == rd_total_halfs);
@@ -1309,7 +1393,7 @@ module sdram
         if (cycle == (((!ADQM && (wr_halfs != 2'b11) && (WR_SHIFT1 > 1))
                        ? (T_RCD + T_DAL_I + WR_SHIFT1[4:0] - 5'd1) : (T_RCD + T_DAL_I)) - EXIT_TRIM[4:0])) begin
           busy_buf_n = 1'b0;
-          rp_hold_n  = (EXIT_TRIM != 0);
+          rp_hold_n  = (EXIT_TRIM != 0) || (SPLIT_ACT_WAIT != 0);
           state_n    = IDLE;
         end
       end
@@ -1352,7 +1436,7 @@ module sdram
           end else begin
             dq_oen_n   = 1'b1;
             busy_buf_n = 1'b0;
-            rp_hold_n  = (EXIT_TRIM != 0);
+            rp_hold_n  = (EXIT_TRIM != 0) || (SPLIT_ACT_WAIT != 0);
             state_n    = IDLE;
           end
         end
@@ -1433,7 +1517,7 @@ module sdram
         // Leaves tDAL before the next ACT; see EXIT_TRIM.
         if (gk_wc == (gk_wtot + T_DAL_I - 6'd2 - EXIT_TRIM[5:0])) begin
           busy_buf_n = 1'b0;
-          rp_hold_n  = (EXIT_TRIM != 0);
+          rp_hold_n  = (EXIT_TRIM != 0) || (SPLIT_ACT_WAIT != 0);
           state_n    = IDLE;
         end
         gk_wc_n = gk_wc + 6'd1;
@@ -1469,12 +1553,10 @@ module sdram
       gk_wtot_n = mwa[5:0];
       // ADQM: fewer than two touched halves are padded to two slots with a fully masked write, so the auto-precharge
       // closes the row and meets tRAS.
-      gk_padded_n = 1'b0;
       if (ADQM && (mwa < 2)) begin
         gk_wmap_n[1] = (mwa == 1) ? {gk_wmap_n[0][3:1], ~gk_wmap_n[0][0]} : 4'b0001;
         if (mwa == 0) gk_wmap_n[0] = 4'b0000;
         gk_wtot_n   = 6'd2;
-        gk_padded_n = 1'b1;
       end else if (!ADQM && (mwa == 0)) begin
         // ADQM = 0 with no byte enabled: read entry 0's low half and write it back unchanged with auto-precharge
         // so the open row closes before the next ACT or AUTO REFRESH.
@@ -1539,12 +1621,11 @@ module sdram
       rc_acc_d_n     = 1'b0;
       rc_sz3_buf_n   = 1'b0;
       gk_map_d_n     = 1'b0;
-      gk_padded_n    = 1'b0;
       rp_hold_n      = 1'b0;
-`ifdef VERILATOR
+      // synthesis translate_off
       rc_next_chk_n  = 15'd0;
       rc_chip_chk_n  = 1'b0;
-`endif
+      // synthesis translate_on
       init_chip_n = 1'b0;
       pnd_valid_n = 1'b0;
       pnd_go_n    = 1'b0;
@@ -1554,9 +1635,9 @@ module sdram
       pnd_large_n = 1'b0;
       pnd_burst_n = 4'd0;
       pnd_age_n   = 5'd0;
-`ifdef VERILATOR
+      // synthesis translate_off
       pb_burst_chk_n = 4'd0;
-`endif
+      // synthesis translate_on
 
       ready_pulse_n = 4'b0000;
       rr_ptr_n      = 2'd0;
@@ -1598,7 +1679,6 @@ module sdram
     for (ri = 0; ri < GATHER_MAX; ri = ri + 1) gk_col[ri] <= gk_col_n[ri];
     for (ri = 0; ri < GATHER_MAX; ri = ri + 1) gk_din[ri] <= gk_din_n[ri];
     gk_map_d <= gk_map_d_n;
-    gk_padded <= gk_padded_n;
     rp_hold <= rp_hold_n;
     for (ri = 0; ri < GATHER_MAX; ri = ri + 1) gk_old[ri] <= gk_old_n[ri];
     gk_rc <= gk_rc_n;
@@ -1649,7 +1729,7 @@ module sdram
     wr_second <= wr_second_n;
     wr_seg_h <= wr_seg_h_n;
     wr_split <= wr_split_n;
-`ifdef VERILATOR
+    // synthesis translate_off
     for (ri = 0; ri < 2*GATHER_MAX; ri = ri + 1) gk_rmap_chk[ri] <= gk_rmap_chk_n[ri];
     gk_rtot_chk <= gk_rtot_chk_n;
     for (ri = 0; ri < 2*GATHER_MAX; ri = ri + 1) gk_wmap_chk[ri] <= gk_wmap_chk_n[ri];
@@ -1657,7 +1737,7 @@ module sdram
     pb_burst_chk <= pb_burst_chk_n;
     rc_chip_chk <= rc_chip_chk_n;
     rc_next_chk <= rc_next_chk_n;
-`endif
+    // synthesis translate_on
   end
   /* verilator lint_on PROCASSINIT */
 
@@ -1723,7 +1803,7 @@ module sdram
 `endif
 
   // The output pins. With OUT_DDIO each pin has its own altddio_out cell with equal halves, and each DQ output enable
-  // one fabric register outside the cell. Do not change that form: docs/dev/build.md, "SDRAM I/O registers".
+  // one fabric register outside the cell. Do not change that form (Quartus 17.0.2 fitter constraint).
   // tools/check/check_sdram_pins.py checks it in every fit.
   assign SDRAM_CKE = 1'b1;
   generate if (OUT_DDIO) begin : g_out_ddio
@@ -1838,7 +1918,7 @@ module sdram
   localparam [14:0] RST_LFSR_END = rst_lfsr_after(RST_TERM);
   generate
     if (RST_TERM >= 32767) begin : gen_rst_check
-      initial $error("sdram: RST_TERM=%0d needs more than the reset LFSR's 32767 states", RST_TERM);
+      sdram_reset_term_exceeds_lfsr_period rst_check ();
     end
   endgenerate
   reg  [RST_W-1:0] rst_lfsr;
@@ -1865,8 +1945,8 @@ module sdram
   end
   /* verilator lint_on WIDTHEXPAND */
 
-`ifdef VERILATOR
-  // docs/dev/timing.md S2-a and S2-b: the registers equal the accept-time form except in the cycle after the accept,
+  // synthesis translate_off
+  // Registered row-wrap/gather maps equal the accept-time form except in the cycle after the accept,
   // and nothing reads them then.
   always @(posedge clk) begin : gk_contract2
     integer ci;
@@ -1900,6 +1980,8 @@ module sdram
       $fatal(1, "sdram: reserved take's read length %0d halves differs from the port's live burst count %0d",
              rd_total_halfs, pb_burst_chk);
   end
-`endif
+  // synthesis translate_on
 
 endmodule
+
+`default_nettype wire

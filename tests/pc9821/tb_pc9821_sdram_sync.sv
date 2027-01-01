@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SDRAM_SYNC: the SDRAM backend - split_sdram_backend over sdram_sync_bridge, the controller on clk_sys at FREQ = clk_sys, the only build since the split-clock configuration was removed - keeps its requester-side contract at EVERY preset clock, 90 MHz (base, the shipping build), 95 MHz (the fastest CL2 clock), 100 MHz (mediumoc), 120 MHz (heavyoc, at the SDRAM part's limit) and 50 MHz (the clock the other bridge benches run), each driven by the SAME requester program against sdram_chip_model at the deployed module settings (ADQM=1, FAST_GRADE=0, GATHER_K=4) with its protocol checks and the -7 grade's AC checks (AS4C32M16SB datasheet Rev 1.4 Table 16) on and the AUTO REFRESH gap held to tREFI = 64 ms / 8192: every ready is one clk_sys cycle and answers a presented request, every read answers exactly one resp_valid per dword on the port that asked and nowhere else, a write answers none, every word read back is the word written (single dwords, 4-dword line fills, byte-masked stores, 8/10-dword bursts), every port's dout is read only in its own resp_valid cycle (its readers sample it nowhere else, so the bridge keeps no hold), and all four ports are served while they contend. The single-dword read/write round trip, the 4-dword line fill, the posted-store and line-fill stream rates and the byte-store cost are MEASURED at each clock in clk_sys cycles and ns and REPORTED, not asserted. Every MODE REGISTER SET the controller issues programs the CAS latency the hardware requires - CL2 below 100 MHz (90, 95, 50), CL3 at 100 MHz and up (100, 120), the cutover two DE10-Nano boards set on 2026-10-13 - and the device model returns read data at that latency, so a controller reading at the CL2 edge at 100 MHz also fails the data checks. FAIL-FIRST: with CL2 kept at 100 MHz (the old FREQ <= 100 MHz rule) the 100 MHz harness fails its MRS and read-data checks.
+// TB_PC9821_SDRAM_SYNC: the SDRAM backend - split_sdram_backend over sdram_sync_bridge, with the controller clocked on clk_sys at FREQ = clk_sys - keeps its requester-side contract at EVERY preset clock, 90 MHz (base, the shipping build), 95 MHz (the fastest CL2 clock), 100 MHz (mediumoc), 120 MHz (heavyoc, at the SDRAM part's limit) and 50 MHz (the clock the other bridge benches run), each driven by the SAME requester program against sdram_chip_model at the deployed module settings (ADQM=1, FAST_GRADE=0, GATHER_K=4) with its protocol checks and the -7 grade's AC checks (AS4C32M16SB datasheet Rev 1.4 Table 16) on and the AUTO REFRESH gap held to tREFI = 64 ms / 8192: every ready is one clk_sys cycle and answers a presented request, every read answers exactly one resp_valid per dword on the port that asked and nowhere else, a write answers none, every word read back is the word written (single dwords, 4-dword line fills, byte-masked stores, 8/10-dword bursts), every port's dout is read only in its own resp_valid cycle (its readers sample it nowhere else, so the bridge keeps no hold), and all four ports are served while they contend. The single-dword read/write round trip, the 4-dword line fill, the posted-store and line-fill stream rates and the byte-store cost are MEASURED at each clock in clk_sys cycles and ns and REPORTED, not asserted. Every MODE REGISTER SET the controller issues programs the CAS latency the hardware requires - CL2 below 100 MHz (90, 95, 50), CL3 at 100 MHz and up (100, 120), matching hardware measurements on DE10-Nano boards - and the device model returns read data at that latency, so a controller reading at the CL2 edge at 100 MHz also fails the data checks. FAIL-FIRST: with CL2 kept at 100 MHz (the old FREQ <= 100 MHz rule) the 100 MHz harness fails its MRS and read-data checks.
 
 `default_nettype none
 
@@ -36,23 +36,20 @@ module tb_pc9821_sdram_sync_harness #(
   wire  [1:0] SDRAM_BA, SDRAM_DQM;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
-  split_sdram_backend #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)
   ) backend (
-      .clk(clk), .reset(reset), .refresh_allowed(1'b1),
+      .clk(clk), .reset(reset), .warm_reset(1'b0), .refresh_allowed(1'b1),
       .sdram_size(2'd2), .busy(busy),
-      .mem0_valid(valid[0]), .mem0_ready(ready[0]), .mem0_write(wr[0]), .mem0_addr(addr[0]),
+      .mem0_valid(valid[0]), .mem0_ready(ready[0]), .mem0_write(wr[0]), .mem0_addr(addr[0][26:0]),
       .mem0_din(din[0]), .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
-      .mem0_dout(dout[0]), .mem0_resp_valid(resp[0]), .mem0_be(be[0]), .mem0_burstcount(burst[0]),
-      .mem1_valid(valid[1]), .mem1_ready(ready[1]), .mem1_write(wr[1]), .mem1_addr(addr[1]),
-      .mem1_din(din[1]), .mem1_dout(dout[1]), .mem1_resp_valid(resp[1]), .mem1_be(be[1]),
-      .mem1_burstcount(burst[1]),
-      .mem2_valid(valid[2]), .mem2_ready(ready[2]), .mem2_write(wr[2]), .mem2_addr(addr[2]),
+      .mem0_dout(dout[0]), .mem0_resp_valid(resp[0]), .mem0_be(be[0]), .mem0_burst(burst[0][3:0]),
+      .mem1_valid(valid[1]), .mem1_ready(ready[1]), .mem1_addr(addr[1][26:0]),
+      .mem1_dout(dout[1]), .mem1_resp_valid(resp[1]), .mem1_burst(burst[1][3:0]),
+      .mem2_valid(valid[2]), .mem2_ready(ready[2]), .mem2_write(wr[2]), .mem2_addr(addr[2][26:0]),
       .mem2_din(din[2]), .mem2_dout(dout[2]), .mem2_resp_valid(resp[2]), .mem2_be(be[2]),
-      .mem2_burstcount(burst[2]),
-      .mem3_valid(valid[3]), .mem3_ready(ready[3]), .mem3_write(wr[3]), .mem3_addr(addr[3]),
-      .mem3_din(din[3]), .mem3_dout(dout[3]), .mem3_resp_valid(resp[3]), .mem3_be(be[3]),
-      .mem3_burstcount(burst[3]),
+      .mem3_valid(valid[3]), .mem3_ready(ready[3]), .mem3_addr(addr[3][26:0]),
+      .mem3_dout(dout[3]), .mem3_resp_valid(resp[3]), .mem3_burst(burst[3][3:0]),
       .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_ba(SDRAM_BA), .sdram_dqm(SDRAM_DQM),
       .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS), .sdram_cke(CKE)
   );
@@ -191,10 +188,7 @@ module tb_pc9821_sdram_sync_harness #(
     reg [31:0] base;
     seed = 32'h1357_9BDF ^ (p * 32'h0101_0101);
     base = 32'h0040_0000 + p * 32'h0008_0000;
-    for (int i = 0; i < 64; i++) begin
-      seed = lfsr(seed);
-      request(p, 1'b1, base + 4*i, seed, 4'hF, 1, tr, tf, tl);
-    end
+    for (int i = 0; i < 64; i++) seed = lfsr(seed);
     for (int k = 0; k < nops; k++) begin
       reg [31:0] off;
       seed = lfsr(seed);
@@ -256,6 +250,17 @@ module tb_pc9821_sdram_sync_harness #(
     bstream_cycles = cyc - t0;
     for (int i = 0; i < N_BSTREAM / 4; i++)
       request(0, 1'b0, 32'h0030_0000 + 4*i, 0, 4'hF, 1, tr, tf, tl);
+
+    // Pre-fill all four port windows through port 0 before starting concurrent contention (ports 1 and 3 are RO).
+    for (int p = 0; p < 4; p++) begin
+      reg [31:0] pseed, pbase;
+      pseed = 32'h1357_9BDF ^ (p * 32'h0101_0101);
+      pbase = 32'h0040_0000 + p * 32'h0008_0000;
+      for (int i = 0; i < 64; i++) begin
+        pseed = lfsr(pseed);
+        request(0, 1'b1, pbase + 4*i, pseed, 4'hF, 1, tr, tf, tl);
+      end
+    end
 
     fork
       port_program(0, 120);

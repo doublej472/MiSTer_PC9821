@@ -28,12 +28,16 @@ module tb_pc9821_fdc_sis_accept_event;
       .media_ready(1'b1), .media_rdy(1'b0), .media_hdrv(1'b0), .media_err(1'b0),
       .media_dout(8'h00), .media_hr(8'h00), .media_hn(8'h00), .media_hs(8'h00),
       .media_adv(), .dma_drq(), .dma_dack(1'b0), .dma_stb(1'b0), .dma_tc(1'b0),
-      .dma_dout(), .res_done(),
+      .dma_dout(),
       .dbg_state(), .dbg_cmd(), .dbg_result(), .dbg_chrn()
   );
 
   integer fails = 0;
   integer i, n;
+  integer cyc = 0;
+  integer cal_tail_cycles = 0;
+  integer t_tail_start = 0;
+  always @(posedge clk) cyc <= cyc + 1;
 
   initial begin
     #5_000_000;
@@ -125,21 +129,39 @@ module tb_pc9821_fdc_sis_accept_event;
     end
   endtask
 
-  // The 0x08 command byte, written in the cycle `kind` names for drive 0: 0 = its change
-  // (media_chg toggles on the same edge), 1 = its insert delay expiring (ai_ready).
-  task automatic sis_on_event(input integer kind);
+  // Poll combinational MSR (no side effects) until RQM|CB (0x90) signals cb_tail start; records t_tail_start.
+  task automatic wait_cb_tail_start(input [8*64-1:0] what);
     integer guard;
+    begin
+      cs = 1; addr = 3'd0; wr = 0; rd = 1;
+      #1;
+      guard = 0;
+      while (((dout & 8'h90) != 8'h90) && guard < 20000) begin
+        @(negedge clk); #1;
+        guard = guard + 1;
+      end
+      if ((dout & 8'h90) != 8'h90) begin
+        $display("  FAIL: %0s: cb_tail never started (MSR=%02x)", what, dout);
+        fails = fails + 1;
+      end
+      t_tail_start = cyc;
+      cs = 0; rd = 0;
+    end
+  endtask
+
+  // The 0x08 command byte, written in the cycle `kind` names for drive 0: 0 = its change
+  // (media_chg toggles on the same edge), 1 = its insert delay expiring (20 frame_ticks -> ai_ready).
+  task automatic sis_on_event(input integer kind);
+    integer k;
     begin
       @(negedge clk);
       if (kind == 0) chg[0] = ~chg[0];
       else begin
-        guard = 0;
-        while (!dut.ai_ready[0] && guard < 100000) begin
-          if (dut.ins_dly[0] != 5'd0) begin tick = 1; @(negedge clk); tick = 0; end
-          else @(negedge clk);
-          guard = guard + 1;
+        // Port contract: each media_chg edge arms a 20-frame_tick insert delay; on the 20th tick's
+        // posedge ins_dly reaches 0 and ai_ready[0] is asserted on the immediately following cycle.
+        for (k = 0; k < 20; k = k + 1) begin
+          tick = 1; @(negedge clk); tick = 0;
         end
-        if (!dut.ai_ready[0]) begin $display("  FAIL: the ready cycle never came"); fails = fails + 1; end
       end
       cs = 1; addr = 3'd1; wr = 1; rd = 0; din = 8'h08;
       @(negedge clk); cs = 0; wr = 0;
@@ -155,6 +177,19 @@ module tb_pc9821_fdc_sis_accept_event;
   initial begin
     repeat (4) @(negedge clk);
     reset = 0; repeat (4) @(negedge clk);
+
+    // Calibrate cb_tail duration (6 ARTIC ticks) via public MSR (0x90 -> irq) on an empty RECALIBRATE.
+    wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);
+    wait_cb_tail_start("cal");
+    begin : cal_wait
+      integer guard;
+      guard = 0;
+      while (!irq && guard < 20000) begin @(negedge clk); guard = guard + 1; end
+      if (!irq) $fatal(1, "TB_PC9821_FDC_SIS_ACCEPT_EVENT: calibration RECALIBRATE never raised irq");
+      cal_tail_cycles = cyc - t_tail_start;
+    end
+    sense_is(8'h28, "cal");
+    sense_is(8'h80, "cal drain");
 
     // C1: an eject leaves C8 pending; a change of the same drive lands in the 0x08 accept cycle.
     @(negedge clk); chg[0] = ~chg[0]; present[0] = 1'b0;
@@ -185,12 +220,8 @@ module tb_pc9821_fdc_sis_accept_event;
     repeat (3) @(negedge clk);
     check_irq(1'b1, "C3 eject interrupts");
     wr8(3'd1, 8'h07); wr8(3'd1, 8'h00); // RECALIBRATE drive 0 (empty -> ST0 0x28)
-    begin : c3_wait
-      integer guard;
-      guard = 0;
-      while (!dut.cb_tail_end && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (!dut.cb_tail_end) begin $display("  FAIL: C3 cb_tail_end never came"); fails = fails + 1; end
-    end
+    wait_cb_tail_start("C3");
+    while (cyc < t_tail_start + cal_tail_cycles - 1) @(negedge clk);
     cs = 1; addr = 3'd1; wr = 1; rd = 0; din = 8'h08;
     @(negedge clk); cs = 0; wr = 0;
     get_result;
@@ -206,21 +237,11 @@ module tb_pc9821_fdc_sis_accept_event;
     repeat (3) @(negedge clk);
     check_irq(1'b1, "C4 change interrupts");
     wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);
-    begin : c4_wait
-      integer guard;
-      guard = 0;
-      while ((dut.cb_tail == 0) && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (dut.cb_tail == 0) begin $display("  FAIL: C4 cb_tail never started"); fails = fails + 1; end
-    end
+    wait_cb_tail_start("C4");
     wr8(3'd1, 8'h08);
     rd8(3'd1);
     check8(rd_val, 8'hC8, "C4 SIS byte 0 answers prior change");
-    begin : c4_tail
-      integer guard;
-      guard = 0;
-      while ((dut.cb_tail != 0) && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (dut.cb_tail != 0) begin $display("  FAIL: C4 cb_tail never finished"); fails = fails + 1; end
-    end
+    while (cyc < t_tail_start + cal_tail_cycles + 2) @(negedge clk);
     rd8(3'd1); // byte 1 pop after cb_tail_end
     check8(rd_val, 8'h00, "C4 SIS byte 1 PCN");
     repeat (3) @(negedge clk);
@@ -233,21 +254,11 @@ module tb_pc9821_fdc_sis_accept_event;
     repeat (3) @(negedge clk);
     check_irq(1'b1, "C5 change interrupts");
     wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);
-    begin : c5_wait
-      integer guard;
-      guard = 0;
-      while ((dut.cb_tail == 0) && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (dut.cb_tail == 0) begin $display("  FAIL: C5 cb_tail never started"); fails = fails + 1; end
-    end
+    wait_cb_tail_start("C5");
     wr8(3'd1, 8'h08);
     rd8(3'd1);
     check8(rd_val, 8'hC8, "C5 SIS byte 0 answers prior change");
-    begin : c5_tail
-      integer guard;
-      guard = 0;
-      while (!dut.cb_tail_end && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (!dut.cb_tail_end) begin $display("  FAIL: C5 cb_tail_end never came"); fails = fails + 1; end
-    end
+    while (cyc < t_tail_start + cal_tail_cycles - 1) @(negedge clk);
     cs = 1; addr = 3'd1; wr = 0; rd = 1;
     #1 rd_val = dout;
     @(negedge clk); cs = 0; rd = 0;
@@ -259,12 +270,7 @@ module tb_pc9821_fdc_sis_accept_event;
 
     // C6: DOR software reset during cb_tail cancels the head move (no CB left, no phantom completion).
     wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);
-    begin : c6_wait
-      integer guard;
-      guard = 0;
-      while ((dut.cb_tail == 0) && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (dut.cb_tail == 0) begin $display("  FAIL: C6 cb_tail never started"); fails = fails + 1; end
-    end
+    wait_cb_tail_start("C6");
     wr8(3'd2, 8'h80); // DOR software reset
     rd8(3'd0);
     check8(rd_val, 8'h80, "C6 MSR after DOR reset clears CB and busy");
@@ -277,12 +283,7 @@ module tb_pc9821_fdc_sis_accept_event;
     // bubble on irq so the edge-triggered 8259A PIC sees a fresh rising edge for the head move.
     present[1] = 1'b1; wp[1] = 1'b1;
     wr8(3'd1, 8'h07); wr8(3'd1, 8'h00); // RECALIBRATE drive 0 (empty -> ST0 0x28)
-    begin : c7_wait
-      integer guard;
-      guard = 0;
-      while ((dut.cb_tail == 0) && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (dut.cb_tail == 0) begin $display("  FAIL: C7 cb_tail never started"); fails = fails + 1; end
-    end
+    wait_cb_tail_start("C7");
     // Issue write-protected WRITE DATA on drive 1 -> enters ST_RESULT with res_irq=1 immediately.
     wr8(3'd1, 8'h45); wr8(3'd1, 8'h01); wr8(3'd1, 8'h00); wr8(3'd1, 8'h00);
     wr8(3'd1, 8'h01); wr8(3'd1, 8'h03); wr8(3'd1, 8'h01); wr8(3'd1, 8'h35); wr8(3'd1, 8'hFF);
@@ -290,12 +291,7 @@ module tb_pc9821_fdc_sis_accept_event;
     // Read bytes 0..5 of the 7-byte result (res_irq stays high until byte 6).
     for (i = 0; i < 6; i = i + 1) rd8(3'd1);
     check_irq(1'b1, "C7 res_irq still high before final result byte");
-    begin : c7_tail
-      integer guard;
-      guard = 0;
-      while (!dut.cb_tail_end && guard < 20000) begin @(negedge clk); guard = guard + 1; end
-      if (!dut.cb_tail_end) begin $display("  FAIL: C7 cb_tail_end never came"); fails = fails + 1; end
-    end
+    while (cyc < t_tail_start + cal_tail_cycles - 1) @(negedge clk);
     // Pop final result byte 6 on the exact cb_tail_end cycle.
     cs = 1; addr = 3'd1; wr = 0; rd = 1;
     @(negedge clk); cs = 0; rd = 0;

@@ -43,9 +43,9 @@ module tb_pc9821_sdram_adqm;
   sdram #(
       .SYS_CLOCK_HZ(FREQ),
       .ADQM(1'b1),
-      .FAST_GRADE(1'b1)
+      .FAST_GRADE(1'b0)
   ) dut (
-      .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
+      .clk(clk), .resetn(resetn), .warm_reset(1'b0), .nce(1'b0), .refresh_allowed(1'b1),
       .busy(busy), .sdram_size(sdram_size),
       .valid0(valid0), .ready0(ready0), .wr0(wr0), .addr0(addr0), .din0(din0),
       .din0_hi(32'd0),
@@ -62,7 +62,7 @@ module tb_pc9821_sdram_adqm;
       .SDRAM_CKE(CKE)
   );
 
-  sdram_chip_model #(.CAS(CAS), .T_RP(T_RP), .T_WR(T_WR), .FREQ_HZ(FREQ), .GRADE(6)) chip (
+  sdram_chip_model #(.CAS(CAS), .T_RP(T_RP), .T_WR(T_WR), .FREQ_HZ(FREQ), .GRADE(7)) chip (
       .clk(clk), .DQ(DQ), .A(SA), .BA(SBA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );
@@ -70,9 +70,9 @@ module tb_pc9821_sdram_adqm;
   sdram #(
       .SYS_CLOCK_HZ(FREQ),
       .ADQM(1'b0),
-      .FAST_GRADE(1'b1)
+      .FAST_GRADE(1'b0)
   ) dut_r (
-      .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
+      .clk(clk), .resetn(resetn), .warm_reset(1'b0), .nce(1'b0), .refresh_allowed(1'b1),
       .busy(busy_r), .sdram_size(sdram_size),
       .valid0(valid0_r), .ready0(ready0_r), .wr0(wr0_r), .addr0(addr0_r), .din0(din0_r),
       .din0_hi(32'd0),
@@ -89,7 +89,7 @@ module tb_pc9821_sdram_adqm;
       .SDRAM_CKE(CKE_r)
   );
 
-  sdram_chip_model #(.CAS(CAS), .T_RP(T_RP), .T_WR(T_WR), .FREQ_HZ(FREQ), .GRADE(6)) chip_r (
+  sdram_chip_model #(.CAS(CAS), .T_RP(T_RP), .T_WR(T_WR), .FREQ_HZ(FREQ), .GRADE(7)) chip_r (
       .clk(clk), .DQ(DQ_r), .A(SA_r), .BA(SBA_r),
       .nRAS(nRAS_r), .nCAS(nCAS_r), .nWE(nWE_r), .nCS(nCS_r)
   );

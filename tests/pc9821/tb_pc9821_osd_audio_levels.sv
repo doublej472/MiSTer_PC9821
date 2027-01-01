@@ -11,34 +11,25 @@ module tb_pc9821_osd_audio_levels;
   reg  [2:0] sel86 = 3'd0;
   reg  [2:0] selbp = 3'd0;
   reg  [2:0] selcd = 3'd0;
+  wire [127:0] status = {49'd0, selbp, sel86, 6'd0, selcd, 64'd0};
   wire [4:0] c86_on, cbp_on, ccd_on;
   wire [4:0] c86_off, cbp_off, ccd_off;
 
+  /* verilator lint_off PINCONNECTEMPTY */
   pc9821_osd #(.CD_AUDIO_EN(1'b1)) dut_on (
-    .osd_ram_size    (3'd0),
-    .osd_gdc_clock   (1'b0),
-    .osd_snd86_level (sel86),
-    .osd_beep_level  (selbp),
-    .osd_cd_volume   (selcd),
-    .ram_size_code   (),
-    .gdc_clock_5m    (),
+    .status          (status),
     .snd86_level_code(c86_on),
     .beep_level_code (cbp_on),
-    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (ccd_on)
+    .cd_volume_code  (ccd_on)
   );
 
   pc9821_osd #(.CD_AUDIO_EN(1'b0)) dut_off (
-    .osd_ram_size    (3'd0),
-    .osd_gdc_clock   (1'b0),
-    .osd_snd86_level (sel86),
-    .osd_beep_level  (selbp),
-    .osd_cd_volume   (selcd),
-    .ram_size_code   (),
-    .gdc_clock_5m    (),
+    .status          (status),
     .snd86_level_code(c86_off),
     .beep_level_code (cbp_off),
-    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (ccd_off)
+    .cd_volume_code  (ccd_off)
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   integer errors = 0;
 

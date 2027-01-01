@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The OSD's option strings and the RTL that decodes them are one contract, stated twice.
 
-z486_mister.sv's CONF_STR, pc9821_osd.sv's position -> code map and pc9821_system.sv's code -> bytes
+z486_mister.sv's CONF_STR, pc9821_osd.sv's position -> code map and pc9821_ram_cfg.sv's code -> bytes
 table are parsed and compared; every expected value is read from the RTL, so a change to one fails
 until the others move with it. Checks:
 
@@ -44,9 +44,10 @@ ROOT = Path(__file__).resolve().parents[2]
 TOP = ROOT / "z486_mister.sv"
 OSD = ROOT / "src/pc9821/core/pc9821_osd.sv"
 SYSTEM = ROOT / "src/pc9821/core/pc9821_system.sv"
+RAM_CFG = ROOT / "src/pc9821/core/pc9821_ram_cfg.sv"
 CRTC = ROOT / "src/pc9821/core/pc9821_text_mem.sv"
 THROTTLE = ROOT / "src/pc9821/core/pc9821_cpu_throttle.sv"
-IOBUS = ROOT / "src/pc9821/core/pc9821_iobus.sv"
+IOBUS = ROOT / "src/pc9821/core/pc9821_iobus_store.sv"
 
 RTL_DIRS = (ROOT / "src", ROOT / "sys")
 
@@ -96,6 +97,12 @@ FIELD_DEFAULT: dict[str, tuple[str, str]] = {
         "the first MiSTer controller drives the PC-98 joypad (D-pad and Button 1/2), matching the "
         "hardware before controller presets existed; Keypad, Arrows, Mouse and Remapped remap it "
         "for controller-only play or loaded .kmp remappings",
+    ),
+    "O[115:114]": (
+        "Normal",
+        "synthetic mouse cursor speed in Controller=Mouse mode: position 0 matches the core's "
+        "default normal step (3 px digital, 1x analog) so a config-less card keeps the existing "
+        "Mouse preset speed; Slow (1) and Fast (2) match the .kmp web configurator's mouse_speed",
     ),
     "O[23:22]": (
         "Original",
@@ -260,12 +267,12 @@ def cd_volume_label_code(label: str) -> int | None:
 
 
 DIP_PAGE = 1
-DIP_PORTS = ("osd_gdc_clock", "osd_text_lines", "osd_msw_keep",
-             "osd_floppy_mode", "cfg_fdd_mode")
+DIP_PORTS = ("gdc_clock_5m", "text_lines_20", "msw_keep",
+             "floppy_mode", "boot_order_sel")
 
 AUDIO_PAGE = 2
 AUDIO_PAGE_TITLE = "Audio"
-AUDIO_PORTS = ("osd_snd86_level", "osd_beep_level", "osd_cd_volume", "osd_mt32_level")
+AUDIO_PORTS = ("snd86_level_code", "beep_level_code", "cd_volume_code", "mt32_level_code")
 AUDIO_ORDER = ["O[84]", "O[98:97]", "O[75:73]", "O[78:76]", "O[66:64]?", "O[85]", "O[88:86]", "O[89]", "O[91:90]", "O[94:92]", "O[96:95]"]
 # Output level position k selects pc9821_audio_volume's product slice k bits higher: 2^-k, -6.02k dB.
 OUT_LEVEL_FIELD = "O[98:97]"
@@ -309,7 +316,7 @@ def strip_comments(text: str) -> str:
 ENTRY = re.compile(r'"([^"]*)"')
 BRACKETED = re.compile(r"^([A-Za-z])\[(\d+)(?::(\d+))?\]$")
 DIGITS = re.compile(r"^([A-Za-z])(\d+)$")
-BARE = re.compile(r"^([A-Za-z])$")
+BARE = re.compile(r"^([A-Za-z]|j[np])$")
 
 PAGE_PREFIX = re.compile(r"^P(\d+)")
 MASK_PREFIX = re.compile(r"^(?:[HhDd][0-9A-Za-z])+(?=[A-Za-z])")
@@ -492,6 +499,118 @@ def status_reads(text: str) -> list[tuple[set[int], str, str | None]]:
     return out
 
 
+def osd_status_reads(osd_code: str) -> list[tuple[set[int], str, str | None]]:
+    """Every `status[...]` decode in pc9821_osd.sv mapped to the output port it drives."""
+    out: list[tuple[set[int], str, str | None]] = []
+    for m in re.finditer(r"\bassign\s+([A-Za-z_]\w*)\s*=\s*([^;]+);", osd_code):
+        port, rhs = m.group(1), m.group(2)
+        for sm in re.finditer(r"status\[(\d+)(?:\s*:\s*(\d+))?\]", rhs):
+            hi = int(sm.group(1))
+            lo = int(sm.group(2)) if sm.group(2) else hi
+            out.append((set(range(min(hi, lo), max(hi, lo) + 1)),
+                        f"assign {port} = {rhs.strip()}", port))
+    for m in re.finditer(r"\bcase\s*\(\s*status\[(\d+)(?:\s*:\s*(\d+))?\]\s*\)(.*?)\bendcase\b",
+                         osd_code, re.S):
+        hi = int(m.group(1))
+        lo = int(m.group(2)) if m.group(2) else hi
+        lhs = re.search(r":\s*([A-Za-z_]\w*)\s*=", m.group(3))
+        port = lhs.group(1) if lhs else None
+        out.append((set(range(min(hi, lo), max(hi, lo) + 1)),
+                    f"case (status[{hi}:{lo}])" if m.group(2) else f"case (status[{hi}])",
+                    port))
+    return out
+
+
+def osd_instance_wiring(top_code: str) -> tuple[bool, dict[str, str], tuple[int, int] | None]:
+    """Parse pc9821_osd's instance in z486_mister.sv: (has_status_conn, {port: expr}, span)."""
+    m = re.search(r"\bpc9821_osd\b(?:\s*#\s*\([^;]*?\))?\s+[A-Za-z_]\w*\s*\(", top_code, re.S)
+    if not m:
+        return False, {}, None
+    open_p = m.end() - 1
+    close_p = match_paren(top_code, open_p)
+    body = top_code[open_p + 1:close_p]
+    wiring: dict[str, str] = {}
+    i = 0
+    while i < len(body):
+        pm = re.search(r"\.\s*([A-Za-z_]\w*)\s*\(", body[i:])
+        if not pm:
+            break
+        port = pm.group(1)
+        po = i + pm.end() - 1
+        pc = match_paren(body, po)
+        wiring[port] = body[po + 1:pc].strip()
+        i = pc + 1
+    has_status = wiring.get("status") == "status"
+    return has_status, wiring, (m.start(), close_p + 1)
+
+
+def top_net_uses(top_code: str, osd_span: tuple[int, int] | None, net: str) -> tuple[bool, list[tuple[str, str]]]:
+    """Whether `net` is read in z486_mister.sv outside u_osd and wire decls, plus [(mod, port)] bindings."""
+    without_osd = (top_code[:osd_span[0]] + " " * (osd_span[1] - osd_span[0]) + top_code[osd_span[1]:]
+                   if osd_span else top_code)
+    # Strip plain `wire [..] net;` / `wire [..] a, net, b;` declarations (no `=`).
+    no_decls = re.sub(r"\bwire\b[^;=]*;", "", without_osd)
+    used = re.search(r"(?<![.\w])" + re.escape(net) + r"(?!\w)", no_decls) is not None
+    # Collect submodule port connections `.child_port( ... net ... )` with enclosing module name.
+    bindings: list[tuple[str, str]] = []
+    reserved = {"module", "if", "else", "case", "for", "while", "always", "assign",
+                "function", "task", "generate", "begin", "pc9821_osd", "input", "output",
+                "inout", "wire", "reg", "logic", "localparam", "parameter"}
+    for m in re.finditer(r"\b([A-Za-z_]\w*)\b", without_osd):
+        mod = m.group(1)
+        if mod in reserved:
+            continue
+        k = m.end()
+        while k < len(without_osd) and without_osd[k] in " \t\r\n":
+            k += 1
+        if k < len(without_osd) and without_osd[k] == "#":
+            k += 1
+            while k < len(without_osd) and without_osd[k] in " \t\r\n":
+                k += 1
+            if k >= len(without_osd) or without_osd[k] != "(":
+                continue
+            k = match_paren(without_osd, k) + 1
+            while k < len(without_osd) and without_osd[k] in " \t\r\n":
+                k += 1
+        im = re.match(r"([A-Za-z_]\w*)\s*\(", without_osd[k:])
+        if not im or im.group(1) in reserved:
+            continue
+        open_p = k + im.end() - 1
+        close_p = match_paren(without_osd, open_p)
+        body = without_osd[open_p + 1:close_p]
+        if "." not in body or net not in body:
+            continue
+        j = 0
+        while j < len(body):
+            pm = re.search(r"\.\s*([A-Za-z_]\w*)\s*\(", body[j:])
+            if not pm:
+                break
+            cport = pm.group(1)
+            po = j + pm.end() - 1
+            pc = match_paren(body, po)
+            expr = body[po + 1:pc]
+            if re.search(r"(?<![.\w])" + re.escape(net) + r"(?!\w)", expr):
+                bindings.append((mod, cport))
+            j = pc + 1
+    return used, bindings
+
+
+def module_reads_port(mod: str, port: str, sources: list[tuple[str, str]]) -> bool | None:
+    """True if `mod` declares `port` and reads it in its body, False if it ignores it, None if mod not found."""
+    decl_pat = re.compile(r"\b" + re.escape(port) + r"\b")
+    use_pat = re.compile(r"(?<![.\w])" + re.escape(port) + r"(?!\w)")
+    for _path, text in sources:
+        if mod not in text:
+            continue
+        for name, ports, body in module_bodies(strip_comments(text)):
+            if name != mod:
+                continue
+            if not decl_pat.search(ports):
+                continue
+            return use_pat.search(body) is not None
+    return None
+
+
 
 def match_paren(text: str, open_paren: int) -> int:
     """The index of the `)` that closes the `(` at open_paren, or len(text)."""
@@ -555,19 +674,24 @@ def port_consumers(port: str, sources: list[tuple[str, str]]) -> list[str]:
 
 
 
-def check(top_text: str, osd_text: str, system_text: str,
+def check(top_text: str, osd_text: str, ram_cfg_text: str,
           sources: list[tuple[str, str]], crtc_text: str = "",
           iobus_text: str = "") -> dict[str, str]:
     """Run every check against the three texts; return the PASS summary lines."""
     summary: dict[str, str] = {}
     top_code = strip_comments(top_text)
-    reads = status_reads(top_code)
+    osd_code = strip_comments(osd_text)
+    has_osd_status, osd_wiring, osd_span = osd_instance_wiring(top_code)
+    if not has_osd_status:
+        note("z486_mister.sv does not connect pc9821_osd's `.status(status)` port")
+    top_raw_reads = status_reads(top_code)
+    if top_raw_reads:
+        note(f"z486_mister.sv reads raw status[...] directly ({len(top_raw_reads)} slice(s)); "
+             "all status[] decoding must be centralized in pc9821_osd.sv")
+    reads = osd_status_reads(osd_code)
     read_bits: set[int] = set()
-    read_ports: dict[str, int] = {}
-    for bits, _prefix, port in reads:
+    for bits, _prefix, _port in reads:
         read_bits |= bits
-        if port:
-            read_ports[port] = read_ports.get(port, 0) + 1
 
     conf_text = conf_str_region(top_text)
     fields, unreadable, pages = conf_str_fields(conf_text)
@@ -593,19 +717,34 @@ def check(top_text: str, osd_text: str, system_text: str,
         missing = sorted(f.bits - read_bits)
         if missing:
             note(
-                f"{f.spec} ({f.label}) is declared in CONF_STR but the RTL reads "
+                f"{f.spec} ({f.label}) is declared in CONF_STR but pc9821_osd.sv reads "
                 f"nothing at status{missing}: the field is wired to nothing, so the "
                 "user can select an option that does nothing"
             )
-        for bits, prefix, port in reads:
-            if port is None or not (bits & f.bits):
+        for bits, prefix, osd_port in reads:
+            if osd_port is None or not (bits & f.bits):
                 continue
-            if read_ports.get(port, 0) and not port_consumers(port, sources):
+            net = osd_wiring.get(osd_port, "")
+            if not net:
                 note(
-                    f"{f.spec} ({f.label}) reaches only the `{port}` port connection "
-                    f"(`{prefix}`), and no module that declares `{port}` reads it: the "
-                    "option is wired to a port its module ignores"
+                    f"{f.spec} ({f.label}) decodes to pc9821_osd.`{osd_port}` (`{prefix}`), "
+                    f"but z486_mister.sv leaves `.{osd_port}` unconnected"
                 )
+                continue
+            used, bindings = top_net_uses(top_code, osd_span, net)
+            if not used:
+                note(
+                    f"{f.spec} ({f.label}) reaches pc9821_osd.`{osd_port}` -> `{net}`, "
+                    "which is never read in z486_mister.sv"
+                )
+                continue
+            for mod, cport in bindings:
+                r = module_reads_port(mod, cport, sources)
+                if r is False:
+                    note(
+                        f"{f.spec} ({f.label}) reaches `{mod}.{cport}` via `{net}`, "
+                        f"and `{mod}` never reads `{cport}` in its body"
+                    )
 
     for f in fields:
         for bit in sorted(f.bits & set(RETIRED_BITS)):
@@ -773,7 +912,7 @@ def check(top_text: str, osd_text: str, system_text: str,
         if len(fm_options) != 4:
             note(f"O[72:71] (Floppy mode) offers {len(fm_options)} options, want SETUP's four")
         if sorted(arms) != [0, 1, 2, 3]:
-            note("pc9821_iobus.sv has no complete `2'dN: fdmode_setup = 2'dM;` table "
+            note("pc9821_iobus_store.sv has no complete `2'dN: fdmode_setup = 2'dM;` table "
                  "(with a `default:`)")
         else:
             for pos, word in enumerate(fm_options):
@@ -783,7 +922,7 @@ def check(top_text: str, osd_text: str, system_text: str,
                          f"items {sorted(FLOPPY_MODE)}")
                 elif arms[pos] != want:
                     note(f'Floppy mode position {pos}: the CONF_STR list says "{word}" (SETUP '
-                         f"value {want}), but pc9821_iobus.sv maps that position to {arms[pos]}"
+                         f"value {want}), but pc9821_iobus_store.sv maps that position to {arms[pos]}"
                          " - the 0x861E bits the firmware reads")
             fm_summary = ", ".join(f"{w}->{arms[p]}" for p, w in enumerate(fm_options))
     summary["floppy"] = fm_summary
@@ -817,8 +956,18 @@ def check(top_text: str, osd_text: str, system_text: str,
     elif [o.strip().rstrip(";").strip() for o in ol] != OUT_LEVEL_OPTIONS:
         note(f"{OUT_LEVEL_FIELD} (Output level) offers {ol}, want {OUT_LEVEL_OPTIONS}: position k is "
              "the 2^-k step pc9821_audio_volume's out_level selects")
-    if not re.search(r"\.out_level\s*\(\s*status\[98:97\]\s*\)", top_code):
-        note(f"pc9821_audio_mix's out_level is not wired to status[98:97] ({OUT_LEVEL_FIELD})")
+    out_level_net = osd_wiring.get("out_level", "")
+    out_level_ok = (
+        re.search(r"\bassign\s+out_level\s*=\s*status\[98:97\]\s*;", osd_code) is not None
+        and bool(out_level_net)
+        and re.search(
+            r"\bpc9821_audio_mix\s+u_audio_mix\s*\((?:(?!\);).)*?\.out_level\s*\(\s*"
+            + re.escape(out_level_net) + r"\s*\)",
+            top_code, re.S,
+        ) is not None
+    )
+    if not out_level_ok:
+        note(f"pc9821_audio_mix's out_level is not wired to status[98:97] via pc9821_osd ({OUT_LEVEL_FIELD})")
     arms = {int(m.group(1)): int(m.group(2)) for m in re.finditer(
         r"3'd(\d):\s*level_code\s*=\s*5'd(\d+);", osd_text)}
     dm = re.search(r"default:\s*level_code\s*=\s*5'd(\d+);", osd_text)
@@ -898,14 +1047,14 @@ def check(top_text: str, osd_text: str, system_text: str,
     code_to_bytes: dict[int, int] = {}
     for m in re.finditer(
         r"3'd(\d):\s*(?:guest_ram_bytes|size_code_bytes)\s*=\s*32'h([0-9a-fA-F_]+)\s*;",
-        system_text,
+        ram_cfg_text,
     ):
         code_to_bytes[int(m.group(1))] = int(m.group(2).replace("_", ""), 16)
 
     if not code_to_bytes:
-        note("pc9821_system.sv has no 'guest_ram_bytes/size_code_bytes = 32'h...' case arms")
+        note("pc9821_ram_cfg.sv has no 'guest_ram_bytes/size_code_bytes = 32'h...' case arms")
     if set(code_to_bytes) != set(range(8)) and code_to_bytes:
-        note(f"pc9821_system.sv maps {sorted(code_to_bytes)}, want codes 0..7")
+        note(f"pc9821_ram_cfg.sv maps {sorted(code_to_bytes)}, want codes 0..7")
 
     if ram_options is not None and pos_to_code and code_to_bytes:
         if len(ram_options) != len(pos_to_code):
@@ -925,14 +1074,14 @@ def check(top_text: str, osd_text: str, system_text: str,
                     continue
                 got = code_to_bytes.get(code)
                 if got is None:
-                    note(f"pc9821_system.sv has no entry for size code {code}")
+                    note(f"pc9821_ram_cfg.sv has no entry for size code {code}")
                     continue
                 want = want_mib << 20
                 if got != want:
                     note(
                         f'RAM Size position {pos}: the CONF_STR list in z486_mister.sv says '
                         f'"{word}" ({want_mib} MiB), but the position maps to size code {code} '
-                        f"in pc9821_osd.sv and pc9821_system.sv says that code is "
+                        f"in pc9821_osd.sv and pc9821_ram_cfg.sv says that code is "
                         f"{got >> 20} MiB ({got} bytes)"
                     )
 
@@ -950,9 +1099,9 @@ def check(top_text: str, osd_text: str, system_text: str,
     summary["ram"] = ", ".join(ram_options) if ram_options else "?"
     summary["mapping"] = (
         f"{len(pos_to_code)} positions -> size codes, each label's size == "
-        "pc9821_system.sv's bytes for that code"
+        "pc9821_ram_cfg.sv's bytes for that code"
     )
-    summary["speed"] = check_cpu_speed(conf_text, top_code, sources)
+    summary["speed"] = check_cpu_speed(conf_text, top_code, osd_code, osd_wiring, sources)
     summary["fields"] = ", ".join(f"{f.spec} {f.label}" for f in option_fields)
     summary["actions"] = ", ".join(
         f"{f.spec} {f.label}" for f in action_fields if f.options or f.label
@@ -964,11 +1113,21 @@ THROTTLE_ARM = re.compile(r"4'd(\d+)\s*:\s*rate_khz\s*=\s*(\d+)\s*;")
 SPEED_LABEL = re.compile(r"^(\d+(?:\.\d+)?) MHz$")
 
 
-def check_cpu_speed(conf_text: str, top_code: str, sources: list[tuple[str, str]]) -> str:
+def check_cpu_speed(conf_text: str, top_code: str, osd_code: str,
+                    osd_wiring: dict[str, str], sources: list[tuple[str, str]]) -> str:
     """The CPU Speed labels against pc9821_cpu_throttle's rate table; return the summary line."""
-    wire = re.search(r"\.cpu_speed_sel\s*\(\s*status\[(\d+)\s*:\s*(\d+)\]\s*\)", top_code)
+    wire = re.search(r"\bassign\s+cpu_speed_sel\s*=\s*status\[(\d+)\s*:\s*(\d+)\]\s*;", osd_code)
     if not wire:
-        note("z486_mister.sv does not connect .cpu_speed_sel(...) to a status[hi:lo] field")
+        note("pc9821_osd.sv does not decode cpu_speed_sel from a status[hi:lo] field")
+        return "?"
+    speed_net = osd_wiring.get("cpu_speed_sel", "")
+    core_ok = bool(speed_net) and re.search(
+        r"\bpc9821_system\b(?:\s*#\s*\([^;]*?\))?\s+core\s*\((?:(?!\);).)*?\.cpu_speed_sel\s*\(\s*"
+        + re.escape(speed_net) + r"\s*\)",
+        top_code, re.S,
+    ) is not None
+    if not core_ok:
+        note("z486_mister.sv does not connect pc9821_osd.cpu_speed_sel to core.cpu_speed_sel")
         return "?"
     field = f"O[{wire.group(1)}:{wire.group(2)}]"
     options = conf_str_options(conf_text, field)
@@ -1041,7 +1200,7 @@ def check_drives(conf_text: str, top_code: str, fields: list[Field]) -> str:
 ROOT_LAYOUT: list[list[str]] = [
     ["F0"],
     ["S0", "S3", "S4?", "S1", "S2"],
-    ["O[67]?", "O[63:61]", "O[17:14]", "O[79]", "O[102:100]", "F1", "T[103]"],
+    ["O[67]?", "O[63:61]", "O[17:14]", "O[79]", "O[102:100]", "O[115:114]", "F1", "T[103]"],
     ["P1", "P2"],
     ["O[23:22]", "O[46:45]", "O[81:80]?", "O[83:82]?", "O[105:104]?", "O[109:106]?", "O[113:110]?", "O[52]"],
     ["T[0]", "R[0]", "J", "V"],
@@ -1200,15 +1359,15 @@ def main() -> int:
         return selftest()
 
     texts = []
-    for path in (TOP, OSD, SYSTEM, CRTC, IOBUS):
+    for path in (TOP, OSD, RAM_CFG, CRTC, IOBUS):
         text = slurp(path)
         if text is None:
             print(f"OSD CONTRACT CHECK: FAIL -- cannot read {path}")
             return 1
         texts.append(text)
 
-    top, osd, system, crtc, iobus = texts
-    summary = check(top, osd, system, rtl_sources(), crtc, iobus)
+    top, osd, ram_cfg, crtc, iobus = texts
+    summary = check(top, osd, ram_cfg, rtl_sources(), crtc, iobus)
     if problems:
         print("OSD CONTRACT CHECK: FAIL")
         for p in problems:
@@ -1222,8 +1381,8 @@ def main() -> int:
 def selftest() -> int:
     """Plant one defect per class this gate claims to catch; each must be rejected."""
     texts = {}
-    for key, path in (("top", TOP), ("osd", OSD), ("system", SYSTEM), ("crtc", CRTC),
-                      ("throttle", THROTTLE), ("iobus", IOBUS)):
+    for key, path in (("top", TOP), ("osd", OSD), ("system", SYSTEM), ("ram_cfg", RAM_CFG),
+                      ("crtc", CRTC), ("throttle", THROTTLE), ("iobus", IOBUS)):
         text = slurp(path)
         if text is None:
             print(f"OSD CONTRACT SELFTEST: FAIL -- cannot read {path}")
@@ -1233,8 +1392,8 @@ def selftest() -> int:
     global problems
     problems = []
     sources = rtl_sources()
-    paths = {"top": str(TOP), "osd": str(OSD), "system": str(SYSTEM), "crtc": str(CRTC),
-             "throttle": str(THROTTLE), "iobus": str(IOBUS)}
+    paths = {"top": str(TOP), "osd": str(OSD), "system": str(SYSTEM), "ram_cfg": str(RAM_CFG),
+             "crtc": str(CRTC), "throttle": str(THROTTLE), "iobus": str(IOBUS)}
 
     def run(mutated: dict[str, str]) -> None:
         """Check every text with each one standing in for its own file."""
@@ -1244,7 +1403,7 @@ def selftest() -> int:
                 for key, _ in paths.items()
                 for path, text in sources if path == paths[key]]
         rest = [(path, text) for path, text in sources if path not in paths.values()]
-        check(mutated["top"], mutated["osd"], mutated["system"], here + rest,
+        check(mutated["top"], mutated["osd"], mutated["ram_cfg"], here + rest,
               mutated["crtc"], mutated["iobus"])
 
     run(texts)
@@ -1301,10 +1460,12 @@ def selftest() -> int:
     cases: list[tuple[str, str, tuple]] = [
         ("the RAM Size default is 1M again", "top",
          ('"O[63:61],RAM Size,16M,', '"O[63:61],RAM Size,1M,')),
-        ("a selected field is never read by the RTL", "top",
-         (".osd_text_lines(status[68]),", ".osd_text_lines(1'b0),")),
-        ("a field is wired to a port its module ignores", "osd",
-         ("assign text_lines_20 = osd_text_lines;", "assign text_lines_20 = 1'b0;")),
+        ("a selected field is never read by the RTL", "osd",
+         ("assign text_lines_20    = status[68];", "assign text_lines_20    = 1'b0;")),
+        ("a field is wired to a port its module ignores", "system",
+         (".text_lines_20(text_lines_20),", ".text_lines_20(1'b0),")),
+        ("a raw status[] slice bypasses pc9821_osd in z486_mister.sv", "top",
+         (".gfx_line_double     (gfx_line_double),", ".gfx_line_double     (status[52]),")),
         ("two declared fields share a bit", "top",
          ('"P1O[42:40],Boot order,', '"P1O[46:44],Boot order,')),
         ("an option field shares a bit with an action field", "top",
@@ -1342,16 +1503,14 @@ def selftest() -> int:
          ('"P1O[42:40],Boot order,Auto,640K,1M,MO,SASI1,SASI2,SCSI;"',
           '"O[42:40],Boot order,Auto,640K,1M,MO,SASI1,SASI2,SCSI;"')),
         ("a retired status bit carries a field again", "top",
-         ((text_line, '"P1O[3],Text lines,25,20;"'),
-          (".osd_text_lines(status[68]),", ".osd_text_lines(status[3]),"))),
+         (text_line, '"P1O[3],Text lines,25,20;"')),
         ("a SETUP item is moved out of the DIP sub-page", "top",
          ('"P1O[69],Memory switch,Initialise,Keep;"', '"O[69],Memory switch,Initialise,Keep;"')),
         ("the Memory switch item's default is not the measured Initialise", "top",
          ('"P1O[69],Memory switch,Initialise,Keep;"', '"P1O[69],Memory switch,Keep,Initialise;"')),
         ("the retired FDD mode switch comes back on status[38]", "top",
-         (('"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",',
-           '"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",\n      "P1O[38],FDD mode,Auto,Fixed;",'),
-          (".osd_text_lines(status[68]),", ".osd_text_lines(status[68] | status[38]),"))),
+         ('"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",',
+          '"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",\n      "P1O[38],FDD mode,Auto,Fixed;",')),
         ("the Floppy mode field is moved out of the DIP sub-page", "top",
          ('"P1O[72:71],Floppy mode,', '"O[72:71],Floppy mode,')),
         ("the Floppy mode default is not Auto (1M)", "top",
@@ -1361,8 +1520,7 @@ def selftest() -> int:
         ("the Floppy mode position->value table drifts", "iobus",
          ("2'd2:    fdmode_setup = 2'd1;", "2'd2:    fdmode_setup = 2'd0;")),
         ("the Floppy mode field sits on the retired status[3]", "top",
-         (('"P1O[72:71],Floppy mode,', '"P1O[3:2],Floppy mode,'),
-          (".osd_floppy_mode(status[72:71]),", ".osd_floppy_mode(status[3:2]),"))),
+         ('"P1O[72:71],Floppy mode,', '"P1O[3:2],Floppy mode,')),
         ("the Boot order list's labels are swapped", "top",
          ('"P1O[42:40],Boot order,Auto,640K,1M,MO,SASI1,SASI2,SCSI;"',
           '"P1O[42:40],Boot order,640K,Auto,1M,MO,SASI1,SASI2,SCSI;"')),
@@ -1385,7 +1543,7 @@ def selftest() -> int:
         ("pc9821_cpu_throttle grows an arm the OSD cannot reach", "throttle",
          ("default: rate_khz = 0;", "4'd14:   rate_khz = 250;\n        default: rate_khz = 0;")),
         ("the CPU Speed selector is wired to nothing", "top",
-         (".cpu_speed_sel       (status[17:14]),", ".cpu_speed_sel       (4'd0),")),
+         (".cpu_speed_sel       (cpu_speed_sel),", ".cpu_speed_sel       (4'd0),")),
         ("an eject request is driven without an OSD entry", "top",
          (".eject_req   ({HPS_VDNUM{1'b0}}),", ".eject_req   (status[11:7]),")),
         ("an image slot's label is not Mount <drive>", "top",
@@ -1406,8 +1564,8 @@ def selftest() -> int:
          (('      "S2,D?8?8D?D?XDF,Mount FDD2;",\n', ''),
           ('      "S1,D?8?8D?D?XDF,Mount FDD1;",', '      "S2,D?8?8D?D?XDF,Mount FDD2;",\n      "S1,D?8?8D?D?XDF,Mount FDD1;",'))),
         ("the ROM pack's load is back at the bottom", "top",
-         (('      "F0,BIN,Load BIOS ROM;",\n      "-;",\n', ''),
-          ('"R[0],Reset and close OSD;",', '"R[0],Reset and close OSD;",\n      "-;",\n      "F0,BIN,Load BIOS ROM;",'))),
+         (('      "F0,ROMBIN,Load BIOS ROM;",\n      "-;",\n', ''),
+          ('"R[0],Reset and close OSD;",', '"R[0],Reset and close OSD;",\n      "-;",\n      "F0,ROMBIN,Load BIOS ROM;",'))),
         ("the floppies are listed above the hard disk", "top",
          (('      "S1,D?8?8D?D?XDF,Mount FDD1;",\n', ''),
           ('      "S0,IMGHDIVHD,Mount HDD;",',
@@ -1442,7 +1600,7 @@ def selftest() -> int:
         ("the Output level's last step names -9 dB", "top",
          ('"P2O[98:97],Output level,0 dB,-6 dB,-12 dB;"', '"P2O[98:97],Output level,0 dB,-6 dB,-9 dB;"')),
         ("the Output level is wired to nothing", "top",
-         (".out_level   (status[98:97]),", ".out_level   (2'd0),")),
+         (".out_level   (out_level),", ".out_level   (2'd0),")),
         ("the Output level moves below the Beeper", "top",
          (('      "P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",\n', ''),
           (beep_line + ',', beep_line + ',\n      "P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",'))),
@@ -1465,19 +1623,18 @@ def selftest() -> int:
         ("the PC-9801-86 level is relabelled", "top",
          (pk86_line, pk86_line.replace("Board level,", "FM,"))),
         ("the Beeper level is wired to nothing", "top",
-         (".osd_beep_level(status[78:76]),", ".osd_beep_level(3'd0),")),
+         (".beep_level_code (beep_level_code),", ".beep_level_code (),")),
         ("the Beeper level's decode is a constant", "osd",
-         ("assign beep_level_code  = level_code(osd_beep_level);", "assign beep_level_code  = 5'd31;")),
+         ("assign beep_level_code  = level_code(status[78:76]);", "assign beep_level_code  = 5'd31;")),
         ("the sound board field moves below the levels on the Audio page", "top",
          (('"P2O[84],Sound board,PC-9801-86,Speak Board;",\n', ''),
           (beep_line + ',', beep_line + ',\n      "P2O[84],Sound board,PC-9801-86,Speak Board;",'))),
         ("the sound board's default is the Speak Board", "top",
          ('"P2O[84],Sound board,PC-9801-86,Speak Board;"', '"P2O[84],Sound board,Speak Board,PC-9801-86;"')),
         ("the sound board field is wired to nothing", "top",
-         (".osd_sound_board(status[84]),", ".osd_sound_board(1'b0),")),
+         (".sound_board_spb     (sound_spb),", ".sound_board_spb     (1'b0),")),
         ("the PC-9801-86 level overlaps the Floppy mode field's bits", "top",
-         ((pk86_line, pk86_line.replace("O[75:73]", "O[72:70]")),
-          (".osd_snd86_level(status[75:73]),", ".osd_snd86_level(status[72:70]),"))),
+         (pk86_line, pk86_line.replace("O[75:73]", "O[72:70]"))),
         ("the CD-ROM's Eject trigger is back", "top-cd",
          (cd_line, cd_line[:-1] + 'T[11],Eject CD-ROM;"')),
         ("HDD2's Mount hides HDI and VHD images", "top-cd",
@@ -1488,6 +1645,10 @@ def selftest() -> int:
          (bank_line, bank_line.replace("CD-ROM,HDD2;", "HDD2,CD-ROM;"))),
         ("the IDE bank 1 field sits inside the drives' section", "top-cd",
          ((cd_line, cd_line[:-1] + bank1_entry + '"'), (bank_line, nobank_line))),
+        ("the Mouse speed field's default is not Normal", "top",
+         ('"h5O[115:114],Mouse speed,Normal,Slow,Fast;"', '"h5O[115:114],Mouse speed,Slow,Normal,Fast;"')),
+        ("the Mouse speed field is wired to nothing", "top",
+         (".input_mouse_speed   (input_mouse_speed),", ".input_mouse_speed   (2'd0),")),
     ]
 
     accepted = []

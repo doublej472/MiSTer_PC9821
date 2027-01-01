@@ -112,7 +112,12 @@ module pc9821_pegc_ref (
     end
   end
 
-  assign cpu_line_dout = {4{cpu_dout}};
+  function automatic [31:0] rd32(input [14:0] off);
+    rd32 = {rd8(off + 15'd3), rd8(off + 15'd2), rd8(off + 15'd1), rd8(off + 15'd0)};
+  endfunction
+
+  assign cpu_line_dout = {rd32({req_addr[14:4], 4'hC}), rd32({req_addr[14:4], 4'h8}),
+                          rd32({req_addr[14:4], 4'h4}), rd32({req_addr[14:4], 4'h0})};
 
   assign bank_a     = mio1[0][3:0];
   assign bank_b     = mio1[2][3:0];

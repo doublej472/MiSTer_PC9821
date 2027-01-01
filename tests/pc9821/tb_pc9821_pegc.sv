@@ -124,6 +124,16 @@ module tb_pc9821_pegc;
     expect_rd(15'h0004, 32'h001A_0031, "P4 PRE: B1 53 5A 5A reads back 31 00 1A 00 (DMAROUTE-XE10)");
     cpu_store(15'h0004, 32'h0000_09EB, 4'hF);
     expect_rd(15'h0004, 32'h0000_002B, "P4 POST: EB 09 00 00 reads back 2B 00 00 00 (DMAROUTE-XE10)");
+    // Kit 1 P4 vectors (docs/probes/KIT1-XE10-DMAROUTE.TXT:163-165): PRE B1 66 CA 14 -> 31 00 0A 00,
+    // POST EB 3C 90 4E -> 2B 00 10 00 (bits 5-4 kept on readback, odd bytes 00, exported banks use low nibble).
+    cpu_store(15'h0004, 32'h14CA_66B1, 4'hF);
+    expect_rd(15'h0004, 32'h000A_0031, "Kit1 P4 PRE: B1 66 CA 14 reads back 31 00 0A 00 (KIT1-XE10-DMAROUTE)");
+    cpu_store(15'h0004, 32'h4E90_3CEB, 4'hF);
+    expect_rd(15'h0004, 32'h0010_002B, "Kit1 P4 POST: EB 3C 90 4E reads back 2B 00 10 00 (KIT1-XE10-DMAROUTE)");
+    if (bank_a !== 4'hB || bank_b !== 4'h0) begin
+      $display("FAIL: Kit1 P4 POST exported banks %x/%x, want b/0 (bits 5-4 do not bank)", bank_a, bank_b);
+      errors = errors + 1;
+    end
     store_byte(15'h0004, 8'hAB);
     store_byte(15'h0006, 8'h05);
     expect_byte(15'h0004, 8'h2B, "bank A keeps bits 5-0 (0xAB -> 0x2B)");
@@ -232,22 +242,29 @@ module tb_pc9821_pegc;
     store_byte(15'h01A0, 8'h99);
     expect_byte(15'h01A0, 8'h00, "0xE01A0 (past the pattern) reads 0x00");
 
+    // Line read over 0xE0000..0xE000F returns each beat's register-map dword (0xE0004 holds mio1; others read 0).
     @(negedge clk);
     cpu_addr = 15'h0004; cpu_be = 4'hF; cpu_write = 0; cpu_line_read = 1; cpu_valid = 1;
     begin : line_probe
       integer g, beats;
       reg seen_ready;
+      reg [31:0] want_w;
       seen_ready = 0; beats = 0;
       for (g = 0; g < 40; g = g + 1) begin
         @(negedge clk);
-        if (cpu_ready) seen_ready = 1;
+        if (cpu_ready) begin
+          seen_ready = 1;
+          // Drive a different address immediately after accept to prove req_addr is latched across S_LINE.
+          cpu_addr = 15'h0100;
+        end
         if (cpu_resp_valid) begin
-          beats = beats + 1;
-          if (cpu_dout !== 32'h0005_002B) begin
-            $display("FAIL: line beat %0d answered %08x, want the dword repeated x4",
-                     beats, cpu_dout);
+          want_w = (beats == 1) ? 32'h0005_002B : 32'h0000_0000;
+          if (cpu_dout !== want_w) begin
+            $display("FAIL: line beat %0d answered %08x, want %08x",
+                     beats, cpu_dout, want_w);
             errors = errors + 1;
           end
+          beats = beats + 1;
         end
         if (seen_ready && beats == 4) g = 40;
         if (g == 0) cpu_valid = 0;

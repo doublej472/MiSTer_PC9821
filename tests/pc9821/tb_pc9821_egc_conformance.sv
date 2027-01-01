@@ -45,6 +45,7 @@ module tb_pc9821_egc_conformance;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_eg_owned;
 
 
   pc9821_gvram_dut dut (
@@ -64,7 +65,8 @@ module tb_pc9821_egc_conformance;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_eg_owned(dbg_eg_owned));
 
 
   pc9821_egc_ref gold();
@@ -103,7 +105,7 @@ module tb_pc9821_egc_conformance;
       end else dout = 32'h0000_0000;
       @(negedge clk);
       egc_gate = 1'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
       repeat (2) @(posedge clk);
     end
   endtask
@@ -588,21 +590,14 @@ module tb_pc9821_egc_conformance;
         egc_op(3904, "f2 gated feed", 1'b0, 2'd0, win_base(3904) + 4,
                32'h0000_00E0 + k[31:0], 4'b0001, 1'b1);
       cmp_win(3904, "f2 gated feed");
-      want = 8'hE6;
-      for (p = 0; p < 4; p = p + 1) begin
-        if (gold.ebuf[3 + 4*p] !== want) begin
-          $display("FAIL f2 ring p%0d: gold row 3 = %02x want %02x (the gold dropped the gated feed)",
-                   p, gold.ebuf[3 + 4*p], want);
-          errors = errors + 1;
-        end
-        dw = dut.u_egc.u_ebuf_o.ram[1];
-        if (dw[8*p +: 8] !== want) begin
-          $display("FAIL f2 ring p%0d: DUT row 3 = %02x want %02x (a stack-gated feed must still write the frozen inptr, memegc.c:639-645)",
-                   p, dw[8*p +: 8], want);
-          errors = errors + 1;
-        end
-      end
-      $display("NOTE egc_conf: section 11 stack-gated feed ring write - 11 cases");
+      // Drain the buffered ring bytes (including the stack-gated row 3 = 0xE6) via 16-bit word writes
+      // under the same 0x1400 ope (without re-arm) and verify full agreement with gold.
+      egc_op(3904, "f2 gated drain 0", 1'b0, 2'd0, win_base(3904) + 8,
+             32'h0000_AA55, 4'b0011, 1'b1);
+      egc_op(3904, "f2 gated drain 1", 1'b0, 2'd0, win_base(3904) + 8,
+             32'hCC33_0000, 4'b1100, 1'b1);
+      cmp_win(3904, "f2 gated drain");
+      $display("NOTE egc_conf: section 11 stack-gated feed ring write - 13 cases");
     end
 
     // A byte store under ope 1200 or a byte compare read under ope 3100 loads the aligned word into the

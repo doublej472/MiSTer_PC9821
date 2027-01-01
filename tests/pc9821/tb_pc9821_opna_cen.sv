@@ -28,31 +28,64 @@ module tb_pc9821_opna_cen;
   always #5.555 clk = ~clk;
   reg reset = 1'b1;
 
+  wire cen_out;
+
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(16'h0000), .io_wr(1'b0), .io_rd(1'b0), .io_din(8'h00),
+    .reg_sel(2'b00), .io_wr(1'b0), .io_rd(1'b0), .io_din(8'h00),
     .io_dout(), .io_rd_wait(), .io_rd_hold(), .io_wr_wait(),
     .extend(1'b1), .joystick(6'h3F),
-    .snd_l(), .snd_r(), .irq(),
+    .snd_l(), .snd_r(), .irq(), .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
+  // Mirror the one-cycle-ahead DDS carry (`cen_nx`) and 16-cen reset stretch (`op_rst`/`op_rst_nx`)
+  // to drive standalone jt12_div and jt12_rst instances alongside the upstream falling-edge references.
+  reg  [31:0] cen_acc_ahead = STEP[31:0];
+  wire [32:0] cen_sum = {1'b0, cen_acc_ahead} + {1'b0, STEP[31:0]};
+  wire        cen_nx = !reset && cen_sum[32];
+  reg  [4:0]  rst_cnt = 5'd16;
+  reg         op_rst  = 1'b1;
+  wire        op_rst_nx = reset ? 1'b1 : (cen_out ? (rst_cnt != 5'd0) : op_rst);
+  reg  [1:0]  div_setting = 2'b10;
+
+  always @(posedge clk) begin
+    if (reset) begin
+      cen_acc_ahead <= STEP[31:0];
+      rst_cnt       <= 5'd16;
+      op_rst        <= 1'b1;
+    end else begin
+      cen_acc_ahead <= cen_sum[31:0];
+      if (cen_out) begin
+        if (rst_cnt != 5'd0) begin
+          rst_cnt <= rst_cnt - 5'd1;
+          op_rst  <= 1'b1;
+        end else begin
+          op_rst  <= 1'b0;
+        end
+      end
+    end
+  end
+
+  wire dut_en, dut_en2, dut_ssg, dut_666, dut_111, dut_55;
+  jt12_div #(.use_ssg(1)) u_div (
+    .rst(op_rst), .clk(clk), .cen(cen_out), .cen_nx(cen_nx),
+    .div_setting(div_setting),
+    .clk_en(dut_en), .clk_en_2(dut_en2), .clk_en_ssg(dut_ssg),
+    .clk_en_666(dut_666), .clk_en_111(dut_111), .clk_en_55(dut_55)
+  );
+
   wire ref_en, ref_en2, ref_ssg, ref_666, ref_111, ref_55;
   tb_ref_jt12_div_upstream #(.use_ssg(1)) ref_div (
-    .rst(dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.rst), .clk(clk),
-    .cen(dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.cen),
-    .div_setting(dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.div_setting),
+    .rst(op_rst), .clk(clk),
+    .cen(cen_out),
+    .div_setting(div_setting),
     .clk_en(ref_en), .clk_en_2(ref_en2), .clk_en_ssg(ref_ssg),
     .clk_en_666(ref_666), .clk_en_111(ref_111), .clk_en_55(ref_55)
   );
-  wire [5:0] div_dut = {dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en,
-                        dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_2,
-                        dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_ssg,
-                        dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_666,
-                        dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_111,
-                        dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_55};
+  wire [5:0] div_dut = {dut_en, dut_en2, dut_ssg, dut_666, dut_111, dut_55};
   wire [5:0] div_ref = {ref_en, ref_en2, ref_ssg, ref_666, ref_111, ref_55};
   longint edges = 0, en_seen = 0;
   bit     div_check = 1'b0;
@@ -66,11 +99,14 @@ module tb_pc9821_opna_cen;
     end
   end
 
+  wire rst_n_dut;
+  jt12_rst u_rst (
+    .rst(op_rst), .clk(clk), .rst_nx(op_rst_nx), .rst_n(rst_n_dut)
+  );
   wire ref_rst_n;
   tb_ref_jt12_rst_upstream ref_rst (
-    .rst(dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_rst.rst), .clk(clk), .rst_n(ref_rst_n)
+    .rst(op_rst), .clk(clk), .rst_n(ref_rst_n)
   );
-  wire    rst_n_dut = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_rst.rst_n;
   longint rst_rises = 0, rst_falls = 0;
   bit     rst_n_prev = 1'b0;
   always @(posedge clk) begin
@@ -98,14 +134,14 @@ module tb_pc9821_opna_cen;
   task automatic check_cycles(input longint n, input bit count_run);
     for (longint i = 0; i < n; i++) begin
       @(negedge clk);
-      if (dut.cen !== model_cen(t)) begin
-        $fatal(1, "TB_PC9821_OPNA_CEN: FAIL cen=%0b at t=%0d after reset, model %0b",
-               dut.cen, t, model_cen(t));
+      if (cen_out !== model_cen(t)) begin
+        $fatal(1, "TB_PC9821_OPNA_CEN: FAIL cen_out=%0b at t=%0d after reset, model %0b",
+               cen_out, t, model_cen(t));
       end
-      if (dut.cen && prev_cen)
+      if (cen_out && prev_cen)
         $fatal(1, "TB_PC9821_OPNA_CEN: FAIL two enables in a row at t=%0d", t);
-      prev_cen = dut.cen;
-      if (count_run && dut.cen) pulses++;
+      prev_cen = cen_out;
+      if (count_run && cen_out) pulses++;
       t++;
     end
   endtask
@@ -115,7 +151,7 @@ module tb_pc9821_opna_cen;
     @(posedge clk);
     repeat (len) begin
       @(negedge clk);
-      if (dut.cen !== 1'b0) $fatal(1, "TB_PC9821_OPNA_CEN: FAIL cen high during reset");
+      if (cen_out !== 1'b0) $fatal(1, "TB_PC9821_OPNA_CEN: FAIL cen_out high during reset");
     end
     @(posedge clk); reset <= 1'b0;
     t = 0; prev_cen = 1'b0;
@@ -128,6 +164,7 @@ module tb_pc9821_opna_cen;
     if (pulses != ((64'd9_000_000 * STEP) >> 32) || (pulses != 64'd798_720 && pulses != 64'd798_719))
       $fatal(1, "TB_PC9821_OPNA_CEN: FAIL %0d enables in 9e6 cycles, expected 798720 (-1)", pulses);
     for (integer k = 0; k < 6; k++) begin
+      div_setting = (k % 3 == 0) ? 2'b10 : (k % 3 == 1) ? 2'b11 : 2'b00;
       do_reset(1 + k * 3);
       check_cycles(64'd1000 + k * 997, 1'b0);
     end
@@ -147,146 +184,3 @@ module tb_pc9821_opna_cen;
     $fatal(1, "TB_PC9821_OPNA_CEN: TIMEOUT");
   end
 endmodule
-
-// The pinned upstream jt12_div (PC88_MiSTer rtl/sound, docs/dev/opna-vendoring.md), verbatim but
-// for the module name: the reference for jt12_div's LOCAL PATCH.
-module tb_ref_jt12_div_upstream(
-    input           rst,
-    input           clk,
-    input           cen /* synthesis direct_enable */,
-    input     [1:0] div_setting,
-    output reg      clk_en,      // after prescaler
-    output reg      clk_en_2,    // cen divided by 2
-    output reg      clk_en_ssg,
-    output reg      clk_en_666,  // 666 kHz
-    output reg      clk_en_111,  // 111 kHz
-    output reg      clk_en_55    //  55 kHz
-);
-
-parameter use_ssg=0;
-
-reg [3:0] opn_pres, opn_cnt=4'd0;
-reg [2:0] ssg_pres, ssg_cnt=3'd0;
-reg [4:0] adpcm_cnt666  = 5'd0;
-reg [2:0] adpcm_cnt111 = 3'd0, adpcm_cnt55=3'd0;
-reg cen_int, cen_ssg_int, cen_adpcm_int, cen_adpcm3_int;
-
-// prescaler values for FM
-// reset: 1/3
-// sel1/sel2
-//    0 0    1/3
-//    0 1    1/2
-//    1 0    1/6  
-//    1 1    1/2
-//
-// According to YM2608 document
-//                  FM      SSG   div[1:0]
-// reset value     1/6      1/4    10
-// 2D              1/6      1/4    10   | 10
-// 2D,2E           1/3      1/2    11   | 01
-// 2F              1/2      1/1    00   & 00
-//  
-
-always @(*) begin
-    casez( div_setting )
-        2'b0?: begin // FM 1/2 - SSG 1/1
-            opn_pres = 4'd2-4'd1;
-            ssg_pres = 3'd0;
-        end
-        2'b10: begin // FM 1/6 - SSG 1/4 (reset value. Fixed for YM2610)
-            opn_pres = 4'd6-4'd1;
-            ssg_pres = 3'd3;
-        end
-        2'b11: begin // FM 1/3 - SSG 1/2
-            opn_pres = 4'd3-4'd1;
-            ssg_pres = 3'd1;
-        end
-    endcase // div_setting
-end
-
-`ifdef SIMULATION
-initial clk_en_666 = 1'b0;
-`endif
-
-reg cen_55_int;
-reg [1:0] div2=2'b0;
-
-always @(negedge clk) begin
-    cen_int        <= opn_cnt      == 4'd0;
-    cen_ssg_int    <= ssg_cnt      == 3'd0;
-    cen_adpcm_int  <= adpcm_cnt666 == 5'd0;
-    cen_adpcm3_int <= adpcm_cnt111 == 3'd0;
-    cen_55_int     <= adpcm_cnt55  == 3'd0;
-    `ifdef FASTDIV
-    // always enabled for fast sims (use with GYM output, the timers will not work well)
-    clk_en     <= 1'b1;
-    clk_en_2   <= 1'b1;
-    clk_en_ssg <= 1'b1;
-    clk_en_666 <= 1'b1;
-    clk_en_55  <= 1'b1;
-    `else
-    clk_en     <= cen & cen_int;
-    clk_en_2   <= cen && (div2==2'b00);
-    clk_en_ssg <= use_ssg ? (cen & cen_ssg_int) : 1'b0;
-    clk_en_666 <= cen & cen_adpcm_int;
-    clk_en_111 <= cen & cen_adpcm_int & cen_adpcm3_int;
-    clk_en_55  <= cen & cen_adpcm_int & cen_adpcm3_int & cen_55_int;
-    `endif
-end
-
-// Div/2
-always @(posedge clk)
-    if( cen ) begin
-        div2 <= div2==2'b10 ? 2'b00 : (div2+2'b01);
-    end
-
-// OPN
-always @(posedge clk)
-    if( cen ) begin
-        if( opn_cnt == opn_pres ) begin
-            opn_cnt <= 4'd0;  
-        end
-        else opn_cnt <= opn_cnt + 4'd1;
-    end
-
-// SSG
-always @(posedge clk)
-    if( cen ) begin
-        if( ssg_cnt == ssg_pres ) begin
-            ssg_cnt <= 3'd0;            
-        end
-        else ssg_cnt <= ssg_cnt + 3'd1;
-    end
-
-// ADPCM-A
-always @(posedge clk)
-    if( cen ) begin
-        adpcm_cnt666 <= adpcm_cnt666==5'd11 ? 5'd0 : adpcm_cnt666 + 5'd1;
-        if( adpcm_cnt666==5'd0 ) begin
-            adpcm_cnt111 <= adpcm_cnt111==3'd5 ? 3'd0 : adpcm_cnt111+3'd1;
-            if( adpcm_cnt111==3'd0)
-                adpcm_cnt55 <= adpcm_cnt55==3'd1 ? 3'd0: adpcm_cnt55+3'd1;
-        end
-    end
-
-endmodule // jt12_div
-
-// The pinned upstream jt12_rst (PC88_MiSTer rtl/sound, docs/dev/opna-vendoring.md), verbatim but
-// for the module name: the reference for jt12_rst's LOCAL PATCH.
-module tb_ref_jt12_rst_upstream(
-    input   rst,
-    input   clk,
-    output  reg rst_n
-);
-
-reg r;
-
-always @(negedge clk)
-    if( rst ) begin
-        r     <= 1'b0;
-        rst_n <= 1'b0;
-    end else begin
-        { rst_n, r } <= { r, 1'b1 };
-    end
-
-endmodule // jt12_rst

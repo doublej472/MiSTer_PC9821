@@ -63,6 +63,7 @@ module xe10_store_probe #(
   wire       grcg_expand;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .reset(reset),
@@ -84,14 +85,14 @@ module xe10_store_probe #(
       .scan_line_base(15'd0), .gfx_odd_line(1'b0),
       .line_rd_addr(7'd0), .line_rd_sel(1'b0),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
-      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(),
+      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(dbg_walk_cycle),
       .dbg_egc_txn(), .dbg_egc_unit(), .dbg_grcg_store(),
-      .dbg_gr_owned(), .dbg_eg_owned(), .dbg_access_page(), .dbg_scan_page_q());
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned), .dbg_access_page(), .dbg_scan_page_q());
 
   integer cyc = 0, acc_cnt = 0;
   always @(posedge clk) begin
     cyc <= cyc + 1;
-    if (dut.gma_en) acc_cnt <= acc_cnt + 1;
+    if (dbg_walk_cycle) acc_cnt <= acc_cnt + 1;
   end
 
   task automatic grcg_w(input [7:0] a, input [7:0] d);
@@ -104,9 +105,8 @@ module xe10_store_probe #(
   task automatic drain;
     begin
       cpu_valid = 1'b0; cpu_write = 1'b0;
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_arb.hold_left != 0)) @(posedge clk);
-      repeat (4) @(posedge clk);
+      while (dbg_walk_cycle || dbg_gr_owned || dbg_eg_owned) @(posedge clk);
+      repeat (120) @(posedge clk);
     end
   endtask
 

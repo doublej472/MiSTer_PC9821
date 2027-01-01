@@ -1,7 +1,74 @@
 // The DMA controller: an 8237-compatible uPD71071 with the PC-98's bank registers, after NP2kai io/dmac.c.
 //
 // Not modelled: 16-bit transfers, memory-to-memory, mode pacing.
+//
+// Port-group contract:
+// 1. Clock/reset: single synchronous `clk` domain; active-high synchronous `reset` masks all channels
+//    (`mask = 4'hF`), sets active-low `dev_drq` sense (`cmd_low = 0`), clears `lh`, FSM, addresses, counts,
+//    banks, high-address latches, and autoinit origin validity.
+// 2. Host register interface (`sel`, `write`, `idx[4:0]`, `din[7:0]`, `dma_1m_mask`, `dout_comb[7:0]`):
+//    - `sel` is a 1-cycle side-effecting strobe:
+//      * Reads and writes of `idx` 0..7 both toggle the shared low/high byte flip-flop `lh`.
+//      * Reads of `idx` 8 clear TC status bits `stat[3:0]`; writes to `idx` 1/3/5/7 clear that
+//        channel's `stat` bit.
+//      * Writes to `idx` 12 (`R_CLEAR_FF`) clear `lh = 0`.
+//      * Writes to `idx` 13 (`R_MASTER`, master clear) clear `lh = 0`, `cmd_low = 0`, `stat = 4'h0`,
+//        `sw_req = 4'h0`, and set `mask = 4'hF` while preserving channel addresses and counts
+//        (`docs/probes/LNX-XE10-DMAMC.TXT`, `docs/probes/LNX-XE10-DMAMC2.TXT`,
+//        `docs/probes/LNX-XE10-DMAMC3.TXT`).
+//    - `dout_comb` is 0-cycle combinational, valid while `sel && !write` (`8'hFF` otherwise and for
+//      unmapped indices `21..23`, `28..31`; `idx` 13 reads `8'h00`).
+//    - `dma_1m_mask` (port `0x0439` bit 2) is write-only active-high: `1` zeroes `din[7:4]` on bank
+//      writes (`idx` 16..19), while bank reads always return the full latched byte
+//      (`docs/probes/LNX-XE10-DMABK_439.TXT`, `docs/probes/KIT14-XE10-DMABK.TXT`,
+//      `docs/probes/RDBACK.TXT`).
+// 3. Device DMA handshake (`dev_drq[3:0]`, `dev_dack[3:0]`, `dev_we`, `dev_stb`, `dev_tc`, `dev_ch[1:0]`,
+//    `dev_dout[7:0]`, `dev_din[7:0]`):
+//    - `dev_drq[3:0]` sense is active-low after reset/master-clear (`cmd_low = 0`: `~dev_drq` requests,
+//      so idle lines read `0xF0` on `0x11` status and an unmasked channel runs) and active-high once
+//      command bit 6 is written `1` (`cmd_low = 1`: `dev_drq` requests, `0x11` reads `0x00`;
+//      `docs/probes/LNX-XE10-DMAMC2.TXT`).
+//    - `dev_stb` and one-hot `dev_dack[3:0]` pulse for 1 cycle in `S_DEV` (including verify mode);
+//      `dev_we` is high for memory-to-device (DMA read) and low for device-to-memory (DMA write) and
+//      verify mode.
+//    - `dev_tc` asserts in `S_DEV` on the terminal-count byte (`ch_count == 0`); `dev_ch` holds the
+//      active channel (`0..3`, ch0 highest priority; valid during an active transfer); `dev_dout` is
+//      valid when `dev_stb && dev_we`; `dev_din` is sampled combinationally on the `S_DEV` clock edge
+//      when `dev_stb && !dev_we` (ignored in verify mode).
+// 4. Memory lookahead interface & register packing:
+//    - Custom lookahead protocol: `mem_load` pulses 1 cycle ahead of `mem_req` (`S_FIRST` for reads,
+//      `S_DEV` for writes) with `mem_addr_nx` stable across a 2-cycle window (sim-asserted) and
+//      `mem_load_we = 1` for memory writes (`0` for reads). Verify mode issues no memory request.
+//    - `mem_req` holds high in `S_MEM` until `mem_ready`; `mem_we = 1` for memory writes (`0` for
+//      reads). Read responses (`mem_resp_valid`) must arrive >= 1 cycle after `mem_ready` (in `S_RESP`,
+//      sim-asserted); `mem_dout[31:0]` read byte is selected by `mem_be` (`mem_addr[1:0]`).
+//    - `mem_tc` pulses for 1 cycle in `S_FIN` on terminal count for memory writes only (never reads/verify).
+//    - 31-bit address limit (`mem_addr[31] == 0`, `mem_addr_nx[31] == 0`); `mem_be` is one-hot from
+//      `mem_addr[1:0]`; `mem_din` replicates the byte across all four lanes (`{4{dev_din}}`).
+//    - Register index map (`idx[4:0]`) & read/write bit packing:
+//      * `0,2,4,6` (ch `idx[2:1]` addr[15:0]), `1,3,5,7` (ch `idx[2:1]` count[15:0]): `lh=0` low byte,
+//        `lh=1` high byte; count programs N+1 bytes.
+//      * `8`: read `{req[3:0], stat[3:0]}` (pending HW|SW requests in [7:4], TC flags in [3:0]);
+//        write `din[6]` -> `cmd_low`.
+//      * `9` (write-only): SW request `din[2]` (1=set, 0=clear) for channel `din[1:0]`.
+//      * `10` (write-only): single mask `din[2]` (1=mask, 0=unmask) for channel `din[1:0]`.
+//      * `11` (write-only): mode for channel `din[1:0]` (`[3:2]` 00=verify/01=write/10=read, `[4]`
+//        autoinit, `[5]` address decrement).
+//      * `12` (`R_CLEAR_FF`, write-only): clear `lh`. `13` (`R_MASTER`): write master clear, read `8'h00`.
+//      * `14` (`R_CLEARMSK`, write-only): `mask = 4'h0`. `15` (`R_ALLMSK`, write-only): `mask = din[3:0]`.
+//      * `16..19` (bank): maps to channel `(idx[1:0] + 2'd1)` (`16->ch1, 17->ch2, 18->ch3, 19->ch0`),
+//        addr[23:16]; write also clears internal `ch_addr[30:24]` while leaving `hi_q` readback unchanged
+//        (and masks `din[7:4]` when `dma_1m_mask=1`; `docs/probes/LNX-XE10-DMAHI.TXT`,
+//        `docs/probes/LNX-XE10-DMABK_439.TXT`).
+//      * `20` (`R_BOUND`, port 0x29): read `{ch_bound[3], ch_bound[2], ch_bound[1], ch_bound[0]}`;
+//        write `din[3:2]` -> `ch_bound[din[1:0]]` (0/2=64 KiB wrap, 1=1 MiB wrap, 3=linear;
+//        `docs/probes/XAUTO2-XE10-DMAK.TXT`, `docs/probes/XE10Z-XE10.TXT`, `docs/probes/RDBACK.TXT`).
+//      * `24..27` (`R_HI`, ports 0x0E05..0x0E0B): channel `idx[1:0]`; write `din[6:0]` -> addr[30:24]
+//        and latches `hi_q = din`; read returns `hi_q | 8'h70` (preserved across bank writes;
+//        `docs/probes/LNX-XE10-DMAHI.TXT`).
+//      * `21..23`, `28..31`: unmapped (reads `8'hFF`, writes ignored).
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_dmac (
@@ -12,6 +79,7 @@ module pc9821_dmac (
     input  wire        write,
     input  wire [4:0]  idx,
     input  wire [7:0]  din,
+    input  wire        dma_1m_mask,
     output reg  [7:0]  dout_comb,
 
     input  wire [3:0]  dev_drq,
@@ -37,13 +105,15 @@ module pc9821_dmac (
     output wire        mem_tc
 );
 
-  // Index in the 0x01..0x29 window, not the port number.
+  // Register index (not raw I/O port): 0..20 cover the 0x01..0x29 window (0..7 addr/count, 8 cmd/stat,
+  // 9 sw_req, 10..15 mask/mode/clear, 16..19 bank, 20 bound), 24..27 map to 0x0E05..0x0E0B (high address
+  // bits 30:24), and 21..23 / 28..31 are unmapped (read 0xFF, writes ignored).
   localparam [4:0] R_CLEAR_FF  = 5'd12;
   localparam [4:0] R_MASTER    = 5'd13;
   localparam [4:0] R_CLEARMSK  = 5'd14;
   localparam [4:0] R_ALLMSK    = 5'd15;
   localparam [4:0] R_BOUND     = 5'd20;
-  localparam [2:0] R_HI        = 3'b110;   // 24-27: ports 0x0E05-0x0E0B, address bits 31:24 (NP2kai dmac_oe05)
+  localparam [2:0] R_HI        = 3'b110;   // 24-27: ports 0x0E05-0x0E0B, address bits 30:24; bit 7 readback-only (NP2kai dmac_oe05)
 
   // Autoinitialize reloads as the 8237 datasheet says; NP2kai does not.
   reg [30:0] ch_addr [0:3];
@@ -58,7 +128,18 @@ module pc9821_dmac (
   end
   reg [31:0] org_qlo;
   reg [14:0] org_qc1;
-  wire [39:0] org_q = {org_qc1[7:0], org_qlo};
+  reg [5:0]  org_valid [0:3];
+  reg [5:0]  org_byp_wl;
+  reg [7:0]  org_byp_din;
+  reg        org_byp_bank;
+  wire [7:0] org_eff_b0 = org_byp_wl[0] ? org_byp_din : (org_valid[cur][0] ? org_qlo[7:0]   : 8'h00);
+  wire [7:0] org_eff_b1 = org_byp_wl[1] ? org_byp_din : (org_valid[cur][1] ? org_qlo[15:8]  : 8'h00);
+  wire [7:0] org_eff_b2 = org_byp_wl[2] ? org_byp_din : (org_valid[cur][2] ? org_qlo[23:16] : 8'h00);
+  wire [7:0] org_eff_b3 = org_byp_wl[3] ? org_byp_din : (org_valid[cur][3] ? org_qlo[31:24] : 8'h00);
+  wire [7:0] org_eff_c0 = org_byp_wl[4] ? org_byp_din : (org_valid[cur][4] ? org_qc1[7:0]   : 8'h00);
+  wire [6:0] org_eff_hi = org_byp_wl[5] ? (org_byp_bank ? 7'd0 : org_byp_din[6:0])
+                                        : (org_valid[cur][5] ? org_qc1[14:8] : 7'd0);
+  wire [39:0] org_q = {org_eff_c0, org_eff_b3, org_eff_b2, org_eff_b1, org_eff_b0};
   reg [7:0]  ch_mode [0:3];
   reg [1:0]  ch_bound[0:3];
   wire [7:0] bound_rd = {ch_bound[3], ch_bound[2], ch_bound[1], ch_bound[0]};
@@ -117,9 +198,10 @@ module pc9821_dmac (
   wire autoinit       = ch_mode[cur][4];
 
   wire [3:0] stat_set = fin_tc ? (4'h1 << cur) : 4'h0;
-  // A 0x11 read clears the TC bits (dmac.c:293 `dmac.stat &= 0xf0`).
+  // A 0x11 read or 0x1B master clear clears the TC bits (8237A datasheet; dmac.c:293 `dmac.stat &= 0xf0`;
+  // docs/probes/LNX-XE10-DMAMC3.TXT:219 `O 0xf0` after TC_THEN_MC).
   wire [3:0] stat_clr = (cpu_cnt_half  ? (4'h1 << cpu_chan) : 4'h0) |
-                        (cpu_status_rd ? 4'hF : 4'h0);
+                        ((cpu_status_rd || cpu_master) ? 4'hF : 4'h0);
 
   wire [3:0] mask_tc_set = (fin_tc && !autoinit) ? (4'b0001 << cur) : 4'h0;
   reg  [3:0] mask_cpu_wr, mask_cpu_val;
@@ -145,7 +227,9 @@ module pc9821_dmac (
   end
 
   wire       sw_req_wr  = cpu_wr && (idx == 5'd9);
-  wire [3:0] sw_tc_clr  = fin_tc ? (4'b0001 << cur) : 4'h0;
+  // Master clear also drops pending software requests (docs/probes/LNX-XE10-DMAMC3.TXT:267 `O 0x00` after SWREQ_THEN_MC).
+  wire [3:0] sw_tc_clr  = (fin_tc ? (4'b0001 << cur) : 4'h0) |
+                          (cpu_master ? 4'hF : 4'h0);
   wire [3:0] sw_cpu_wr  = sw_req_wr ? (4'b0001 << din[1:0]) : 4'h0;
   wire [3:0] sw_cpu_val = (sw_req_wr && din[2]) ? sw_cpu_wr : 4'h0;
 
@@ -158,7 +242,7 @@ module pc9821_dmac (
   wire [30:0] addr_step = !bound_cur[0] ? {cur_addr_q[30:16], addr_lin[15:0]}
                         : !bound_cur[1] ? {cur_addr_q[30:20], addr_lin[19:0]}
                         : addr_lin;
-  wire [30:0] addr_base = (fin_tc && autoinit) ? {org_qc1[14:8], org_q[23:0]} : addr_step;
+  wire [30:0] addr_base = (fin_tc && autoinit) ? {org_eff_hi, org_q[23:0]} : addr_step;
   // At the terminal count the decrement itself gives 0xFFFF.
   wire [15:0] cnt_base  = (fin_tc && autoinit) ? org_q[39:24] : (ch_count[cur] - 16'd1);
 
@@ -167,8 +251,11 @@ module pc9821_dmac (
   wire [1:0] cpu_ch  = cpu_bank ? cpu_bank_ch : cpu_hi ? idx[1:0] : cpu_chan;
   wire [5:0] cpu_byt = {cpu_cnt_half && lh, cpu_cnt_half && !lh, cpu_hi || cpu_bank, cpu_bank,
                         cpu_addr_half && lh, cpu_addr_half && !lh};
-  wire [6:0] din_hi  = cpu_bank ? 7'd0 : din[6:0];
-  wire       fin     = (state == S_FIN);
+  wire [6:0] din_hi   = cpu_bank ? 7'd0 : din[6:0];
+  // Port 0x0439 bit 2 = 1 zeroes bank bits 7:4 on write; reads always return the latched byte
+  // (docs/probes/LNX-XE10-DMABK_439.TXT: B0 stores/reads FF/5A, B4 preserves FF/5A on read, B4 writes A5->05).
+  wire [7:0] din_bank = dma_1m_mask ? {4'b0000, din[3:0]} : din;
+  wire       fin      = (state == S_FIN);
 
   integer i;
 
@@ -193,7 +280,7 @@ module pc9821_dmac (
   always @(posedge clk) begin
     if (org_wl[0]) org_lo[org_wa][0] <= din;
     if (org_wl[1]) org_lo[org_wa][1] <= din;
-    if (org_wl[2]) org_lo[org_wa][2] <= din;
+    if (org_wl[2]) org_lo[org_wa][2] <= din_bank;
     if (org_wl[3]) org_lo[org_wa][3] <= din;
     org_qlo <= org_lo[cur];
   end
@@ -201,6 +288,19 @@ module pc9821_dmac (
     if (org_wl[4]) org_c1[org_wa][0] <= din;
     if (org_wl[5]) org_c1[org_wa][1] <= org_wl[2] ? 8'h00 : din;
     org_qc1 <= 15'(org_c1[cur]);
+  end
+  always @(posedge clk) begin
+    if (reset) begin
+      org_byp_wl   <= 6'd0;
+      org_byp_din  <= 8'd0;
+      org_byp_bank <= 1'b0;
+      for (i = 0; i < 4; i = i + 1) org_valid[i] <= 6'd0;
+    end else begin
+      org_byp_wl   <= (org_wa == cur) ? org_wl : 6'd0;
+      org_byp_din  <= org_wl[2] ? din_bank : din;
+      org_byp_bank <= org_wl[2];
+      if (|org_wl) org_valid[org_wa] <= org_valid[org_wa] | org_wl;
+    end
   end
 
   always @(posedge clk) begin
@@ -255,12 +355,15 @@ module pc9821_dmac (
           state <= S_SEL;
         end
 
-        S_SEL: state <= S_FIRST;
+        S_SEL: begin
+          // Latch transfer direction with ld_we so a mid-S_SEL ch_mode write cannot flip S_FIRST against ld_addr.
+          cur_read   <= ch_mode[cur][3];
+          cur_verify <= (ch_mode[cur][3:2] == 2'b00);
+          state      <= S_FIRST;
+        end
 
         S_FIRST: begin
-          cur_read   <= (ch_mode[cur][3:2] == 2'b10) || (ch_mode[cur][3:2] == 2'b11);
-          cur_verify <= (ch_mode[cur][3:2] == 2'b00);
-          if (ch_mode[cur][3:2] == 2'b10 || ch_mode[cur][3:2] == 2'b11) begin
+          if (cur_read) begin
             mem_req  <= 1'b1;
             mem_addr <= mem_addr_nx;
             state    <= S_MEM;
@@ -310,7 +413,7 @@ module pc9821_dmac (
     always @(posedge clk) begin
       if (cpu_me[0] || step_me) ch_addr[gc][7:0]   <= cpu_me[0] ? din : addr_base[7:0];
       if (cpu_me[1] || step_me) ch_addr[gc][15:8]  <= cpu_me[1] ? din : addr_base[15:8];
-      if (cpu_me[2] || step_me) ch_addr[gc][23:16] <= cpu_me[2] ? din : addr_base[23:16];
+      if (cpu_me[2] || step_me) ch_addr[gc][23:16] <= cpu_me[2] ? din_bank : addr_base[23:16];
       if (cpu_me[3] || step_me) ch_addr[gc][30:24] <= cpu_me[3] ? din_hi : addr_base[30:24];
       if (cpu_me[4] || step_me) ch_count[gc][7:0]  <= cpu_me[4] ? din : cnt_base[7:0];
       if (cpu_me[5] || step_me) ch_count[gc][15:8] <= cpu_me[5] ? din : cnt_base[15:8];
@@ -330,12 +433,14 @@ module pc9821_dmac (
       case (idx)
         5'd0, 5'd2, 5'd4, 5'd6: dout_comb = lh ? ch_addr[idx[2:1]][15:8] : ch_addr[idx[2:1]][7:0];
         5'd1, 5'd3, 5'd5, 5'd7: dout_comb = lh ? ch_count[idx[2:1]][15:8] : ch_count[idx[2:1]][7:0];
-        5'd8: dout_comb = {line_req, stat};
+        // Status bits 7:4 report pending hardware or software requests (8237A/uPD71071 datasheet).
+        5'd8: dout_comb = {req, stat};
         // 0x00 on the machine; NP2kai floats it.
         R_MASTER: dout_comb = 8'h00;
-        // Low nibble only (docs/probes/RDBACK.TXT:153-156: A5 written, 05 read).
+        // Full latched byte; 0x0439 bit 2 gates the upper nibble on write (docs/probes/LNX-XE10-DMABK_439.TXT,
+        // KIT14-XE10-DMABK.TXT, RDBACK.TXT:153-156).
         5'd16, 5'd17, 5'd18, 5'd19:
-          dout_comb = {4'b0000, ch_addr[idx[1:0] + 2'd1][19:16]};
+          dout_comb = ch_addr[idx[1:0] + 2'd1][23:16];
         // Channel n's bound in bits 2n+1:2n (docs/probes/XE10Z-XE10.TXT:205, RDBACK.TXT:157).
         R_BOUND: dout_comb = bound_rd;
         5'd24, 5'd25, 5'd26, 5'd27: dout_comb = hi_q[idx[1:0]] | 8'h70;
@@ -365,7 +470,7 @@ module pc9821_dmac (
     if (cpu_ch == cur_nx) begin
       if (cpu_byt[0]) cur_addr_nx[7:0]   = din;
       if (cpu_byt[1]) cur_addr_nx[15:8]  = din;
-      if (cpu_byt[2]) cur_addr_nx[23:16] = din;
+      if (cpu_byt[2]) cur_addr_nx[23:16] = din_bank;
       if (cpu_byt[3]) cur_addr_nx[30:24] = din_hi;
     end
   end
@@ -401,7 +506,7 @@ module pc9821_dmac (
   end
   // synthesis translate_on
   assign mem_load_we = (state == S_DEV) && !(cur_read || cur_verify);
-  assign mem_load    = ((state == S_FIRST) && ch_mode[cur][3]) || mem_load_we;
+  assign mem_load    = ((state == S_FIRST) && cur_read) || mem_load_we;
 
   // synthesis translate_off
   always @(posedge clk)

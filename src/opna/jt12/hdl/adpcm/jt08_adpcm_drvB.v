@@ -19,7 +19,7 @@
     Date: 21-03-2019
 */
 
-// Local changes in this file (docs/dev/opna-vendoring.md, "Upstream"):
+// Local changes in this file (NOTICE part 3):
 //   * LOCAL FIX (PC-98 core, BRDY after a flag reset): a flag reset's BRDY clear holds for
 //     BRDY_RET chip clocks (1 us) with the unit idle, instead of one clk_en, outside playback
 //     (at the flags below).
@@ -407,9 +407,9 @@ always @(posedge clk) begin
     // Power-up is the idle case (ymfm `m_status(STATUS_BRDY)`), once the reset's clear is over.
     // During memory playback (acmd_on_b, acmd_mem_b) upstream's rule is kept: no capture covers it
     // (CPU-mode playback: the CPU-fed ADPCM-B block). Not reproduced:
-    // after the EOS rows the machine kept BRDY (and, at the first read, EOS) through three
-    // resets (FR_ADB i=0..2 time out at 4096 reads); no reference explains it
-    // (todo/audio/adpcmb-cpu-fed.md).
+    // LOCAL CHANGE (PC-98 core, comment): after the EOS rows the machine kept BRDY (and, at the
+    // first read, EOS) through three resets (FR_ADB i=0..2 time out at 4096 reads); no reference
+    // explains it (todo/audio/adpcmb-data-bus.md).
     // LOCAL CHANGE (PC-98 core, CPU-fed ADPCM-B): in CPU-mode playback a flag reset clears BRDY
     // once, at its write, and loses to a set in the same clk; EOS at the stop; PCMBSY from START,
     // and a flag reset leaves it (was `clr_flag[F_BUSY] ? 1'b0 : chon`; ymfm ymfm_opn.cpp

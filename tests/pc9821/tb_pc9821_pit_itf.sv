@@ -53,13 +53,11 @@ module tb_pc9821_pit_itf;
   endtask
 
   task automatic wait_ticks(input integer n);
-    integer seen;
+    integer cycles_to_wait;
     begin
-      seen = 0;
-      while (seen < n) begin
-        @(posedge clk);
-        if (dut.pit_tick) seen = seen + 1;
-      end
+      // At 50 MHz / 2.4576 MHz, ceil(n * 50_000_000 / 2_457_600) clk cycles guarantees n source ticks.
+      cycles_to_wait = (n * 50_000_000 + 2_457_599) / 2_457_600 + 1;
+      repeat (cycles_to_wait) @(posedge clk);
     end
   endtask
 

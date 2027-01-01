@@ -38,6 +38,7 @@ module tb_pc9821_grcg_tile_order;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .clk(clk), .reset(reset),
@@ -56,10 +57,10 @@ module tb_pc9821_grcg_tile_order;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_gr_owned(dbg_gr_owned),
+      .dbg_eg_owned(dbg_eg_owned));
 
-  integer acc_cnt = 0;
-  always @(posedge clk) if (dut.gma_en) acc_cnt <= acc_cnt + 1;
   integer cyc_cnt = 0;
   always @(posedge clk) cyc_cnt <= cyc_cnt + 1;
 
@@ -89,8 +90,8 @@ module tb_pc9821_grcg_tile_order;
 
   task automatic drain;
     begin
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0)) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      repeat (16) @(posedge clk);
     end
   endtask
 

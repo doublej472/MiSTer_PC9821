@@ -26,7 +26,8 @@ module tb_pc9821_calendar_timeset;
   integer     errors = 0;
 
   // ==== DUT ====
-  pc9821_calendar #(.SYS_CLOCK_HZ(50_000_000)) dut (
+  localparam integer HZ = 4096;
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
       .clk(clk), .rst_n(rst_n),
       .rtc_bcd(rtc_bcd), .rtc_load(rtc_load),
       .cmd_we(cmd_we), .cmd_din(cmd_din),
@@ -38,9 +39,10 @@ module tb_pc9821_calendar_timeset;
 
   task tick_once;
     begin
-      @(negedge clk);
-      dut.hz_wrap_r = 1'b1;
-      @(posedge clk);
+      send_serial(4'd0); // REGISTER HOLD -> cdat carries 1 Hz wave
+      if (!cdat) @(posedge cdat);
+      @(negedge cdat);
+      repeat (2) @(posedge clk);
       @(negedge clk);
     end
   endtask
@@ -451,12 +453,14 @@ module tb_pc9821_calendar_timeset;
 
     // Every one of the Xe10's 28 reads 1.1 s apart after a set moved exactly one second
     // (docs/probes/XE10Z-XE10.TXT:234-247), whatever the set's phase in the running second.
+    // Wait until ~20 ms before the running second expires (in HOLD, cdat rises at 0.5 s = HZ/2;
+    // timeset's STB lands ~332 cycles into the call), then issue TIMESET and verify 100 ms later
+    // it has not ticked.
     timeset(8'h00, 8'h30, 8'h12, 8'h15, 8'h63, 8'h20);
-    @(negedge clk);
-    dut.hz_cnt = 6'd62;   // 0.98 s into the second
-    dut.hz_wrap_r = 1'b0;
+    if (!cdat) @(posedge cdat);
+    repeat (HZ / 2 - 332 - (HZ / 50)) @(posedge clk);
     timeset(8'h20, 8'h30, 8'h12, 8'h15, 8'h63, 8'h20);
-    repeat (5_000_000) @(posedge clk);
+    repeat (HZ / 10) @(posedge clk);
     read_clock(s, m, h, d, mw, y);
     if (s !== 8'h20) fail("a set did not restart the second: it moved within 100 ms");
 

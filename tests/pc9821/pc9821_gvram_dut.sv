@@ -80,15 +80,11 @@ module pc9821_gvram_dut #(
   wire [15:0] gma_addr;
   wire [31:0] gma_din;
   wire  [3:0] gma_be;
-  wire        gma_we, gma_en;
+  wire        gma_we;
   wire [31:0] gma_dout;
   wire [15:0] gmb_addr;
-  wire        gmb_en;
   wire [31:0] gmb_dout;
   wire        grcg_expand_gate, grcg_tcr_gate;
-  wire        grcg_cl_valid, grcg_cl_write;
-  wire [15:0] grcg_cl_addr;
-  wire [31:0] grcg_cl_wdata;
   wire        grcg_cl_cap;
   wire        grcg_cl_arm;
   wire        grcg_cl_cap_rmw;
@@ -96,16 +92,12 @@ module pc9821_gvram_dut #(
   wire        grcg_cl_hold_rmw;
   wire  [3:0] grcg_cl_hold_datum0;
   wire  [3:0] grcg_cl_hold_mergeable;
-  wire  [3:0] grcg_cl_wbe, grcg_cl_be;
   wire [31:0] grcg_cl_tile;
-  wire        grcg_cl_rmw, grcg_cl_burst;
-  wire [63:0] grcg_cl_wdata2;
   wire        grcg_cl_cap_pair_high;
   wire        grcg_cl_cap_burst, grcg_cl_hold_valid, grcg_cl_hold_write, grcg_cl_hold_burst;
   wire [15:0] grcg_cl_cap_addr, grcg_cl_hold_addr;
-  wire  [3:0] grcg_cl_cap_wbe, grcg_cl_hold_wbe, grcg_cl_cap_be;
+  wire  [3:0] grcg_cl_cap_plane_mask, grcg_cl_hold_plane_mask, grcg_cl_hold_tcr_be, grcg_cl_cap_be;
   wire [31:0] grcg_cl_cap_wdata, grcg_cl_hold_wdata;
-  wire [63:0] grcg_cl_cap_wdata2, grcg_cl_hold_wdata2;
   wire        grcg_cl_ready, grcg_cl_done;
   wire [31:0] grcg_cpu_dout;
   wire        grcg_cpu_ready, grcg_cpu_resp_valid;
@@ -114,7 +106,6 @@ module pc9821_gvram_dut #(
   wire        egc_cl_valid, egc_cl_write;
   wire [15:0] egc_cl_addr;
   wire [31:0] egc_cl_wdata;
-  wire  [3:0] egc_cl_datum0;
   wire  [3:0] egc_cl_wbe;
   wire        egc_cl_burst;
   wire [63:0] egc_cl_wdata2;
@@ -138,8 +129,8 @@ module pc9821_gvram_dut #(
   pc9821_gvram_mem u_gmem (
       .clk(clk),
       .a_addr(gma_addr), .a_din(gma_din), .a_be(gma_be),
-      .a_we(gma_we), .a_en(gma_en), .a_dout(gma_dout),
-      .b_addr(gmb_addr), .b_en(gmb_en), .b_dout(gmb_dout)
+      .a_we(gma_we), .a_dout(gma_dout),
+      .b_addr(gmb_addr), .b_dout(gmb_dout)
   );
 
   pc9821_gvram_share u_gvr_share (
@@ -205,12 +196,12 @@ module pc9821_gvram_dut #(
       .egc_gate(gvr_gate_egc),
       .grcg_cl_cap(grcg_cl_cap), .grcg_cl_arm(grcg_cl_arm), .grcg_cl_cap_rmw(grcg_cl_cap_rmw),
       .grcg_cl_cap_burst(grcg_cl_cap_burst), .grcg_cl_cap_pair_high(grcg_cl_cap_pair_high), .grcg_cl_cap_addr(grcg_cl_cap_addr),
-      .grcg_cl_cap_wbe(grcg_cl_cap_wbe), .grcg_cl_cap_wdata(grcg_cl_cap_wdata),
-      .grcg_cl_cap_wdata2(grcg_cl_cap_wdata2), .grcg_cl_cap_be(grcg_cl_cap_be),
+      .grcg_cl_cap_plane_mask(grcg_cl_cap_plane_mask), .grcg_cl_cap_wdata(grcg_cl_cap_wdata),
+      .grcg_cl_cap_be(grcg_cl_cap_be),
       .grcg_cl_hold_valid(grcg_cl_hold_valid), .grcg_cl_hold_write(grcg_cl_hold_write),
       .grcg_cl_hold_burst(grcg_cl_hold_burst), .grcg_cl_hold_addr(grcg_cl_hold_addr),
-      .grcg_cl_hold_wbe(grcg_cl_hold_wbe), .grcg_cl_hold_wdata(grcg_cl_hold_wdata),
-      .grcg_cl_hold_wdata2(grcg_cl_hold_wdata2),
+      .grcg_cl_hold_plane_mask(grcg_cl_hold_plane_mask), .grcg_cl_hold_tcr_be(grcg_cl_hold_tcr_be),
+      .grcg_cl_hold_wdata(grcg_cl_hold_wdata),
       .grcg_cl_hold_be(grcg_cl_hold_be), .grcg_cl_hold_rmw(grcg_cl_hold_rmw),
       .grcg_cl_hold_datum0(grcg_cl_hold_datum0),
       .grcg_cl_hold_mergeable(grcg_cl_hold_mergeable),
@@ -222,7 +213,6 @@ module pc9821_gvram_dut #(
       .grcg_dbg_write(grcg_dbg_write),
       .egc_cl_valid(egc_cl_valid), .egc_cl_write(egc_cl_write),
       .egc_cl_addr(egc_cl_addr), .egc_cl_wdata(egc_cl_wdata),
-      .egc_cl_datum0(egc_cl_datum0),
       .egc_cl_wbe(egc_cl_wbe), .egc_cl_burst(egc_cl_burst),
       .egc_cl_wdata2(egc_cl_wdata2), .egc_cl_ready(egc_cl_ready),
       .egc_cpu_dout(egc_cpu_dout), .egc_cpu_ready(egc_cpu_ready),
@@ -231,7 +221,7 @@ module pc9821_gvram_dut #(
       .cl_rdata(cl_rdata),
       .grcg_cl_done(grcg_cl_done), .egc_cl_done(egc_cl_done),
       .gma_addr(gma_addr), .gma_din(gma_din), .gma_be(gma_be),
-      .gma_we(gma_we), .gma_en(gma_en), .gma_dout(gma_dout),
+      .gma_we(gma_we), .gma_en(), .gma_dout(gma_dout),
       .dbg_gfx_stats(dbg_gfx_stats),
       .dbg_walk_start(dbg_walk_start), .dbg_walk_cycle(dbg_walk_cycle),
       .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned),
@@ -246,7 +236,7 @@ module pc9821_gvram_dut #(
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
       .scan_page_q(dbg_scan_page_q),
-      .gmb_addr(gmb_addr), .gmb_en(gmb_en), .gmb_dout(gmb_dout)
+      .gmb_addr(gmb_addr), .gmb_en(), .gmb_dout(gmb_dout)
   );
 
   pc9821_grcg #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_grcg (
@@ -259,21 +249,18 @@ module pc9821_gvram_dut #(
       .cpu_din(gvr_din), .cpu_din_z(gvr_din_z), .cpu_din_f(gvr_din_f), .cpu_be(gvr_be),
       .cpu_dout(grcg_cpu_dout), .cpu_ready(grcg_cpu_ready),
       .cpu_resp_valid(grcg_cpu_resp_valid),
-      .cl_valid(grcg_cl_valid), .cl_ready(grcg_cl_ready),
-      .cl_write(grcg_cl_write), .cl_addr(grcg_cl_addr),
-      .cl_wdata(grcg_cl_wdata), .cl_wbe(grcg_cl_wbe), .cl_be(grcg_cl_be),
-      .cl_tile(grcg_cl_tile), .cl_rmw(grcg_cl_rmw), .cl_cap(grcg_cl_cap), .cl_arm(grcg_cl_arm),
+      .cl_ready(grcg_cl_ready),
+      .cl_tile(grcg_cl_tile), .cl_cap(grcg_cl_cap), .cl_arm(grcg_cl_arm),
       .cl_cap_rmw(grcg_cl_cap_rmw), .cl_hold_be(grcg_cl_hold_be),
       .cl_hold_rmw(grcg_cl_hold_rmw), .cl_hold_datum0(grcg_cl_hold_datum0),
       .cl_hold_mergeable(grcg_cl_hold_mergeable),
-      .cl_burst(grcg_cl_burst), .cl_wdata2(grcg_cl_wdata2),
       .cl_cap_burst(grcg_cl_cap_burst), .cl_cap_pair_high(grcg_cl_cap_pair_high), .cl_cap_addr(grcg_cl_cap_addr),
-      .cl_cap_wbe(grcg_cl_cap_wbe), .cl_cap_wdata(grcg_cl_cap_wdata),
-      .cl_cap_wdata2(grcg_cl_cap_wdata2), .cl_cap_be(grcg_cl_cap_be),
+      .cl_cap_plane_mask(grcg_cl_cap_plane_mask), .cl_cap_wdata(grcg_cl_cap_wdata),
+      .cl_cap_be(grcg_cl_cap_be),
       .cl_hold_valid(grcg_cl_hold_valid), .cl_hold_write(grcg_cl_hold_write),
       .cl_hold_burst(grcg_cl_hold_burst), .cl_hold_addr(grcg_cl_hold_addr),
-      .cl_hold_wbe(grcg_cl_hold_wbe), .cl_hold_wdata(grcg_cl_hold_wdata),
-      .cl_hold_wdata2(grcg_cl_hold_wdata2),
+      .cl_hold_plane_mask(grcg_cl_hold_plane_mask), .cl_hold_tcr_be(grcg_cl_hold_tcr_be),
+      .cl_hold_wdata(grcg_cl_hold_wdata),
       .cl_rdata(cl_rdata), .cl_done(grcg_cl_done), .rd_hold(grcg_rd_hold),
       .dbg_busy(grcg_dbg_busy), .dbg_rmw(grcg_dbg_rmw), .dbg_write(grcg_dbg_write),
       .dbg_grcg_store(dbg_grcg_store)
@@ -284,7 +271,7 @@ module pc9821_gvram_dut #(
       .reg_access(egc_access), .reg_fgbg(egc_fgbg), .reg_ope(egc_ope),
       .reg_fg(egc_fg), .reg_mask(egc_mask), .reg_bg(egc_bg),
       .reg_sft(egc_sft), .reg_leng(egc_leng), .reg_shift_we(egc_shift_we),
-      .cpu_page(gvr_page), .cpu_plane(gvr_plane),
+      .cpu_page(gvr_page),
       .cpu_offset(gvr_offset), .cpu_din(gvr_din), .cpu_be(gvr_be),
       .cpu_write(gvr_write),
       .cpu_valid(gvr_valid && own_egc),
@@ -292,7 +279,7 @@ module pc9821_gvram_dut #(
       .cpu_resp_valid(egc_cpu_resp_valid),
       .cl_valid(egc_cl_valid), .cl_ready(egc_cl_ready),
       .cl_write(egc_cl_write), .cl_addr(egc_cl_addr),
-      .cl_wdata(egc_cl_wdata), .cl_datum0(egc_cl_datum0), .cl_wbe(egc_cl_wbe),
+      .cl_wdata(egc_cl_wdata), .cl_wbe(egc_cl_wbe),
       .cl_burst(egc_cl_burst), .cl_wdata2(egc_cl_wdata2),
       .cl_rdata(cl_rdata), .cl_done(egc_cl_done),
       .dbg_busy(egc_dbg_busy),

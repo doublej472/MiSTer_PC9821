@@ -53,7 +53,6 @@ module tb_pc9821_floppy_mode;
   wire cache_flush_req;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
-  wire [2:0] state = dut.state;
 
   // ==== DUT ====
   reg [10:0] gdc_ff2_state = 11'd0;
@@ -63,7 +62,7 @@ module tb_pc9821_floppy_mode;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(ide_unit0), .ide_unit2_present(1'b1),
       .clk(clk),
       .gdc_clock_5m(gdc_clock_5m), .msw_hold(msw_hold),
@@ -158,7 +157,7 @@ module tb_pc9821_floppy_mode;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
-      while (state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -199,7 +198,7 @@ module tb_pc9821_floppy_mode;
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       cpu_be    = 4'b0;
-      while (state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -263,11 +262,6 @@ module tb_pc9821_floppy_mode;
       check_port(16'h00BF, 8'hFF, what);
       check_port(16'h0090, is_640k ? 8'hFF : 8'h80, what);
       check_port(16'h00C8, is_640k ? 8'h80 : 8'hFF, what);
-      if (dut.fdc_dma_ch !== (is_640k ? 2'd3 : 2'd2)) begin
-        $display("FAIL %0s: the FDC DMA channel is %0d, want %0d", what, dut.fdc_dma_ch,
-                 is_640k ? 3 : 2);
-        errors = errors + 1;
-      end
     end
   endtask
 

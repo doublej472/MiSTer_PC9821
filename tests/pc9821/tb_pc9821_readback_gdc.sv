@@ -63,12 +63,133 @@ module tb_pc9821_readback_gdc;
   wire [1:0] pal_wr_chan;
   wire [3:0] pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   wire gfx_odd_line;
   // ==== DUT ====
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
+  wire        crtc_o_display_page, crtc_o_stat_blank, crtc_o_stat_vsync;
+  wire        gfx_win_off, gfx_grph_on;
+  wire [7:0]  crtc_io_dout, cg_io_dout, gdc2_io_dout;
+  wire        pal256_wr_en;
+  wire [7:0]  pal256_wr_idx, pal256_wr_data;
+  wire [1:0]  pal256_wr_chan;
+  wire [23:0] pal256_rd_q;
+  wire        crtc_o_v_font8, crtc_o_font8;
+  wire [10:0] crtc_ank_rd_addr;
+  wire [15:0] cg_ank_word;
+  wire [6:0]  crtc_jc_rd_cell;
+  wire [1:0]  crtc_jc_rd_word;
+  wire [31:0] cg_jc_rd_q;
+  wire [12:0] crtc_cg_ram_vid_addr;
+  wire [7:0]  cg_cg_ram_vid_q;
+  wire        cg_wk_tr_read;
+  wire [13:0] cg_wk_tr_addr;
+  wire [7:0]  crtc_tram_vid_q;
+  wire [7:0]  crtc_o_v_pitch;
+  wire        crtc_o_v_col40;
+  wire        gdc2_mem_valid;
 
-  pc9821_gdc_text_dut dut (.*);
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_crtc u_crtc (
+      .crt31k(1'b0), .gfx_win_on(gfx_grph_on), .boot_order_sel(boot_order_sel),
+      .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .rst_n_vid(rst_n_sys), .pixel_ce(pixel_ce),
+      .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(crtc_io_dout),
+      .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
+      .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
+      .wk_tr_read(cg_wk_tr_read), .wk_tr_addr(cg_wk_tr_addr), .o_tram_vid_q(crtc_tram_vid_q),
+      .ank_rd_addr(crtc_ank_rd_addr), .ank_word(cg_ank_word),
+      .jc_rd_bank(jc_rd_bank), .jc_rd_cell(crtc_jc_rd_cell),
+      .jc_rd_word(crtc_jc_rd_word), .jc_rd_q(cg_jc_rd_q),
+      .cg_ram_vid_addr(crtc_cg_ram_vid_addr), .cg_ram_vid_q(cg_cg_ram_vid_q),
+      .o_v_pitch(crtc_o_v_pitch), .o_v_col40(crtc_o_v_col40),
+      .o_v_font8(crtc_o_v_font8), .o_font8(crtc_o_font8),
+      .o_v_sad(o_v_sad), .o_v_row0_stale(), .o_wk_go(o_wk_go),
+      .o_wk_k(o_wk_k), .o_wk_bank(o_wk_bank),
+      .o_vline(o_vline), .o_hdot(o_hdot), .o_htotal(o_htotal), .o_htot_m1(),
+      .o_vtotal(o_vtotal), .o_vbp(o_vbp),
+      .o_frame_end(o_frame_end), .o_cfg_snap(), .o_cfg_pending(o_cfg_pending),
+      .o_display_page(crtc_o_display_page), .o_stat_blank(crtc_o_stat_blank),
+      .o_stat_vsync(crtc_o_stat_vsync),
+      .vsync_active(vsync_active), .vsync_edge(vsync_edge),
+      .vsync_irq_arm(vsync_irq_arm), .vsync_irq(vsync_irq),
+      .disp_on(disp_on), .gfx_access_page(gfx_access_page),
+      .gfx_egc_gate(gfx_egc_gate), .gfx_egc_gate_nx(),
+      .dbg_sad(dbg_sad), .dbg_pitch(dbg_pitch), .dbg_col40(dbg_col40), .dbg_disp(dbg_disp),
+      .text_opaque(text_opaque), .text_cell(text_cell), .text_colour(text_colour),
+      .pix_dot(pix_dot), .pix_h_active(pix_h_active), .pix_v_active(pix_v_active),
+      .gfx_odd_line(gfx_odd_line), .gfx_200(),
+      .gfx_mode16(gfx_mode16), .gfx_dig(gfx_dig),
+      .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx),
+      .pal_wr_chan(pal_wr_chan), .pal_wr_data(pal_wr_data),
+      .pal256_wr_en(pal256_wr_en), .pal256_wr_idx(pal256_wr_idx),
+      .pal256_wr_chan(pal256_wr_chan), .pal256_wr_data(pal256_wr_data),
+      .pal256_rd_q(pal256_rd_q),
+      .gfx_pegc_256(gfx_pegc_256), .gfx_pegc_256e(), .gdc_ff2_state(gdc_ff2_state),
+      .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
+  );
+
+  pc9821_gfx_palette u_pal256 (
+      .clk(clk_sys), .idx(8'd0), .mode16(1'b0), .dig(32'd0),
+      .we(1'b0), .widx(4'd0), .wchan(2'd0), .wdata(4'd0), .colour(),
+      .p256_we(pal256_wr_en), .p256_widx(pal256_wr_idx),
+      .p256_wchan(pal256_wr_chan), .p256_wdata(pal256_wr_data),
+      .idx256(8'd0), .colour256(), .p256_rdata(pal256_rd_q)
+  );
+
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(100_000_000)) u_gdc2 (
+      .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
+      .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(gdc2_io_dout),
+      .vline(o_vline), .vtotal(o_vtotal), .m_vbp(o_vbp),
+      .display_page(crtc_o_display_page), .pegc_256(gfx_pegc_256),
+      .gdc_5m(gdc_ff2_state[7] && gdc_ff2_state[8]),
+      .stat_blank(crtc_o_stat_blank), .stat_vsync(crtc_o_stat_vsync),
+      .gfx_line_addr(gfx_line_addr), .gfx_walk_page(gfx_walk_page),
+      .gfx_disp(gfx_disp), .gfx_win_off(gfx_win_off), .gfx_grph_on(gfx_grph_on),
+      .egc_mem_gate(1'b0), .grcg_cg_gate(1'b0), .access_page(1'b0),
+      .mem_valid(gdc2_mem_valid), .mem_ready(1'b0),
+      .mem_write(), .mem_route_egc(), .mem_route_grcg(),
+      .mem_page(), .mem_plane(), .mem_offset(), .mem_din(), .mem_be(),
+      .mem_resp(1'b0), .mem_rdata(32'd0)
+  );
+
+  pc9821_cg u_cg (
+      .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
+      .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(cg_io_dout),
+      .cg_win_byte_sel(cg_win_byte_sel), .cg_win_rd(cg_win_rd),
+      .cg_win_dout(cg_win_dout), .cg_win_din(cg_win_din), .cg_win_we(cg_win_we),
+      .cg_win_byte_hold(cg_win_byte_hold),
+      .font_req_addr(font_req_addr), .font_req(font_req),
+      .font_word_valid(font_word_valid), .font_word_data(font_word_data),
+      .cg_rd_hold(cg_rd_hold),
+      .font_ld_addr(font_ld_addr), .font_ld_data(font_ld_data), .font_ld_we(font_ld_we),
+      .cg_record_restore(cg_record_restore), .setup_cfg(24'h763EF3),
+      .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en), .cfg_seed_reload(cfg_seed_reload),
+      .ank_rd_addr(crtc_ank_rd_addr), .ank_word(cg_ank_word),
+      .v_font8(crtc_o_v_font8), .font8(crtc_o_font8),
+      .jc_rd_bank(jc_rd_bank), .jc_rd_cell(crtc_jc_rd_cell),
+      .jc_rd_word(crtc_jc_rd_word), .jc_rd_q(cg_jc_rd_q),
+      .cg_ram_vid_addr(crtc_cg_ram_vid_addr), .cg_ram_vid_q(cg_cg_ram_vid_q),
+      .tram_vid_q(crtc_tram_vid_q),
+      .v_pitch(crtc_o_v_pitch), .v_col40(crtc_o_v_col40), .v_sad(o_v_sad),
+      .wk_go(o_wk_go), .wk_k(o_wk_k), .wk_bank_in(o_wk_bank), .hdot(o_hdot),
+      .wk_tr_read(cg_wk_tr_read), .wk_tr_addr(cg_wk_tr_addr), .dbg_wk_skips(dbg_wk_skips)
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  assign io_dout =
+      ((io_addr == 8'hA0) || (io_addr == 8'hA2)) ? gdc2_io_dout :
+      ((io_addr == 8'hA1) || (io_addr == 8'hA3) ||
+       (io_addr == 8'hA5) || (io_addr == 8'hA9)) ? cg_io_dout :
+      crtc_io_dout;
 
   integer errors = 0, cases = 0;
   reg [7:0] value;
@@ -192,10 +313,6 @@ module tb_pc9821_readback_gdc;
     read_io(8'h62, value); check("queue_drained_is_ff", {8'h00, value}, 16'h00ff);
 
     write_io(8'h62, 8'hE0);
-    if (dut.u_crtc.gdc_snd_head !== 8'h12) begin
-      $display("MISMATCH queue head: rtl=%02x np2kai=12", dut.u_crtc.gdc_snd_head);
-      errors = errors + 1;
-    end
     read_io(8'h62, value); check("read_serves_the_head", {8'h00, value}, 16'h0012);
     read_io(8'h62, value); check("read_pops_the_next", {8'h00, value}, 16'h0034);
 
@@ -247,10 +364,21 @@ module tb_pc9821_readback_gdc;
     read_io(8'hA2, value); check("slave_lpen_byte1", {8'h00, value}, 16'h0000);
     read_io(8'hA2, value); check("slave_lpen_byte2", {8'h00, value}, 16'h00f0);
     read_io(8'hA2, value); check("slave_lpen_drained_is_ff", {8'h00, value}, 16'h00ff);
-    if (dut.u_gdc2.gdc2_lr !== 5'd1) begin
-      $display("MISMATCH slave csrform byte 0 is still the line step: rtl=%02x want 01", dut.u_gdc2.gdc2_lr);
-      errors = errors + 1;
+    // Verify CSRFORM byte 0 = 1 (lr=2 line repeat) took effect on public gfx_line_addr.
+    begin : slave_lr_check
+      integer f;
+      for (f = 0; f < 2; f = f + 1) begin
+        while (o_frame_end) @(negedge clk_sys);
+        while (!o_frame_end) @(negedge clk_sys);
+      end
+      wait (o_vline == 10'd438); @(negedge clk_sys);
+      check("slave_csrform_lr_line0", gfx_line_addr, 16'h0000);
+      wait (o_vline == 10'd439); @(negedge clk_sys);
+      check("slave_csrform_lr_line1_repeat", gfx_line_addr, 16'h0000);
+      wait (o_vline == 10'd0);   @(negedge clk_sys);
+      check("slave_csrform_lr_line2_step", gfx_line_addr, 16'h0050);
     end
+    write_io(8'hA2, 8'h4B); write_io(8'hA0, 8'h00);
 
     // ==== 0xA0 status bit 0: read-back data available =====================
     // NP2kai gdc_ia0: `if (gdc.s.snd) ret |= 0x01;` (io/gdc.c:764-765) - bit 0
@@ -328,9 +456,9 @@ module tb_pc9821_readback_gdc;
     write_io(8'hA8, 8'h15);
     read_io(8'hAA, value); check("palnum15_masks_to_entry5", {8'h00, value}, 16'h0003);
     // The DAC index stays palnum & 15 (io/gdc.c:862 gdc_setanalogpal).
-    if (dut.u_crtc.pal_wr_idx !== 4'd5) begin
+    if (pal_wr_idx !== 4'd5) begin
       $display("MISMATCH display index: rtl=0x%02x np2kai=0x05 (gdc.c:862 palnum & 15)",
-               dut.u_crtc.pal_wr_idx);
+               pal_wr_idx);
       errors = errors + 1;
     end
 
@@ -468,9 +596,17 @@ module tb_pc9821_readback_gdc;
     read_io(8'h62, value); check("sync_abort_master_csrw_lo", {8'h00, value}, 16'h0056);
     read_io(8'h62, value); check("sync_abort_master_csrw_hi", {8'h00, value}, 16'h0078);
     read_io(8'h62, value); check("sync_abort_master_csrw_b2", {8'h00, value}, 16'h0001);
-    check("sync_abort_master_sync2_kept", {8'h00, dut.u_crtc.sync_live[2]}, 16'h0007);
-    check("sync_abort_master_sync3_kept", {8'h00, dut.u_crtc.sync_live[3]}, 16'h0025);
-    check("sync_abort_master_sync4_kept", {8'h00, dut.u_crtc.sync_live[4]}, 16'h0007);
+    begin : sync_abort_geom_check
+      integer f;
+      for (f = 0; f < 2; f = f + 1) begin
+        while (o_frame_end) @(negedge clk_sys);
+        while (!o_frame_end) @(negedge clk_sys);
+      end
+      @(negedge clk_sys);
+    end
+    check("sync_abort_master_htotal_kept", {6'd0, o_htotal}, 16'd848);
+    check("sync_abort_master_vtotal_kept", {6'd0, o_vtotal}, 16'd440);
+    check("sync_abort_master_vbp_kept",    {10'd0, o_vbp},   16'd25);
     write_io(8'hA2, 8'h0F);
     write_io(8'hA0, 8'h06);
     write_io(8'hA0, 8'h26);
@@ -483,31 +619,46 @@ module tb_pc9821_readback_gdc;
     write_io(8'hA2, 8'h4A);
     write_io(8'hA0, 8'h11);
     write_io(8'hA0, 8'h22);
+    write_io(8'hA2, 8'h47);
+    write_io(8'hA0, 8'h98); // would overwrite SYNC byte 7 (VBP=38) if SYNC were not aborted
+    write_io(8'hA2, 8'h47);
+    write_io(8'hA0, 8'h28); // restore PITCH 40
     write_io(8'hA2, 8'hE0);
     read_io(8'hA2, value); check("sync_abort_slave_csrw_lo", {8'h00, value}, 16'h009a);
     read_io(8'hA2, value); check("sync_abort_slave_csrw_hi", {8'h00, value}, 16'h00bc);
     read_io(8'hA2, value); check("sync_abort_slave_csrw_b2", {8'h00, value}, 16'h00f2);
-    check("sync_abort_slave_al_kept",  {6'd0, dut.u_gdc2.gdc2_sal},  16'h0190);
-    check("sync_abort_slave_vbp_kept", {10'd0, dut.u_gdc2.gdc2_svbp}, 16'd25);
-    check("sync_abort_slave_mask_lo", {8'h00, dut.u_gdc2.gdc2_mask[0]}, 16'h0011);
-    check("sync_abort_slave_mask_hi", {8'h00, dut.u_gdc2.gdc2_mask[1]}, 16'h0022);
+    read_io(8'hA2, value); check("sync_abort_slave_mask_lo", {8'h00, value}, 16'h0011);
+    read_io(8'hA2, value); check("sync_abort_slave_mask_hi", {8'h00, value}, 16'h0022);
+    begin : sync_abort_slave_win_check
+      integer f;
+      for (f = 0; f < 2; f = f + 1) begin
+        while (o_frame_end) @(negedge clk_sys);
+        while (!o_frame_end) @(negedge clk_sys);
+      end
+      wait (o_vline == 10'd0);   @(negedge clk_sys);
+      check("sync_abort_slave_win_line0_on",    {15'd0, gfx_win_off}, 16'h0000);
+      wait (o_vline == 10'd399); @(negedge clk_sys);
+      check("sync_abort_slave_win_line399_on",  {15'd0, gfx_win_off}, 16'h0000);
+      wait (o_vline == 10'd400); @(negedge clk_sys);
+      check("sync_abort_slave_win_line400_off", {15'd0, gfx_win_off}, 16'h0001);
+    end
 
-    // ==== FF2 dat 0x40/0x41 and 0x80/0x81 are NOT write-protected ===========
-    // NP2kai gdc_o6a's dat switch sets/clears GDCDISP_PLAZMA for 0x40/0x41 and
-    // 0x80/0x81 with no mode2 bit-3 test (only 0x20/0x21 test `gdc.mode2 & 0x08`),
-    // and MAME pc9821_video_ff_w protects only dat 4/5 (`((data & 0xfe) == 4) &&
-    // !m_ex_video_ff[3]`). The bit reads back through the 0x9A0 query index 5
-    // (gdc_ff2_state[6]). FAIL-FIRST: the pre-fix RTL dropped both writes while
-    // the write enable was clear.
+    // ==== FF2 dat 0x40/0x41 is NOT write-protected; 0x80/0x81 is separate ===
+    // Real Xe10 captures (docs/probes/LNX-XE10-P6AEXT.TXT C40_TSFT_WREN0/1 and
+    // C80_TSFT2_WREN0/1; docs/probes/LNX-XE10-P6AQ20.TXT QEXT_C80_81): 0x40/0x41
+    // sets/clears mode2_textshift (0x9A0 query index 5, gdc_ff2_state[6]) with
+    // mode2_wren clear, whereas 0x80/0x81 does NOT alias index 5 (it controls
+    // 0x9A0 index 0x20, gdc_ff2_ext[0]). NP2kai gdc_o6a aliases both to index 5;
+    // real Xe10 hardware wins.
     write_io(8'h6A, 8'h06);
     write_io(8'h6A, 8'h41);
-    check("ff2_plazma_set_unprotected", {15'h0, dut.u_crtc.gdc_ff2_state[6]}, 16'h0001);
+    check("ff2_plazma_set_unprotected", {15'h0, gdc_ff2_state[6]}, 16'h0001);
     write_io(8'h6A, 8'h80);
-    check("ff2_plazma_clear_unprotected", {15'h0, dut.u_crtc.gdc_ff2_state[6]}, 16'h0000);
-    write_io(8'h6A, 8'h81);
-    check("ff2_plazma_set_via_81", {15'h0, dut.u_crtc.gdc_ff2_state[6]}, 16'h0001);
+    check("ff2_plazma_untouched_by_80", {15'h0, gdc_ff2_state[6]}, 16'h0001);
     write_io(8'h6A, 8'h40);
-    check("ff2_plazma_clear_via_40", {15'h0, dut.u_crtc.gdc_ff2_state[6]}, 16'h0000);
+    check("ff2_plazma_clear_via_40", {15'h0, gdc_ff2_state[6]}, 16'h0000);
+    write_io(8'h6A, 8'h81);
+    check("ff2_plazma_untouched_by_81", {15'h0, gdc_ff2_state[6]}, 16'h0000);
 
     // ==== VERDICT ====
     $display("NOTE readback_gdc: %0d cases, %0d mismatched, sim %0t", cases, errors, $time);

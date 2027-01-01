@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_READAHEAD:
@@ -37,13 +38,14 @@ module tb_pc9821_ata_readahead;
   localparam SERIAL_BOUND = SECTORS * (HPS_FETCH + 512);
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -120,11 +122,11 @@ module tb_pc9821_ata_readahead;
   task wait_drq;
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 200000) begin
+      while (!dbg_state[0] && n < 200000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail("ATA DRQ timeout");
+      if (!dbg_state[0]) fail("ATA DRQ timeout");
     end
   endtask
 
@@ -170,7 +172,7 @@ module tb_pc9821_ata_readahead;
   end
 
   always @(posedge clk)
-    if (ad_active && dut.status_reg[3]) overlap_cycles = overlap_cycles + 1;
+    if (ad_active && dbg_state[0]) overlap_cycles = overlap_cycles + 1;
 
   always @(posedge clk) begin
     irq_prev <= irq;
@@ -184,7 +186,7 @@ module tb_pc9821_ata_readahead;
     @(negedge clk);
     rst_n = 1;
 
-    while (dut.current_cylinders !== 16'd735) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     write_byte(16'h0644, SECTORS[7:0]);
@@ -196,7 +198,8 @@ module tb_pc9821_ata_readahead;
     write_byte(16'h064E, 8'h20);
 
     // A READ SECTORS waiting for its sector reads 0xD0: docs/probes/XAUTO2-XE10-IDEKI.TXT RD_0M.
-    if (dut.status_reg !== 8'hD0) fail("READ did not enter BSY");
+    read_byte(16'h074C, status);
+    if (status !== 8'hD0) fail("READ did not enter BSY");
 
     for (s = 0; s < SECTORS; s = s + 1) begin
       wait_drq();
@@ -210,8 +213,9 @@ module tb_pc9821_ata_readahead;
     end
     t_end = cycles;
 
-    if (dut.status_reg !== 8'h50) fail("multi-sector READ did not finish READY|DSC");
-    if (dut.xfer_state !== 3'd0) fail("multi-sector READ did not return to X_IDLE");
+    read_byte(16'h074C, status);
+    if (status !== 8'h50) fail("multi-sector READ did not finish READY|DSC");
+    if (dbg_state[4:2] !== 3'd0) fail("multi-sector READ did not return to X_IDLE");
     if (ad_reqs != SECTORS)
       fail("one block request per sector expected (a lost or extra fetch)");
     if (irq_count != SECTORS)

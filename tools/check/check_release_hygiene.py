@@ -2,7 +2,7 @@
 """check_release_hygiene.py: no machine name or private path in any tracked file.
 
 The tracked tree must not name the machines it was developed and tested on, nor carry a
-private absolute path (docs/dev/policies.md, documentation and wording). The names themselves
+private absolute path (AGENTS.md, "Docs and wording"). The names themselves
 must not be written into the tree either, so the list lives in an UNTRACKED file:
 
     .build/hygiene-names.txt     one name per line; '#' starts a comment
@@ -28,6 +28,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DEFAULT_NAMES = os.path.join(ROOT, '.build', 'hygiene-names.txt')
 HOME_RE = re.compile(r'(?<![\w.])/(?:home|Users)/[A-Za-z0-9_.-]+/')
 WORD = r'[A-Za-z0-9_.-]'
+NOTICE_PATH_RE = re.compile(
+    r'(?<![A-Za-z0-9_./-])(?:'
+    r'(?:src/(?:pc9821|pcm86|memory|soc|common|opna|z486)|sys|tools|tests|docs|LICENSES)/[A-Za-z0-9_./-]*'
+    r'|(?:z486_mister\.[A-Za-z0-9_.-]+|backend\.qip|Makefile|\.gitignore|build_profile\.py|LICENSE)\b'
+    r')'
+)
 
 
 def load_names(path):
@@ -59,10 +65,27 @@ def tracked_files(root):
     return [p for p in out.decode('utf-8', 'replace').split('\0') if p]
 
 
+def check_notice_paths(text, tracked):
+    tracked_set = set(tracked)
+    tracked_dirs = set()
+    for p in tracked_set:
+        parts = p.split('/')
+        for i in range(1, len(parts)):
+            tracked_dirs.add('/'.join(parts[:i]) + '/')
+    hits = []
+    for i, line in enumerate(text.splitlines(), 1):
+        for m in NOTICE_PATH_RE.finditer(line):
+            p = m.group(0).rstrip('.,;:)')
+            if p not in tracked_set and p not in tracked_dirs:
+                hits.append('NOTICE:%d: missing repo path %r' % (i, p))
+    return hits
+
+
 def scan_tree(root, names):
     res = name_res(names)
     hits = []
-    for rel in tracked_files(root):
+    tracked = tracked_files(root)
+    for rel in tracked:
         full = os.path.join(root, rel)
         if not os.path.isfile(full) or os.path.islink(full):
             continue
@@ -70,7 +93,10 @@ def scan_tree(root, names):
             data = f.read()
         if b'\0' in data[:8192]:
             continue
-        scan_text(rel, data.decode('utf-8', 'replace'), res, hits)
+        text = data.decode('utf-8', 'replace')
+        scan_text(rel, text, res, hits)
+        if rel == 'NOTICE':
+            hits.extend(check_notice_paths(text, tracked))
     return hits
 
 
@@ -93,6 +119,12 @@ def selftest():
             f.write('# comment\nbox-a  # trailing\n\nhostb\n')
         if load_names(p) != ['box-a', 'hostb']:
             bad.append('load_names: %r' % load_names(p))
+    sample_tracked = ['src/memory/sdram_backend.sv', 'tools/profile/fit_metrics.py', 'NOTICE']
+    if check_notice_paths('see src/memory/sdram_backend.sv and tools/profile/fit_metrics.py', sample_tracked):
+        bad.append('check_notice_paths rejected valid tracked paths')
+    stale_hits = check_notice_paths('see docs/dev/opna-vendoring.md and tools/fit/fit_metrics.py', sample_tracked)
+    if len(stale_hits) != 2:
+        bad.append('check_notice_paths: got %d stale hits, want 2 (%r)' % (len(stale_hits), stale_hits))
     print('\n'.join(bad) or 'check_release_hygiene selftest: PASS (%d cases)' % len(cases))
     return 1 if bad else 0
 

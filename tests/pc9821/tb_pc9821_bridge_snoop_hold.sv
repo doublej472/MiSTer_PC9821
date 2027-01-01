@@ -12,6 +12,8 @@ module tb_pc9821_bridge_snoop_hold;
   reg cpu_ce = 1;
   reg p_snoop_valid = 0;
   reg [31:0] p_snoop_addr = 0;
+  reg c_valid = 0, c_inta = 0, p_ready = 0;
+  wire p_valid, p_inta;
   wire c_snoop_valid, p_snoop_busy;
   wire [31:0] c_snoop_addr;
 
@@ -19,7 +21,7 @@ module tb_pc9821_bridge_snoop_hold;
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_cpu_bus_bridge dut (
       .clk(clk), .reset_n(reset_n), .cpu_ce(cpu_ce),
-      .c_valid(1'b0), .c_inta(1'b0), .p_valid(), .p_inta(), .p_ready(1'b0), .c_ready(),
+      .c_valid(c_valid), .c_inta(c_inta), .p_valid(p_valid), .p_inta(p_inta), .p_ready(p_ready), .c_ready(),
       .p_resp_valid(1'b0), .p_din(32'd0), .c_resp_valid(), .c_din(),
       .p_flush_req(1'b0), .c_flush_req(), .c_flush_busy(1'b0), .p_flush_busy(),
       .c_flush_done(1'b0), .p_flush_done(),
@@ -118,6 +120,51 @@ module tb_pc9821_bridge_snoop_hold;
     if (taken < 900) fail("too few writes exercised");
     if (rests < 10) fail("too few rest edges exercised");
     $display("%0d rest edges after five snooped edges", rests);
+
+    // Synchronous CPU reset race (FAIL-FIRST): z486 clears ext_valid_r synchronously on gclk
+    // (src/z486/bus_unit.sv:238-240 `ext_valid_r <= 1'b0;`), so when cpu_reset_n pulses low and
+    // releases while cpu_ce == 0 (OUT 0xF0 at a throttled speed), c_valid/c_inta stay high until
+    // the next enabled CPU edge. The bridge must mask p_valid and p_inta low both while !reset_n
+    // AND after reset_n rises until cpu_ce=1 clocks the CPU to clear its stale request.
+    @(negedge clk);
+    cpu_ce = 0; c_valid = 1; c_inta = 1; p_ready = 1;
+    @(posedge clk); // platform accepts while cpu_ce=0 -> acc_pend <= 1
+    @(negedge clk);
+    p_ready = 0; reset_n = 0;
+    #1;
+    if (p_valid !== 1'b0 || p_inta !== 1'b0)
+      fail("p_valid/p_inta leaked high while !reset_n with c_valid held on a disabled edge");
+    @(posedge clk); // !reset_n clears acc_pend while cpu_ce=0 and c_valid/c_inta stay 1
+    #1;
+    if (p_valid !== 1'b0 || p_inta !== 1'b0)
+      fail("p_valid/p_inta re-asserted while !reset_n after acc_pend cleared");
+    // Now release reset_n while cpu_ce is STILL 0 and c_valid/c_inta are STILL held high!
+    @(negedge clk);
+    reset_n = 1; p_ready = 1;
+    #1;
+    if (p_valid !== 1'b0 || p_inta !== 1'b0)
+      fail("FAIL-FIRST: p_valid/p_inta re-asserted on reset_n release while cpu_ce=0 with stale c_valid");
+    @(posedge clk);
+    #1;
+    if (p_valid !== 1'b0 || p_inta !== 1'b0)
+      fail("FAIL-FIRST: p_valid/p_inta re-asserted on disabled cycle after reset_n release");
+    // On the cpu_ce=1 cycle BEFORE the edge that clears z486's ext_valid_r, p_valid/p_inta must STILL be masked.
+    @(negedge clk);
+    cpu_ce = 1;
+    #1;
+    if (p_valid !== 1'b0 || p_inta !== 1'b0)
+      fail("FAIL-FIRST: p_valid/p_inta leaked on the first cpu_ce=1 edge before stale c_valid cleared");
+    @(posedge clk); // CPU clocks out of reset and clears ext_valid_r; bridge clears rst_hold.
+    @(negedge clk);
+    c_valid = 0; c_inta = 0; p_ready = 0;
+    #1;
+    // Next fresh CPU request must pass through immediately with zero added latency.
+    c_valid = 1;
+    #1;
+    if (p_valid !== 1'b1)
+      fail("fresh post-reset request was blocked after rst_hold should have cleared");
+    c_valid = 0; c_inta = 0;
+
     if (errors != 0) $fatal(1, "TB_PC9821_BRIDGE_SNOOP_HOLD: FAIL (%0d errors)", errors);
     $display("%0d snoops, every one taken once, in order, from the hold", taken);
     $display("TB_PC9821_BRIDGE_SNOOP_HOLD: PASS");

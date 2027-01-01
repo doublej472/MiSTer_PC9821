@@ -1,3 +1,29 @@
+// Multi-source framed byte multiplexer for debug log streams.
+//
+// Port-group contract:
+// 1. Clock & Reset:
+//    - Single synchronous clock `clk`; no reset port (power-up-initialized state only:
+//      `locked`, `sel`, `last`, `left`, `typed` start at 0).
+// 2. Handshake Type:
+//    - Input lanes `0..N-1`: valid/accept (`in_we[i]` / `in_accept[i]`). Each producer must
+//      hold `in_we[i]` and `in_byte[8*i +: 8]` stable until `in_we[i] && in_accept[i]`.
+//    - Output stream: valid/accept (`out_we` / `out_accept`). `out_we` and `out_byte` are
+//      combinationally forwarded from the selected input; `in_accept` depends combinationally
+//      on `out_accept` (sink must not derive `out_accept` combinationally from `in_accept`).
+// 3. Latency / Mode Asymmetry:
+//    - 0-cycle combinational arbitration and byte pass-through; state updates on `posedge clk`
+//      when `out_we && out_accept`.
+//    - Unlocked: round-robin across `0..N-1` starting after `last`. Any accepted non-0xA5
+//      byte passes through as a 1-byte transfer and advances `last`.
+//    - Locked: accepting `0xA5` locks onto that lane until all `dbg_rec_len(type)` bytes of
+//      the record are transferred. No-stall-mid-record contract: while locked, all other lanes
+//      are masked (`have = in_we[sel]`), so a source stalling mid-record blocks all other lanes.
+// 4. Packing / Valid Ranges:
+//    - Parameter `N >= 1` (elaboration-guarded). `in_byte` packs lane `i` in `in_byte[8*i +: 8]`.
+//    - Record framing: `0xA5 <type> <payload...>` with fixed per-type total length in
+//      `dbg_rec_len` (5..34 bytes). An unknown `<type>` after `0xA5` is fatal in simulation
+//      and falls back to length 2 (releasing the lock immediately after `<type>`) in synthesis.
+`timescale 1ns / 1ps
 `default_nettype none
 /* verilator lint_off PROCASSINIT */
 module pc9821_dbg_mux #(
@@ -11,29 +37,11 @@ module pc9821_dbg_mux #(
     output wire         out_we,
     input  wire         out_accept
 );
-  function automatic [5:0] dbg_rec_len(input [7:0] t);
-    case (t)
-      8'h01: dbg_rec_len = 6'd8;
-      8'h02: dbg_rec_len = 6'd16;
-      8'h03: dbg_rec_len = 6'd12;
-      8'h04: dbg_rec_len = 6'd18;
-      8'h05: dbg_rec_len = 6'd9;
-      8'h06: dbg_rec_len = 6'd9;
-      8'h07, 8'h08, 8'h09, 8'h0A: dbg_rec_len = 6'd5;
-      8'h0B: dbg_rec_len = 6'd12;
-      8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h16, 8'h17, 8'h18: dbg_rec_len = 6'd7;
-      8'h19: dbg_rec_len = 6'd9;
-      8'h1E, 8'h1F: dbg_rec_len = 6'd7;
-      8'h20, 8'h21: dbg_rec_len = 6'd34;
-      8'h30, 8'h31: dbg_rec_len = 6'd15;
-      8'h32: dbg_rec_len = 6'd8;
-      8'h43: dbg_rec_len = 6'd15;
-      8'h44: dbg_rec_len = 6'd13;
-      8'h50, 8'h51, 8'h52, 8'h53, 8'h54, 8'h55, 8'h56: dbg_rec_len = 6'd7;
-      8'h5E, 8'h5F: dbg_rec_len = 6'd7;
-      default: dbg_rec_len = 6'd2;
-    endcase
-  endfunction
+  import pc9821_dbg_pkg::*;
+
+  generate if (N < 1) begin : g_bad_n
+    pc9821_dbg_mux_requires_n_ge_1 bad_n ();
+  end endgenerate
 
   localparam integer SW = (N <= 1) ? 1 : $clog2(N);
   reg            locked = 1'b0;
@@ -84,6 +92,11 @@ module pc9821_dbg_mux #(
       end
     end
   end
+  // synthesis translate_off
+  always @(posedge clk)
+    if (have && out_accept && locked && !typed && (dbg_rec_len(out_byte) == 6'd2))
+      $fatal(1, "pc9821_dbg_mux: unknown record type 0x%02x (default length 2)", out_byte);
+  // synthesis translate_on
 endmodule
 /* verilator lint_on PROCASSINIT */
 `default_nettype wire

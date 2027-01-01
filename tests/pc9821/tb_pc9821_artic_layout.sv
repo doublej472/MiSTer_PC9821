@@ -29,6 +29,7 @@ module tb_pc9821_artic_layout;
   wire cache_flush_done = cache_flush_req;
   wire [3:0] dbg_gate;
   wire [7:0] dbg_itf_stage;
+  wire [15:0] dbg_artic_hi;
   reg        cal_cdat = 0;
   reg        triple_fault_reset = 1'b0;
   reg        egc_gate = 1'b0;
@@ -52,7 +53,7 @@ module tb_pc9821_artic_layout;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
     .clk(clk), .reset(reset), .triple_fault_reset(triple_fault_reset),
     .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_be(cpu_be),
@@ -74,6 +75,7 @@ module tb_pc9821_artic_layout;
     .egc_ope(egc_ope), .egc_fg(egc_fg), .egc_mask(egc_mask), .egc_bg(egc_bg),
     .egc_sft(egc_sft), .egc_leng(egc_leng), .egc_shift_we(egc_shift_we),
     .dbg_gate(dbg_gate), .dbg_itf_stage(dbg_itf_stage),
+    .dbg_artic_hi(dbg_artic_hi),
     .cache_flush_req(cache_flush_req), .cache_flush_busy(cache_flush_busy), .cache_flush_done(cache_flush_done)
   );
 
@@ -102,7 +104,7 @@ module tb_pc9821_artic_layout;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -141,13 +143,13 @@ module tb_pc9821_artic_layout;
       errors = errors + 1;
     end
 
-    @(negedge clk);
-    dut.artic_cnt = 32'h00C3_FF00;
+    // Advance so cnt[15:8] is non-zero (~0x02) and distinct from cnt[23:16] without poking internals.
+    repeat (100_000) @(posedge clk);
 
     for (i = 0; i < 4; i = i + 1) begin
       probe_port = 16'h005D; read_byte; b5d = rd_byte;
       probe_port = 16'h005E; read_byte; b5e = rd_byte;
-      if (((b5e - b5d) & 8'hFF) > 3) begin
+      if (b5d == 8'h00 || (((b5e - b5d) & 8'hFF) > 3)) begin
         $display("FAIL 0x5E read 0x%02X while 0x5D read 0x%02X: 0x5E does not mirror 0x5D", b5e, b5d);
         errors = errors + 1;
       end
@@ -167,6 +169,51 @@ module tb_pc9821_artic_layout;
                delta, expect_ticks);
       $display("     0x5C/0x5D/0x5F are not three adjacent bytes of one counter.");
       errors = errors + 1;
+    end
+
+    // Writes to 0x5C..0x5F must not freeze the ARTIC counter: spin until cnt[7:0] == 0xFF, then
+    // issue back-to-back 32-bit writes to 0x5C..0x5F and confirm dbg_artic_hi advances while writing.
+    begin : wr_no_freeze
+      reg [15:0] hi_before;
+      reg        advanced_during_wr;
+      integer    w_iter;
+      probe_port = 16'h005C; read_byte;
+      w_iter = 0;
+      while (rd_byte != 8'hFF && w_iter < 6000) begin
+        read_byte;
+        w_iter = w_iter + 1;
+      end
+      hi_before = dbg_artic_hi;
+      advanced_during_wr = 1'b0;
+      for (w_iter = 0; w_iter < 20; w_iter = w_iter + 1) begin
+        @(negedge clk);
+        cpu_addr  = 32'h0000_005C;
+        cpu_din   = 32'h1234_5678;
+        cpu_be    = 4'b1111;
+        cpu_write = 1'b1;
+        cpu_valid = 1'b1;
+        elapsed   = 0;
+        while (!cpu_ready) begin
+          @(posedge clk);
+          if (dbg_artic_hi != hi_before) advanced_during_wr = 1'b1;
+          @(negedge clk);
+          elapsed = elapsed + 1;
+          if (elapsed > 50000) begin
+            $display("FAIL write to 0x5C..0x5F timed out");
+            errors = errors + 1;
+            break;
+          end
+        end
+        @(negedge clk);
+        cpu_valid = 1'b0;
+        cpu_write = 1'b0;
+        cpu_be    = 4'b0000;
+        @(negedge clk);
+      end
+      if (!advanced_during_wr && dbg_artic_hi == hi_before) begin
+        $display("FAIL writes to 0x5C..0x5F froze dbg_artic_hi at 0x%04x", hi_before);
+        errors = errors + 1;
+      end
     end
 
 // ==== VERDICT ====

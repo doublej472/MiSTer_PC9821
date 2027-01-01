@@ -121,7 +121,7 @@ module tb_pc9821_opna;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire [7:0] opna_io_dout;
@@ -133,7 +133,7 @@ module tb_pc9821_opna;
 
   pc9821_opna #(.SYS_CLOCK_HZ(100_000_000)) sound (
     .clk(clk), .reset(reset),
-    .io_addr(device_io_addr),
+    .reg_sel(device_io_addr[2:1]),
     .io_wr(device_io_wr && opna_cs),
     .io_rd(device_io_rd && opna_cs),
     .io_din(device_io_din),
@@ -172,7 +172,7 @@ module tb_pc9821_opna;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -191,7 +191,7 @@ module tb_pc9821_opna;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -217,7 +217,7 @@ module tb_pc9821_opna;
     end
   endtask
 
-  // Extended bank: jt12_mmr.v:558 `up_ch <= {part, selected_register[1:0]};` (chip address high bit = channel high bit).
+  // Extended bank: jt12_mmr.v:563 `up_ch <= {part, selected_register[1:0]};` (chip address high bit = channel high bit).
   task automatic sound_x(input [7:0] reg_index, input [7:0] data);
     begin
       write_byte(16'h018C, reg_index);
@@ -436,7 +436,7 @@ module tb_pc9821_opna;
       if (fm_hi < FM_MIN_SWING || fm_lo > -FM_MIN_SWING)
         fail("key-on+write: no +-2048 swing after the old note's release (key-on dropped)");
 
-      // Extended pair: jt12_mmr.v:558 (`up_ch <= {part, selected_register[1:0]};`), :359 (`!addr[1]`).
+      // Extended pair: jt12_mmr.v:563 (`up_ch <= {part, selected_register[1:0]};`), :359 (`!addr[1]`).
       write_byte(16'h0A460, 8'h73);
       sound_o(8'h28, 8'h00);
       repeat (4000) @(posedge clk);

@@ -175,12 +175,28 @@ module tb_pc9821_interrupts;
     reset_n = 1;
 
     // ICW4 0x1D (master) and 0x09 (slave): BANK4@0x4BB1-0x4BC3.
-    init_pic(16'h0000, 16'h0002, 8'h08, 8'h80, 8'h1D, 8'h7F);
+    // Negative control: with SFNM=0 (ICW4 0x0D), a second slave request is blocked while master ISR7 is set.
+    init_pic(16'h0000, 16'h0002, 8'h08, 8'h80, 8'h0D, 8'h7F);
     init_pic(16'h0008, 16'h000A, 8'h10, 8'h07, 8'h01, 8'hFD);
-    if (!dut.master.icw4_sfnm) begin
-      $display("FAIL master ICW4 0x1D did not set SFNM");
+    @(negedge clk); slave_irq[1] = 1;
+    repeat (8) @(posedge clk);
+    inta_cycle(); inta_cycle();
+    @(negedge clk); slave_irq[1] = 0;
+    write_port(16'h0008, 8'h20);
+    repeat (4) @(posedge clk);
+    @(negedge clk); slave_irq[1] = 1;
+    repeat (12) @(posedge clk);
+    if (cpu_intr) begin
+      $display("FAIL master ICW4 0x0D (SFNM=0) forwarded a second slave request while master ISR7 was set");
       errors = errors + 1;
     end
+    @(negedge clk); slave_irq[1] = 0;
+    write_port(16'h0008, 8'h20);
+    write_port(16'h0000, 8'h20);
+    repeat (4) @(posedge clk);
+
+    init_pic(16'h0000, 16'h0002, 8'h08, 8'h80, 8'h1D, 8'h7F);
+    init_pic(16'h0008, 16'h000A, 8'h10, 8'h07, 8'h01, 8'hFD);
 
     @(negedge clk);
     slave_irq[1] = 1;

@@ -23,7 +23,6 @@ module tb_pc9821_gvram_w2b_wrap;
   reg         egc_cl_write = 0;
   reg  [15:0] egc_cl_addr = 0;
   reg  [31:0] egc_cl_wdata = 0;
-  reg   [3:0] egc_cl_datum0 = 4'hF;
   reg   [3:0] egc_cl_wbe = 4'hF;
   reg         egc_cl_burst = 0;
   reg  [63:0] egc_cl_wdata2 = 0;
@@ -33,8 +32,8 @@ module tb_pc9821_gvram_w2b_wrap;
   pc9821_gvram_mem u_gmem (
       .clk(clk),
       .a_addr(gma_addr), .a_din(gma_din), .a_be(gma_be),
-      .a_we(gma_we), .a_en(gma_en), .a_dout(gma_dout),
-      .b_addr(16'd0), .b_en(1'b0), .b_dout()
+      .a_we(gma_we), .a_dout(gma_dout),
+      .b_addr(16'd0), .b_dout()
   );
 
   pc9821_gvram_arb #(.SYS_CLOCK_HZ(100_000_000)) u_arb (
@@ -50,11 +49,11 @@ module tb_pc9821_gvram_w2b_wrap;
       .grcg_expand_gate(1'b0), .grcg_tcr_gate(1'b0),
       .egc_gate(1'b1),
       .grcg_cl_cap(1'b0), .grcg_cl_arm(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
-      .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_wbe(4'd0), .grcg_cl_cap_wdata(32'd0),
-      .grcg_cl_cap_wdata2(64'd0), .grcg_cl_cap_be(4'd0),
+      .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_plane_mask(4'd0), .grcg_cl_cap_wdata(32'd0),
+      .grcg_cl_cap_be(4'd0),
       .grcg_cl_hold_valid(1'b0), .grcg_cl_hold_write(1'b0), .grcg_cl_hold_burst(1'b0),
-      .grcg_cl_hold_addr(16'd0), .grcg_cl_hold_wbe(4'd0), .grcg_cl_hold_wdata(32'd0),
-      .grcg_cl_hold_wdata2(64'd0),
+      .grcg_cl_hold_addr(16'd0), .grcg_cl_hold_plane_mask(4'd0), .grcg_cl_hold_tcr_be(4'd0),
+      .grcg_cl_hold_wdata(32'd0),
       .grcg_cl_hold_be(4'd0), .grcg_cl_hold_rmw(1'b0), .grcg_cl_hold_datum0(4'd0),
       .grcg_cl_hold_mergeable(4'd0), .grcg_cl_tile(32'd0),
       .grcg_cl_ready(),
@@ -63,7 +62,6 @@ module tb_pc9821_gvram_w2b_wrap;
       .grcg_dbg_busy(1'b0), .grcg_dbg_rmw(1'b0), .grcg_dbg_write(1'b0),
       .egc_cl_valid(egc_cl_valid), .egc_cl_write(egc_cl_write),
       .egc_cl_addr(egc_cl_addr), .egc_cl_wdata(egc_cl_wdata),
-      .egc_cl_datum0(egc_cl_datum0),
       .egc_cl_wbe(egc_cl_wbe), .egc_cl_burst(egc_cl_burst),
       .egc_cl_wdata2(egc_cl_wdata2), .egc_cl_ready(egc_cl_ready),
       .egc_cpu_dout(32'd0), .egc_cpu_ready(1'b0),

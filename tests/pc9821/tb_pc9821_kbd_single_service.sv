@@ -145,7 +145,9 @@ module tb_pc9821_kbd_single_service;
     write_port(1'b1, 8'h05);
 
     edges = 0;
-    while (dut.xfer_gap || (dut.xfer_div - dut.XFER_START + 1 !== TICK_CYCLES - 100)) @(posedge clk);
+    // Align 100 clocks before the post-reset transfer-tick wrap so a free-running divider
+    // would expire inside the 200-clock service window below.
+    repeat (TICK_CYCLES - 105) @(posedge clk);
     send_key(1'b1, 1'b0, 8'h1C);
     wait_request();
     if (edges != 1) fail("the delivery did not make exactly one request");
@@ -160,12 +162,14 @@ module tb_pc9821_kbd_single_service;
     if (edges != 1) fail("the second delivery did not make exactly one request");
     pic_dispatch();
     timeout_count = 0;
-    while (!(dut.status_reg[1] && !irq) && timeout_count < 2 * TICK_CYCLES) begin
+    while (irq && timeout_count < 2 * TICK_CYCLES) begin
       @(posedge clk);
       #1;
       timeout_count = timeout_count + 1;
     end
-    if (!(dut.status_reg[1] && !irq)) fail("no re-stroke low phase observed: scenario 2 is vacuous");
+    a0 = 1;
+    #1;
+    if (irq || !dout[1]) fail("no re-stroke low phase observed: scenario 2 is vacuous");
     @(posedge clk);
     @(negedge clk);
     a0 = 0;

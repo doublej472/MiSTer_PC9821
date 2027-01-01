@@ -156,16 +156,18 @@ module tb_pc9821_hdd_mount_in_reset;
 
     // T3: eject while a probe is in flight, then reset before a_req_done: must not resurrect probe_pending.
     hold = 1'b1;
+    p0 = probes;
     pulse_mount(1'b0, 64'd8192);
     repeat (4) @(negedge clk);
-    if (!dut.probe_busy) fail("T3 setup: probe did not go in flight");
+    if (probes == p0 || !busy) fail("T3 setup: probe did not go in flight");
     pulse_mount(1'b0, 64'd0);
     @(negedge clk); rst_n = 0;
     repeat (3) @(negedge clk);
+    p0 = probes;
     hold = 1'b0;
     rst_n = 1;
     settle;
-    if (mounted || busy || (dut.probe_pending != 2'b00))
+    if (mounted || busy || (probes != p0))
       fail("T3: reset after eject during in-flight probe resurrected probe_pending / stuck busy");
 
     // T4: eject on the exact cycle probe_go would launch a pending probe (first cycle out of reset).

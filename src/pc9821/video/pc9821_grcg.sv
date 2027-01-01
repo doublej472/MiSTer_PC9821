@@ -1,6 +1,51 @@
 // The GRCG: tile fills and compares on all four GVRAM planes at once. 0x7C = mode, 0x7E = the next of four tile bytes
 // B, R, G, E. An access through any plane window reaches all four planes (master.lib graph_clear).
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Single clock clk, active-high synchronous reset (clears mode, dmode, tile[0..3], tile_cnt,
+//      FSM to G_IDLE, cl_valid_r to 0, and dout_q to 32'hFFFF_FFFF).
+//    - SYS_CLOCK_HZ > 0 (elaboration-guarded). At SYS_CLOCK_HZ >= 80_000_000, PRESENT_REG=1
+//      disables 0-cycle cl_cap so all store presentations register through cl_hold_*.
+// 2. Handshakes:
+//    - Register write port (port_we, port_addr, port_din): write-only (port 0x7C reads open-bus
+//      0xFF on Xe10, not the mode byte; `docs/probes/RDBACK.TXT`, `docs/probes/XE10T-XE10-AUDIT.TXT`).
+//      8'h7C writes mode, latches dmode when port_din[7]=1, and resets tile_cnt=0; 8'h7E writes
+//      tile[tile_cnt] and increments tile_cnt (B->R->G->E). expand_gate=mode[7]; expand_gate_nx is
+//      a combinational lookahead reflecting a current-cycle 0x7C write (0 during reset);
+//      tcr_gate=mode[7] alone (independent of mode[6]; `docs/probes/KIT13-XE10-GDCMH.TXT`).
+//    - CPU/visitor port (route_gate, cpu_valid/write/addr/din/din_z/din_f/be -> cpu_dout/ready/
+//      resp_valid, rd_hold):
+//      * Posted writes (cpu_write=1, dmode[3:0] != 4'hF): store_accept fires in G_IDLE, pulsing
+//        cpu_ready 1 cycle later (store_ready_q) while G_STW or G_TDW drains to GVRAM.
+//      * All-planes-disabled no-op writes (dmode[3:0] == 4'hF): transition G_IDLE -> G_RESP ->
+//        G_IDLE (1-cycle cpu_ready, no GVRAM access).
+//      * TCR reads (cpu_write=0, tcr_gate=1): G_IDLE -> G_TB -> G_TBW (1 cl_done beat per column
+//        in the cpu_be span) -> G_RESP (holds while rd_hold=1, asserting cpu_ready when !rd_hold)
+//        -> G_RESP2 (1-cycle cpu_resp_valid + cpu_dout) -> G_HOLD -> G_IDLE; cpu_be==4'b0 skips
+//        G_TB/G_TBW straight to G_RESP.
+//    - Column-access seam to pc9821_gvram_arb (cl_ready, cl_rdata, cl_done, cl_tile, cl_arm,
+//      cl_cap*, cl_hold*):
+//      * Capture phase (cl_cap=1, write-only, PRESENT_REG=0): 0-cycle store presentation.
+//      * Held phase (cl_hold_valid=1, registered): write stores (cl_hold_write=1) use
+//        cl_hold_plane_mask and cl_hold_be; TCR read bursts (cl_hold_write=0, cl_hold_burst=1)
+//        use cl_hold_tcr_be (aliases be_q).
+//      * cl_arm pulses on store_accept in both PRESENT_REG modes for Xe10 hold pacing.
+//      * cl_done advances G_STW, G_TDW, and G_TBW beats (sim-asserted never outside those states).
+//    - Telemetry: dbg_busy, dbg_rmw, dbg_write, dbg_grcg_store.
+// 3. Mode asymmetry & preconditions:
+//    - cpu_din_z[k] MUST equal (cpu_din[8*k+:8]==8'h00) and cpu_din_f[k] MUST equal (==8'hFF)
+//      whenever cpu_valid && cpu_write && route_gate (enforced by sim-only $fatal).
+//    - tdw_burst (dmode[3:0]==4'h0, aligned 16-bit pair(s), and 0xFF datum bytes in RMW) issues
+//      1 or 2 (pair_both) 2-word bursts using cl_tile on both beats.
+// 4. Packing & valid ranges:
+//    - cpu_addr[15:0] = {page, offset[14:0]}; cl_tile[31:0] = {E, G, R, B} = {tile[3..0]}
+//      (captured at store_accept so later 0x7E writes do not corrupt an in-flight store).
+//    - cl_cap_plane_mask / cl_hold_plane_mask: active-high plane write mask (~dmode[3:0]).
+//    - cl_hold_datum0[3:0] / cl_hold_mergeable[3:0]: per-byte ==8'h00 and intermediate-byte
+//      (!=8'h00 && !=8'hFF) masks for RMW lane skip/merge.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_grcg #(
@@ -34,47 +79,53 @@ module pc9821_grcg #(
     output wire        cpu_ready,
     output wire        cpu_resp_valid,
 
-    output reg         cl_valid,
+    // Column-access seam to pc9821_gvram_arb:
+    // - Capture phase (cl_cap=1, write-only, PRESENT_REG=0 when SYS_CLOCK_HZ < 80 MHz):
+    //   combinational 0-cycle store presentation on cl_cap_* (write plane mask on
+    //   cl_cap_plane_mask = ~dmode[3:0], CPU byte-enables on cl_cap_be).
+    // - Held phase (cl_hold_valid=1, registered): write stores (cl_hold_write=1) use
+    //   cl_hold_plane_mask (active-high plane write mask) and cl_hold_be (walk lanes);
+    //   TCR read bursts (cl_hold_write=0, cl_hold_burst=1) use cl_hold_tcr_be (CPU
+    //   byte-enables defining the burst column span; aliases be_q with zero extra FFs).
+    // - cl_arm pulses on store_accept in both PRESENT_REG modes so the arbiter arms
+    //   Xe10 hold pacing once per CPU store.
     input  wire        cl_ready,
-    output reg         cl_write,
-    output reg  [15:0] cl_addr,
-    output wire [3:0]  cl_be,
-    output reg  [31:0] cl_wdata,
-    output reg  [3:0]  cl_wbe,
-    output reg         cl_burst,
-    output reg  [63:0] cl_wdata2,
-    output wire [31:0] cl_tile,
-    output wire        cl_rmw,
-    output wire        cl_cap,
-    output wire        cl_arm,
-    output wire        cl_cap_rmw,
-    output wire  [3:0] cl_hold_be,
-    output wire        cl_hold_rmw,
-    output wire  [3:0] cl_hold_datum0,
-    output wire  [3:0] cl_hold_mergeable,
-    output wire        cl_cap_burst,
-    output wire        cl_cap_pair_high,
-    output wire [15:0] cl_cap_addr,
-    output wire  [3:0] cl_cap_wbe,
-    output wire [31:0] cl_cap_wdata,
-    output wire [63:0] cl_cap_wdata2,
-    output wire  [3:0] cl_cap_be,
-    output wire        cl_hold_valid,
-    output wire        cl_hold_write,
-    output wire        cl_hold_burst,
-    output wire [15:0] cl_hold_addr,
-    output wire  [3:0] cl_hold_wbe,
-    output wire [31:0] cl_hold_wdata,
-    output wire [63:0] cl_hold_wdata2,
     input  wire [31:0] cl_rdata,
     input  wire        cl_done,
     input  wire        rd_hold,
+    output wire [31:0] cl_tile,
+    output wire        cl_arm,
+    // Capture-phase store presentation (valid when cl_cap=1)
+    output wire        cl_cap,
+    output wire        cl_cap_rmw,
+    output wire        cl_cap_burst,
+    output wire        cl_cap_pair_high,
+    output wire [15:0] cl_cap_addr,
+    output wire  [3:0] cl_cap_plane_mask,
+    output wire [31:0] cl_cap_wdata,
+    output wire  [3:0] cl_cap_be,
+    // Held-phase presentation (valid when cl_hold_valid=1)
+    output wire        cl_hold_valid,
+    output wire        cl_hold_write,
+    output wire        cl_hold_rmw,
+    output wire        cl_hold_burst,
+    output wire [15:0] cl_hold_addr,
+    output wire  [3:0] cl_hold_plane_mask,
+    output wire  [3:0] cl_hold_tcr_be,
+    output wire [31:0] cl_hold_wdata,
+    output wire  [3:0] cl_hold_be,
+    output wire  [3:0] cl_hold_datum0,
+    output wire  [3:0] cl_hold_mergeable,
 
     output wire        dbg_busy,
     output wire        dbg_rmw,
     output wire        dbg_write,
     output wire        dbg_grcg_store
 );
+
+  generate if (SYS_CLOCK_HZ <= 0) begin : g_bad_sys_clock_hz
+    pc9821_grcg_requires_positive_sys_clock_hz u_err ();
+  end endgenerate
 
   /* verilator lint_off UNUSEDSIGNAL */
   reg [7:0] mode;
@@ -121,8 +172,8 @@ module pc9821_grcg #(
   reg [31:0] cl_wdata_r;
   reg  [3:0] cl_datum0_r;
   reg  [3:0] cl_mergeable_r;
-  reg  [3:0] cl_wbe_r;
-  reg [63:0] cl_wdata2_r;
+  reg  [3:0] cl_plane_mask_r;
+  reg [31:0] cl_tile_r;
 
   integer i;
 
@@ -157,40 +208,31 @@ module pc9821_grcg #(
   wire   resp_held      = rd_hold && !wr_q;
   assign cpu_ready      = store_ready_q || ((gstate == G_RESP) && !resp_held);
 
-  // docs/dev/trade-candidates.md T28
+  // Register the GRCG presentation path at >= 80 MHz to close clk_sys timing.
   localparam integer PRESENT_REG = (SYS_CLOCK_HZ >= 80_000_000) ? 1 : 0;
   wire cap_store = (PRESENT_REG == 0) && store_accept;
   assign cl_arm  = store_accept;
-  assign cl_tile = cap_store ? tile_w : cl_wdata2_r[31:0];
+  assign cl_tile = cap_store ? tile_w : cl_tile_r;
   assign cl_cap_burst  = tdw_burst;
   assign cl_cap_pair_high = pair_high;
-  assign cl_cap_addr   = {cpu_addr[15], cpu_addr[14:2], tdw_burst && pair_high ? 2'b10 : 2'b00};
-  assign cl_cap_wbe    = ~dmode[3:0];
-  assign cl_cap_wdata  = tdw_burst ? 32'hFFFF_FFFF : cpu_din;
-  assign cl_cap_wdata2 = {tile_w, tile_w};
-  assign cl_cap_be     = cpu_be;
-  assign cl_hold_valid  = cl_valid_r;
-  assign cl_hold_write  = cl_write_r;
-  assign cl_hold_burst  = cl_burst_r;
-  assign cl_hold_addr   = cl_addr_r;
-  assign cl_hold_wbe    = cl_wbe_r;
-  assign cl_hold_wdata  = cl_wdata_r;
-  assign cl_hold_wdata2 = cl_wdata2_r;
-  assign cl_valid  = cap_store | cl_hold_valid;
+  assign cl_cap_addr        = {cpu_addr[15], cpu_addr[14:2], tdw_burst && pair_high ? 2'b10 : 2'b00};
+  assign cl_cap_plane_mask  = ~dmode[3:0];
+  assign cl_cap_wdata       = tdw_burst ? 32'hFFFF_FFFF : cpu_din;
+  assign cl_cap_be          = cpu_be;
+  assign cl_hold_valid      = cl_valid_r;
+  assign cl_hold_write      = cl_write_r;
+  assign cl_hold_burst      = cl_burst_r;
+  assign cl_hold_addr       = cl_addr_r;
+  assign cl_hold_plane_mask = cl_plane_mask_r;
+  assign cl_hold_tcr_be     = be_q;
+  assign cl_hold_wdata      = cl_wdata_r;
+  wire cl_valid = cap_store | cl_hold_valid;
   wire cl_valid_set = store_accept |
                       ((gstate == G_TDW) && cl_done && !tdw_p1 && p_both_q) |
                       (gstate == G_TB);
   wire cl_valid_clear = cl_valid && cl_ready;
-  assign cl_write  = cap_store ? 1'b1 : cl_hold_write;
-  assign cl_burst  = cap_store ? cl_cap_burst : cl_hold_burst;
-  assign cl_addr   = cap_store ? cl_cap_addr : cl_hold_addr;
-  assign cl_wbe    = cap_store ? cl_cap_wbe : cl_hold_wbe;
-  assign cl_wdata  = cap_store ? cl_cap_wdata : cl_hold_wdata;
   wire [3:0] cap_din0 = cpu_din_z;
   wire [3:0] cap_dinmid = ~cpu_din_z & ~cpu_din_f;
-  assign cl_wdata2 = cap_store ? cl_cap_wdata2 : cl_hold_wdata2;
-  assign cl_be  = cap_store ? cl_cap_be : be_q;
-  assign cl_rmw = cap_store ? dmode[6] : rmw_q;
   assign cl_cap = cap_store;
   assign cl_cap_rmw = dmode[6];
   assign cl_hold_be = be_q;
@@ -223,11 +265,11 @@ module pc9821_grcg #(
       cl_write_r <= 1'b0;
       cl_addr_r  <= 16'd0;
       cl_wdata_r <= 32'd0;
-      cl_datum0_r <= 4'b1111;
-      cl_mergeable_r <= 4'b0000;
-      cl_wbe_r   <= 4'hF;
-      cl_burst_r <= 1'b0;
-      cl_wdata2_r <= 64'd0;
+      cl_datum0_r     <= 4'b1111;
+      cl_mergeable_r  <= 4'b0000;
+      cl_plane_mask_r <= 4'hF;
+      cl_burst_r      <= 1'b0;
+      cl_tile_r       <= 32'd0;
     end else begin
       if (port_we) begin
         case (port_addr)
@@ -261,12 +303,12 @@ module pc9821_grcg #(
             p_both_q   <= pair_both;
             cl_write_r  <= 1'b1;
             cl_burst_r  <= 1'b1;
-            cl_addr_r   <= {cpu_addr[15], cpu_addr[14:2], pair_high ? 2'b10 : 2'b00};
-            cl_wbe_r    <= 4'hF;
-            cl_wdata_r  <= 32'hFFFF_FFFF;
+            cl_addr_r       <= {cpu_addr[15], cpu_addr[14:2], pair_high ? 2'b10 : 2'b00};
+            cl_plane_mask_r <= 4'hF;
+            cl_wdata_r      <= 32'hFFFF_FFFF;
             cl_datum0_r <= 4'b0000;
             cl_mergeable_r <= 4'b0000;
-            cl_wdata2_r <= {tile_w, tile_w};
+            cl_tile_r      <= tile_w;
             gstate    <= G_TDW;
           end else begin
             cl_write_r <= 1'b1;
@@ -274,9 +316,9 @@ module pc9821_grcg #(
             cl_addr_r  <= {cpu_addr[15], cpu_addr[14:2], 2'b00};
             cl_wdata_r <= cpu_din;
             cl_datum0_r <= cap_din0;
-            cl_mergeable_r <= cap_dinmid;
-            cl_wbe_r   <= ~dmode[3:0];
-            cl_wdata2_r <= {tile_w, tile_w};
+            cl_mergeable_r  <= cap_dinmid;
+            cl_plane_mask_r <= ~dmode[3:0];
+            cl_tile_r       <= tile_w;
             gstate   <= G_STW;
           end
         end
@@ -294,14 +336,13 @@ module pc9821_grcg #(
         end
 
         G_TB: begin
-          cl_write_r <= 1'b0;
-          cl_burst_r <= 1'b1;
-          cl_addr_r  <= {addr_q[15], addr_q[14:2], tcr_first};
-          cl_wbe_r   <= be_q;
-          cl_wdata_r <= 32'd0;
-          cl_datum0_r <= 4'b1111;
+          cl_write_r     <= 1'b0;
+          cl_burst_r     <= 1'b1;
+          cl_addr_r      <= {addr_q[15], addr_q[14:2], tcr_first};
+          cl_wdata_r     <= 32'd0;
+          cl_datum0_r    <= 4'b1111;
           cl_mergeable_r <= 4'b0000;
-          gstate   <= G_TBW;
+          gstate         <= G_TBW;
         end
         G_TBW: if (cl_done) begin
           if (be_q[tcr_lane]) dout_q[{tcr_lane, 3'b000} +: 8] <= tcr_byte;
@@ -320,6 +361,21 @@ module pc9821_grcg #(
       cl_valid_r <= (cl_valid_set | cl_valid_r) & ~cl_valid_clear;
     end
   end
+
+  // synthesis translate_off
+  wire [3:0] exp_din_z = {cpu_din[31:24] == 8'h00, cpu_din[23:16] == 8'h00,
+                          cpu_din[15:8]  == 8'h00, cpu_din[7:0]   == 8'h00};
+  wire [3:0] exp_din_f = {cpu_din[31:24] == 8'hFF, cpu_din[23:16] == 8'hFF,
+                          cpu_din[15:8]  == 8'hFF, cpu_din[7:0]   == 8'hFF};
+  always @(posedge clk) begin
+    if (!reset && cpu_valid && cpu_write && route_gate &&
+        ((cpu_din_z !== exp_din_z) || (cpu_din_f !== exp_din_f)))
+      $fatal(1, "pc9821_grcg: cpu_din_z=%b/cpu_din_f=%b mismatch cpu_din=0x%08x (want %b/%b)",
+             cpu_din_z, cpu_din_f, cpu_din, exp_din_z, exp_din_f);
+    if (!reset && cl_done && (gstate != G_STW) && (gstate != G_TDW) && (gstate != G_TBW))
+      $fatal(1, "pc9821_grcg: cl_done asserted outside active state (gstate=%0d)", gstate);
+  end
+  // synthesis translate_on
 
 endmodule
 

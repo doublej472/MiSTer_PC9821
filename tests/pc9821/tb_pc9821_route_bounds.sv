@@ -46,6 +46,7 @@ module tb_pc9821_route_bounds;
   // ==== DUT ====
 
   wire       tram_dma_ready, tram_dma_resp, cgw_dma_ready, cgw_dma_resp;
+  wire       tram_busy, cgw_busy;
   wire [7:0] tram_dma_dout, cgw_dma_dout;
   pc9821_window_responder #(.SYS_CLOCK_HZ(50_000_000)) tram (
       .clk(clk), .reset(reset), .route_cg(1'b0), .timing_xe10(1'b0), .gfx_scan_on(1'b0),
@@ -53,6 +54,7 @@ module tb_pc9821_route_bounds;
       .cpu_line_read(tb_line), .cpu_valid(tb_valid), .cpu_write(tb_write),
       .cpu_dout(tb_dout), .cpu_line_word(tb_line_dout),
       .cpu_ready(tb_ready), .cpu_resp_valid(tb_resp), .cpu_line_word_valid(tb_line_resp),
+      .cpu_busy(tram_busy),
       .dma_valid(1'b0), .dma_write(1'b0), .dma_addr(14'd0), .dma_din(8'h00),
       .dma_ready(tram_dma_ready), .dma_resp_valid(tram_dma_resp), .dma_dout(tram_dma_dout),
       .tram_addr(tram_addr), .tram_din(tram_din), .tram_we(tram_we), .tram_dout(tram_dout),
@@ -66,6 +68,7 @@ module tb_pc9821_route_bounds;
       .cpu_line_read(cg_line), .cpu_valid(cg_valid), .cpu_write(cg_write),
       .cpu_dout(cg_dout), .cpu_line_word(cg_line_dout),
       .cpu_ready(cg_ready), .cpu_resp_valid(cg_resp), .cpu_line_word_valid(cg_line_resp),
+      .cpu_busy(cgw_busy),
       .dma_valid(1'b0), .dma_write(1'b0), .dma_addr(14'd0), .dma_din(8'h00),
       .dma_ready(cgw_dma_ready), .dma_resp_valid(cgw_dma_resp), .dma_dout(cgw_dma_dout),
       .tram_addr(cgw_tram_addr), .tram_din(cgw_tram_din), .tram_we(cgw_tram_we),
@@ -84,9 +87,9 @@ module tb_pc9821_route_bounds;
   always @(posedge clk) begin
     if (tram_we) begin
       ram[tram_addr] <= tram_din;
-      tram_dout <= tram_din;
+      tram_dout <= (tram_addr[13] && tram_addr[0]) ? 8'hFF : tram_din;
     end else
-      tram_dout <= ram[tram_addr];
+      tram_dout <= (tram_addr[13] && tram_addr[0]) ? 8'hFF : ram[tram_addr];
   end
 
   reg [7:0] cg_store [0:31];
@@ -118,7 +121,8 @@ module tb_pc9821_route_bounds;
   task automatic tram_end;
     begin
       @(negedge clk); tb_valid = 0; tb_write = 0; tb_line = 0; tb_be = 0;
-      while (tram.state != 0) @(negedge clk);
+      while (tram_busy) @(negedge clk);
+      @(negedge clk);
     end
   endtask
   task automatic cg_req(input [11:0] a, input wr, input line, input [3:0] be, input [31:0] d);
@@ -141,7 +145,8 @@ module tb_pc9821_route_bounds;
   task automatic cg_end;
     begin
       @(negedge clk); cg_valid = 0; cg_write = 0; cg_line = 0; cg_be = 0;
-      while (cgw.state != 0) @(negedge clk);
+      while (cgw_busy) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 

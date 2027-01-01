@@ -1,6 +1,7 @@
 // tb_pc9821_ata_idcyl — the legacy-cylinder IDENTIFY word across every capacity class.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_IDCYL:
@@ -27,15 +28,17 @@ module tb_pc9821_ata_idcyl;
   reg [7:0] block_rd_addr = 0;
   wire [15:0] block_rd_data;
   wire irq;
+  wire [7:0] dbg_state;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -51,7 +54,8 @@ module tb_pc9821_ata_idcyl;
       .block_buf_data(block_buf_data),
       .block_rd_addr(block_rd_addr),
       .block_rd_data(block_rd_data),
-      .irq(irq)
+      .irq(irq),
+      .dbg_state(dbg_state)
   );
 
   integer errors = 0;
@@ -169,8 +173,9 @@ module tb_pc9821_ata_idcyl;
           fail("IDENTIFY word 54 (current cylinders)");
         end
       end
-      if (dut.xfer_state !== 3'd0) fail("IDENTIFY did not finish");
-      if (dut.status_reg !== 8'h50)
+      if (dbg_state[4:2] !== 3'd0) fail("IDENTIFY did not finish");
+      read_byte(16'h074C, value);
+      if (value !== 8'h50)
         fail("the task file did not return to the ready status after IDENTIFY");
     end
 

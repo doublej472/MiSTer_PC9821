@@ -8,7 +8,7 @@ decides it:
                       controller and its PHY run on it too: there is no separate SDRAM clock
   sdram_phase_ps      output 1's phase (the SDRAM_CLK pin clock, clk_sys's frequency). DERIVED by
                       default from the SDC's SDRAM I/O model for clk_sys
-                      (tools/fit/profile_gen.py, derive_sdram_phase); an explicit value overrides
+                      (tools/profile/profile_gen.py, derive_sdram_phase); an explicit value overrides
   trace_en            TRACE_EN (the instruction trace ring)
   perf_log_en         PERF_LOG_EN (the serial console's performance-log telemetry)
   mpu_en              MPU_EN, and with it CONF_STR_HEADER (the UART/MIDI OSD declaration)
@@ -119,7 +119,7 @@ from pathlib import Path
 
 PROJECT = "z486_mister"
 PROJECT_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(PROJECT_DIR / "tools" / "fit"))
+sys.path.insert(0, str(PROJECT_DIR / "tools" / "profile"))
 import profile_gen as pg  # noqa: E402
 
 QSF_NAME = "z486_mister.qsf"
@@ -143,6 +143,7 @@ XE10_FASTEST_CLASS_NS = 255
 XE10_CPU_CYC = 8
 XE10_HOLD_TAKE = 1 + 2 + XE10_CPU_CYC + 2
 PIXEL_HZ = 21_052_632
+PIXEL31_MIN_CLK_HZ = 51_000_000
 CLK_SYS_MAX_HZ = 133_000_000
 SDRAM_PART_LIMIT_HZ = 120_000_000
 CD_VOLUME_FIELD = "P2O[66:64],CD audio,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"
@@ -152,16 +153,13 @@ RETIRED_FIELDS = ("sdram_hz", "sdram_mhz", "sdram_sync")
 RETIRED_LOCALPARAMS = ("SDRAM_RATE_HZ", "SDRAM_SYNC")
 DQ_DDIO_WIRING = (
     (TOP_NAME, ".DQ_IN_DDIO(SDRAM_DQ_DDIO)"),
-    ("src/memory/split_sdram_backend.sv", ".DQ_IN_DDIO(DQ_IN_DDIO)"),
-    ("src/memory/sdram_sync_bridge.sv", ".DQ_IN_DDIO(DQ_IN_DDIO)"),
+    ("src/memory/sdram_backend.sv", ".DQ_IN_DDIO(DQ_IN_DDIO)"),
 )
 SDRAM_V = "src/memory/sdram.v"
 DBG_TIMING_WIRING = (
     (TOP_NAME, ".DBG_CL(SDRAM_DBG_CL)"), (TOP_NAME, ".DBG_TRCD_TRP(SDRAM_DBG_TRCD_TRP)"),
-    ("src/memory/split_sdram_backend.sv", ".DBG_CL(DBG_CL)"),
-    ("src/memory/split_sdram_backend.sv", ".DBG_TRCD_TRP(DBG_TRCD_TRP)"),
-    ("src/memory/sdram_sync_bridge.sv", ".DBG_CL(DBG_CL)"),
-    ("src/memory/sdram_sync_bridge.sv", ".DBG_TRCD_TRP(DBG_TRCD_TRP)"),
+    ("src/memory/sdram_backend.sv", ".DBG_CL(DBG_CL)"),
+    ("src/memory/sdram_backend.sv", ".DBG_TRCD_TRP(DBG_TRCD_TRP)"),
 )
 GDC_PACE_WIRING = (
     (TOP_NAME, ".GDC_WRITE_PACE_NS(GDC_WRITE_PACE_NS)"),
@@ -196,9 +194,9 @@ def xe10_hold_min_hz() -> int:
 
 
 def xe10_hold_model_problems(iobus_text: str) -> list[str]:
-    """Where pc9821_iobus.sv disagrees with the three numbers xe10_hold_problem models."""
+    """Where pc9821_iobus_wait.sv disagrees with the three numbers xe10_hold_problem models."""
     problems = []
-    ns = [int(n) for n in re.findall(r"localparam\s*\[15:0\]\s*IO_NS_\w+\s*=\s*16'\(\(SYS_CLOCK_HZ\s*\*\s*64'd(\d+)",
+    ns = [int(n) for n in re.findall(r"localparam\s*\[15:0\]\s*IO_NS_\w+\s*=\s*16'\(\((?:EFF_)?SYS_CLOCK_HZ\s*\*\s*64'd(\d+)",
                                      iobus_text)]
     if not ns or min(ns) != XE10_FASTEST_CLASS_NS:
         problems.append(f"the fastest IO_NS_* class is {min(ns) if ns else None} ns, the model has "
@@ -211,7 +209,7 @@ def xe10_hold_model_problems(iobus_text: str) -> list[str]:
         problems.append("the Xe10 hold sum no longer subtracts 2 + IO_XE10_CPU_CYC + 2 and the free walk cycles")
     if not re.search(r"io_hold\s*<=\s*xe10_hold_sum\[12\]\s*\?\s*12'd0\s*:\s*xe10_hold_sum\[11:0\]\s*;", iobus_text):
         problems.append("the S_IOWAIT load no longer clips the Xe10 hold sum at zero")
-    if not re.search(r"io_access_cycles\(base_addr\[15:0\] \+ 16'\(xl\), request_write, 1'b1\)+ - 16'd1",
+    if not re.search(r"io_access_cycles\(base_addr\[15:0\] \+ 16'\(xl\), request_write, 1'b1\)\) - 16'd1",
                      iobus_text):
         problems.append("the per-lane Xe10 class is no longer taken less one")
     return problems
@@ -250,15 +248,26 @@ def sdram_table_problems(clk_hz: int, dbg_cl: int = 0, dbg_trcd: int = 0) -> dic
     return fired
 
 
+SDRAM_ELAB_GUARD_STUBS = """\
+module sdram_requires_sys_clock_hz_le_133mhz; endmodule
+module sdram_tRAS_unsupported_for_clock_and_grade; endmodule
+module sdram_store_exit_breaks_trc; endmodule
+module sdram_trp_exceeds_cas_plus_2; endmodule
+module sdram_reset_term_exceeds_lfsr_period; endmodule
+"""
+
+
 def sdram_rtl_table(clk_hz: int, dbg_cl: int, dbg_trcd: int, scratch: Path) -> tuple[dict, set]:
     """sdram.v elaborated by Verilator (--json-only) at SYS_CLOCK_HZ = clk_hz, FAST_GRADE 0: the localparams
     sdram_table models and the names of the elaboration-check generate blocks that exist."""
     with tempfile.TemporaryDirectory(dir=scratch) as mdir:
+        stubs = Path(mdir) / "sdram_elab_guards.v"
+        stubs.write_text(SDRAM_ELAB_GUARD_STUBS)
         run = subprocess.run(
             ["verilator", "--json-only", "-Wno-fatal", "-Wno-lint", "-Wno-style",
              f"-GSYS_CLOCK_HZ={clk_hz}", "-GFAST_GRADE=0", "-GADQM=1", f"-GDBG_CL={dbg_cl}",
              f"-GDBG_TRCD_TRP={dbg_trcd}", "--top-module", "sdram", "--Mdir", mdir,
-             str(PROJECT_DIR / SDRAM_V)], capture_output=True, text=True)
+             str(PROJECT_DIR / SDRAM_V), str(stubs)], capture_output=True, text=True)
         if run.returncode:
             raise RuntimeError(f"verilator --json-only failed: {run.stderr.strip()[-400:]}")
         tree = json.loads((Path(mdir) / "Vsdram.tree.json").read_text())
@@ -319,8 +328,7 @@ def sdram_table_selftest() -> int:
     return failures
 OUT_DDIO_WIRING = (
     (TOP_NAME, ".OUT_DDIO(SDRAM_OUT_DDIO)"),
-    ("src/memory/split_sdram_backend.sv", ".OUT_DDIO(OUT_DDIO)"),
-    ("src/memory/sdram_sync_bridge.sv", ".OUT_DDIO(OUT_DDIO)"),
+    ("src/memory/sdram_backend.sv", ".OUT_DDIO(OUT_DDIO)"),
 )
 
 
@@ -377,8 +385,7 @@ class Config:
 
         It follows mpu_en rather than being a second knob, so there is ONE decision point. It
         cannot be built in the RTL from MPU_EN: a string ternary is zero-padded to the longer
-        branch's width on the high side, so the false branch would carry leading NULs and move
-        the base bitstream (z486_mister.sv's CONF_STR_HEADER comment has the measurement).
+        branch's width on the high side, so the false branch would carry leading NULs.
         """
         return "PC9821;UART115200(Turbo 115200),MIDI;" if self.mpu_en else "PC9821;;"
 
@@ -473,7 +480,7 @@ class Config:
         """The video PLL: FRACTIONAL and RECONFIGURABLE in every build, GENERATED at its 24 kHz
         setting (42.105 MHz), the one the guest starts in, so a core load reconfigures nothing; the
         SDC re-declares its clock at the fastest run-time setting, the 31 kHz clock (50.336 MHz), so
-        the fitter times the video domain at 19.87 ns (tools/fit/profile_gen.py, the video PLL section).
+        the fitter times the video domain at 19.87 ns (tools/profile/profile_gen.py, the video PLL section).
         pc9821_vpll_ctl moves it to the 31 kHz clock and back on 0x09A8 bit 0. No TV-rate proxy
         generation is asked for."""
         return pg.VpllRequest(False)
@@ -545,10 +552,10 @@ class Config:
                             "at 133 MHz")
         if CLK_SYS_MIN_HZ <= self.clk_sys_hz and xe10_hold_problem(self.clk_sys_hz):
             problems.append(xe10_hold_problem(self.clk_sys_hz))
-        if self.clk_sys_hz <= PIXEL_HZ:
-            problems.append(f"clk_sys {self.clk_sys_hz:_} Hz cannot carry the {PIXEL_HZ:_} Hz dot "
-                            "enable (pc9821_dot_ce); the analog converters run on the video PLL's "
-                            "clock and no longer constrain clk_sys")
+        if self.clk_sys_hz < PIXEL31_MIN_CLK_HZ:
+            problems.append(f"clk_sys {self.clk_sys_hz:_} Hz must be >= {PIXEL31_MIN_CLK_HZ:_} Hz "
+                            "(> 2 x 25.168 MHz) so 31 kHz mode never emits consecutive pixel_ce "
+                            "pulses (pc9821_dot_ce)")
         if self.hdmi_rclk_q2 and not self.hdmi_rclk:
             problems.append("hdmi_rclk_q2 places pll_hdmi's REGIONAL clock control block; it needs "
                             "hdmi_rclk")
@@ -607,7 +614,7 @@ SPEED_FIT_ASSIGNMENTS: tuple[tuple[str, str], ...] = (
     ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
     ("PHYSICAL_SYNTHESIS_EFFORT", "EXTRA"),
     ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "ON"),
-    # OFF: see docs/dev/fitting.md, "Register retiming is off".
+    # OFF: register retiming destabilizes SDRAM I/O and pll_hdmi placement.
     ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
     ("OPTIMIZATION_TECHNIQUE", "SPEED"),
     ("MUX_RESTRUCTURE", "ON"),
@@ -1788,9 +1795,9 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / TOP_NAME, ".DQ_IN_DDIO(SDRAM_DQ_DDIO),", "")
 
-    @plant("bridge: DQ_IN_DDIO not passed on to sdram.v")
+    @plant("backend: DQ_IN_DDIO not passed on to sdram.v")
     def _(root, cfg):
-        sub(root / "src/memory/sdram_sync_bridge.sv", ",\n      .DQ_IN_DDIO(DQ_IN_DDIO)", "")
+        sub(root / "src/memory/sdram_backend.sv", ",\n      .DQ_IN_DDIO(DQ_IN_DDIO)", "")
 
     @plant("top level: SDRAM_OUT_DDIO flipped against the record")
     def _(root, cfg):
@@ -1804,13 +1811,9 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / TOP_NAME, ".OUT_DDIO(SDRAM_OUT_DDIO),", "")
 
-    @plant("backend: OUT_DDIO not passed on to the bridge")
+    @plant("backend: OUT_DDIO not passed on to sdram.v")
     def _(root, cfg):
-        sub(root / "src/memory/split_sdram_backend.sv", ",\n      .OUT_DDIO(OUT_DDIO)", "")
-
-    @plant("bridge: OUT_DDIO not passed on to sdram.v")
-    def _(root, cfg):
-        sub(root / "src/memory/sdram_sync_bridge.sv", ",\n      .OUT_DDIO(OUT_DDIO)", "")
+        sub(root / "src/memory/sdram_backend.sv", ",\n      .OUT_DDIO(OUT_DDIO)", "")
 
     @plant("qsf: the cell build's fabric-OE line dropped (the OE would be packed again)")
     def _(root, cfg):
@@ -2212,9 +2215,9 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / TOP_NAME, ".GDC_FIG_PACE_NS(GDC_FIG_PACE_NS),", "")
 
-    @plant("wiring: the tRCD/tRP override dropped at the bridge (sdram.v would build the derived value)")
+    @plant("wiring: the tRCD/tRP override dropped at the backend (sdram.v would build the derived value)")
     def _(root, cfg):
-        sub(root / "src/memory/sdram_sync_bridge.sv", ".DBG_TRCD_TRP(DBG_TRCD_TRP)", "")
+        sub(root / "src/memory/sdram_backend.sv", ".DBG_TRCD_TRP(DBG_TRCD_TRP)", "")
 
     @plant("qsf: the record gains dbg_sdram_cl2 the top level does not carry")
     def _(root, cfg):
@@ -2405,14 +2408,14 @@ def selftest() -> int:
             print(f"selftest: {' '.join(argv)} resolves")
     failures += sdram_table_selftest()
     xe10_drift = xe10_hold_model_problems(
-        (PROJECT_DIR / "src/pc9821/core/pc9821_iobus.sv").read_text())
+        (PROJECT_DIR / "src/pc9821/core/pc9821_iobus_wait.sv").read_text())
     edge = xe10_hold_min_hz()
     if xe10_drift or xe10_hold_problem(edge) or not xe10_hold_problem(edge - 1):
-        print("SELFTEST FAIL: the Xe10 hold floor model disagrees with pc9821_iobus.sv or its edge: "
+        print("SELFTEST FAIL: the Xe10 hold floor model disagrees with pc9821_iobus_wait.sv or its edge: "
               + "; ".join(xe10_drift or [f"edge {edge} Hz"]))
         failures += 1
     else:
-        print(f"selftest: the Xe10 hold floor is {edge:_} Hz and matches pc9821_iobus.sv")
+        print(f"selftest: the Xe10 hold floor is {edge:_} Hz and matches pc9821_iobus_wait.sv")
     for argv, refused in ((["--custom", "--clk-sys-mhz", "30"], True),
                           (["--custom", "--clk-sys-hz", str(edge - 1)], True),
                           (["--custom", "--clk-sys-hz", str(edge)], False),
@@ -2429,6 +2432,21 @@ def selftest() -> int:
             failures += 1
         else:
             print(f"selftest: {' '.join(argv)} is {'refused (Xe10 hold clips)' if refused else 'accepted'}")
+    for argv, refused in ((["--custom", "--clk-sys-mhz", "50"], True),
+                          (["--custom", "--clk-sys-hz", str(PIXEL31_MIN_CLK_HZ - 1)], True),
+                          (["--custom", "--clk-sys-hz", str(PIXEL31_MIN_CLK_HZ)], False)):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                resolve_config(None, contract_parser.parse_args(argv))
+            got = False
+        except SystemExit as exc:
+            got = "consecutive pixel_ce" in str(exc)
+        if got != refused:
+            print(f"SELFTEST FAIL: {' '.join(argv)} is {'accepted' if not got else 'refused'}, "
+                  f"want {'refused (2x 31 kHz pixel_ce floor)' if refused else 'accepted'}")
+            failures += 1
+        else:
+            print(f"selftest: {' '.join(argv)} is {'refused (2x 31 kHz pixel_ce floor)' if refused else 'accepted'}")
     for name, prof in PROFILES.items():
         if xe10_hold_problem(prof.clk_sys_hz):
             print(f"SELFTEST FAIL: preset {name} ({prof.clk_sys_hz:_} Hz) is under the Xe10 hold floor")
@@ -2563,10 +2581,6 @@ def selftest() -> int:
 
 
 
-def run_quartus() -> int:
-    return subprocess.call(["quartus_sh", "--flow", "compile", PROJECT], cwd=PROJECT_DIR)
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2594,7 +2608,6 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--no-generate", action="store_true",
                         help="apply without generating the PLL/SDC (no container needed)")
     parser.add_argument("--dry-run", action="store_true", help="print changes without writing")
-    parser.add_argument("--compile", action="store_true", help="run quartus_sh after applying")
     add_override_args(parser)
     args = parser.parse_args(argv)
     has_config_args = bool(args.profile or override_argv(args))
@@ -2660,8 +2673,6 @@ def main(argv: list[str]) -> int:
                      "--list/--show/--check")
     config = resolve_config(args.profile, args)
     apply_config(config, PROJECT_DIR, dry_run=args.dry_run, generate=not args.no_generate)
-    if args.compile and not args.dry_run:
-        return run_quartus()
     return 0
 
 

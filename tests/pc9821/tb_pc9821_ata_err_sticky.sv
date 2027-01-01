@@ -1,6 +1,7 @@
 // tb_pc9821_ata_err_sticky - STATUS.ERR survives an ERROR read and a device/head write.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_ERR_STICKY: STATUS.ERR is sticky on the hard disk the way the Xe10 shows it: after an aborted command (DEVICE RESET 0x08 on the ATA disk: status 0x51, ERROR 0x04) neither a read of the ERROR register (0x0642) nor a device/head write (0x064C = 0xA0) changes STATUS - both still read 0x51 - and the next command (IDENTIFY) then clears it to its own DRQ status 0x58, replaying the ideprobe DIAG-then-IRQ sequence whose capture reads 'after 0x08 status = 51 ; after 0x08 ERROR(0642) = 04' followed by 'pre/final status = 51 58'.
@@ -44,13 +45,14 @@ module tb_pc9821_ata_err_sticky;
   reg [7:0] value;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -107,8 +109,7 @@ module tb_pc9821_ata_err_sticky;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
-    repeat (4) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     write_byte(16'h064C, 8'hA0);

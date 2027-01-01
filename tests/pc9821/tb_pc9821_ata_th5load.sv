@@ -2,6 +2,7 @@
 // TH5's text-box access pattern - one 128x128 dialog face = 21 sectors of CDG image in three file_read-shaped reads plus a scattered directory single and a .TX2 script slice (th05/main/dialog/dialog.cpp:293 + th03/formats/cdg_load.cpp:27, faces 128x128 = 10,240 B/image, th04/sprites/main_cdg.h:24), at both BIOS command granularities (count=1 per sector, count=N per file read) - is served byte-exact with one IRQ per sector and zero aborts by BOTH opcode streams the machine's own ROM generates for it: 0x20/0x30 and the without-retry variants 0x21/0x31, whose command byte the ROM computes as (flags & 0xF7)|table[class] with flags bit 0 from the INT 1Bh caller's fn bit 5 (BANK3 file 0x03B0-0x03B8), and which NP2kai serves exactly as 0x20/0x30 (cbus/ideio.c:902-923). The two streams must cost the same cycles - an abort routes the firmware into its multi-second recovery (SRST + RECALIBRATE + the BANK3 file 0x01F3 settle of 121*(0x28-[es:0x2060]) ARTIC units = up to 4.03 s) - and the run prices the whole scene per text box and per command in clk_sys and ns at 50 MHz for the machine-target comparison.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 module tb_pc9821_ata_th5load;
 
@@ -41,10 +42,11 @@ module tb_pc9821_ata_th5load;
   reg [63:0] img_size = 64'd512 * 64'd100000;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .block_read(block_read), .block_write(block_write), .block_lba(block_lba),
@@ -401,7 +403,7 @@ module tb_pc9821_ata_th5load;
     img_mounted = 1;
     @(negedge clk);
     img_mounted = 0;
-    while (ata.current_cylinders !== 16'd735) @(negedge clk);
+    repeat (80) @(negedge clk);
     tf_write(16'h0432, 8'h00);
 
     // ==== the TH5 scene, command shape A: one command per file_read (0x20) ====

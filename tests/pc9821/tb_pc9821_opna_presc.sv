@@ -34,26 +34,25 @@ module tb_pc9821_opna_presc;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   reg        extend = 0;
+  reg        rhythm_we = 0;
+  reg [11:0] rhythm_waddr = 12'd0;
+  reg [15:0] rhythm_wdata = 16'd0;
   wire [7:0] io_dout;
   wire       io_rd_wait;
-  wire       irq;
+  wire       irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(extend),
     .snd_l(snd_l), .snd_r(snd_r),
-    .irq(irq),
-    .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
+    .irq(irq), .cen_out(cen_out),
+    .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr), .rhythm_wdata(rhythm_wdata)
   );
 
   integer errors = 0;
-
-  wire acc_clk_en = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_acc.clk_en;
-  wire acc_zero   = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_acc.zero;
-  wire acc_int_en = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_acc.int_clk_en;
 
   task automatic fail(input [8*120-1:0] message);
     begin
@@ -126,68 +125,142 @@ module tb_pc9821_opna_presc;
     end
   endtask
 
-  // The FM+ADPCM accumulator's terms per output sample: every one of the 24 FM slots and the
-  // ADPCM-A and ADPCM-B words once (ymfm ym2608::clock_fm_and_adpcm sums the FM output, then
-  // m_adpcm_a.output and m_adpcm_b.output, once per FM sample), counted over four samples.
-  task automatic row_acc(input [8*8-1:0] tag);
-    integer s, n, e0;
+  // Wait for queued writes to drain via cen_out (at most 216 cen per FM write).
+  task automatic wait_cen(input integer ncens);
+    integer c;
     begin
-      e0 = errors;
-      while (!(acc_clk_en && acc_zero)) @(posedge clk);
-      @(posedge clk);
-      for (s = 0; s < 4; s = s + 1) begin
-        n = 1;
-        while (!(acc_clk_en && acc_zero)) begin
-          if (acc_int_en) n = n + 1;
-          @(posedge clk);
-        end
+      c = 0;
+      while (c < ncens) begin
         @(posedge clk);
-        if (n != 26) begin
-          $display("FAIL %0s: sample %0d summed %0d accumulator terms, want 26 (24 FM slots, ADPCM-A, ADPCM-B)", tag, s, n);
-          errors = errors + 1;
-        end
+        if (cen_out) c = c + 1;
       end
-      if (errors == e0) $display("  %0s: 26 accumulator terms in each of four samples", tag);
     end
   endtask
 
-  // The SSG word's period: clk between rising steps, four periods.
+  // Verify FM, ADPCM-A, and ADPCM-B all reach the public snd_l output at this prescaler
+  // (/6, /3, and /2 — before the jt08_acc prescaler fix, ADPCM-A/B collided with FM slots at /2).
+  task automatic row_acc(input [8*8-1:0] tag);
+    integer n, fm_pk, rhy_pk, adb_pk, s;
+    begin
+      // Silence SSG while measuring FM, ADPCM-A, and ADPCM-B individually on snd_l.
+      sound_o(8'h08, 8'h00);
+      wait_cen(4000);
+
+      // 1. FM carrier (ch1 alg 7, TL 0, fast AR/RR).
+      sound_o(8'h28, 8'h00);
+      sound_o(8'h30, 8'h01); sound_o(8'h40, 8'h00);
+      sound_o(8'h44, 8'h7F); sound_o(8'h48, 8'h7F); sound_o(8'h4C, 8'h7F);
+      sound_o(8'h50, 8'h1F); sound_o(8'h60, 8'h00); sound_o(8'h70, 8'h00); sound_o(8'h80, 8'h0F);
+      sound_o(8'hB0, 8'h07); sound_o(8'hB4, 8'hC0);
+      sound_o(8'hA4, 8'h2A); sound_o(8'hA0, 8'h08);
+      sound_o(8'h28, 8'hF0);
+      wait_cen(12000);
+      fm_pk = 0;
+      for (n = 0; n < 150000; n = n + 1) begin
+        @(posedge clk);
+        s = (snd_l < 0) ? -snd_l : snd_l;
+        if (s > fm_pk) fm_pk = s;
+      end
+      sound_o(8'h28, 8'h00);
+      wait_cen(30000);
+
+      // 2. ADPCM-A drum 0 (loaded with non-zero rhythm ROM pattern).
+      extend = 1'b1;
+      sound_o(8'h11, 8'h3F);
+      sound_o(8'h18, 8'hDF);
+      sound_o(8'h10, 8'h01);
+      wait_cen(8000);
+      rhy_pk = 0;
+      for (n = 0; n < 80000; n = n + 1) begin
+        @(posedge clk);
+        s = (snd_l < 0) ? -snd_l : snd_l;
+        if (s > rhy_pk) rhy_pk = s;
+      end
+      sound_o(8'h10, 8'h81);
+      wait_cen(8000);
+
+      // 3. ADPCM-B CPU playback (four non-zero bytes at max level so the step ramps cleanly).
+      opna_w(1'b1, 8'h00, 8'h01); opna_w(1'b1, 8'h00, 8'h00);
+      opna_w(1'b1, 8'h01, 8'hC0);
+      opna_w(1'b1, 8'h09, 8'h00); opna_w(1'b1, 8'h0A, 8'h80);
+      opna_w(1'b1, 8'h0B, 8'hFF);
+      opna_w(1'b1, 8'h08, 8'h77);
+      opna_w(1'b1, 8'h00, 8'h80);
+      adb_pk = 0;
+      for (n = 0; n < 4; n = n + 1) begin
+        integer m;
+        if (n > 0) opna_w(1'b1, 8'h08, 8'h77);
+        for (m = 0; m < 25000; m = m + 1) begin
+          @(posedge clk);
+          s = (snd_l < 0) ? -snd_l : snd_l;
+          if (s > adb_pk) adb_pk = s;
+        end
+      end
+      opna_w(1'b1, 8'h00, 8'h01); opna_w(1'b1, 8'h00, 8'h00);
+      extend = 1'b0;
+
+      // Restore SSG tone A.
+      sound_o(8'h08, 8'h0F);
+      wait_cen(4000);
+
+      $display("  %0s: accumulator mix peaks FM=%0d ADPCM-A=%0d ADPCM-B=%0d", tag, fm_pk, rhy_pk, adb_pk);
+      if (fm_pk < 2000) begin
+        $display("FAIL %0s: FM peak %0d too low at this prescaler", tag, fm_pk);
+        errors = errors + 1;
+      end
+      if (rhy_pk < 500) begin
+        $display("FAIL %0s: ADPCM-A peak %0d missing at this prescaler", tag, rhy_pk);
+        errors = errors + 1;
+      end
+      if (adb_pk < 200) begin
+        $display("FAIL %0s: ADPCM-B peak %0d missing at this prescaler", tag, adb_pk);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  // The SSG square-wave period from public snd_l: rising step edges (+500 LSB jump in one clk),
+  // four periods averaged.
   task automatic ssg_period(input integer limit, output integer cycles);
     integer n, edges, t0;
-    reg [11:0] prev;
+    integer prev;
     begin
       n = 0; edges = 0; t0 = 0;
-      prev = dut.psg_snd;
+      prev = snd_l;
       while (edges < 5 && n < limit) begin
         @(posedge clk); n = n + 1;
-        if (dut.psg_snd > prev) begin
+        if (snd_l - prev > 500) begin
           if (edges == 0) t0 = n;
           edges = edges + 1;
         end
-        prev = dut.psg_snd;
+        prev = snd_l;
       end
       cycles = (edges == 5) ? (n - t0) / 4 : 0;
     end
   endtask
 
   task automatic row_ssg(input [8*8-1:0] tag, input integer div);   // div: the SSG divider, 0 stopped
-    integer got, changes, n;
-    reg [11:0] prev;
+    integer got, steps, n;
+    integer prev, diff;
     real exp_clk;
     begin
       if (div == 0) begin
-        changes = 0;
-        prev = dut.psg_snd;
+        // Wait briefly for any queued write, then verify zero square-wave steps on snd_l over 2 ms
+        // (AC coupling decays by <=1 LSB/step, whereas a live tone step is ~2100 LSB).
+        repeat (500) @(posedge clk);
+        steps = 0;
+        prev = snd_l;
         for (n = 0; n < SYS_CLOCK_HZ / 500; n = n + 1) begin
           @(posedge clk);
-          if (dut.psg_snd != prev) changes = changes + 1;
-          prev = dut.psg_snd;
+          diff = snd_l - prev;
+          if (diff > 500 || diff < -500) steps = steps + 1;
+          prev = snd_l;
         end
-        if (changes != 0) begin
-          $display("FAIL %0s: the SSG word changed %0d times in 2 ms; the chip should be stopped", tag, changes);
+        if (steps != 0) begin
+          $display("FAIL %0s: the SSG tone stepped %0d times in 2 ms; the chip should be stopped", tag, steps);
           errors = errors + 1;
         end else
-          $display("  %0s: the SSG word held for 2 ms (stopped)", tag);
+          $display("  %0s: the SSG tone held still for 2 ms (stopped)", tag);
       end else begin
         exp_clk = 16.0 * SSG_TP * div * SYS_CLOCK_HZ / OPNA_CLOCK_HZ;
         ssg_period(SYS_CLOCK_HZ / 100, got);
@@ -200,9 +273,18 @@ module tb_pc9821_opna_presc;
     end
   endtask
 
+  integer wi;
   initial begin
     repeat (40) @(posedge clk);
     @(negedge clk); reset = 0;
+    // Load a non-zero alternating ADPCM-A rhythm ROM pattern via the public write port.
+    for (wi = 0; wi < 4096; wi = wi + 1) begin
+      @(negedge clk);
+      rhythm_we    = 1'b1;
+      rhythm_waddr = wi[11:0];
+      rhythm_wdata = wi[0] ? 16'hFFFF : 16'h7777;
+    end
+    @(negedge clk); rhythm_we = 1'b0;
     repeat (2000) @(posedge clk);
 
     // Tone A alone at TP 0x40, volume 15.

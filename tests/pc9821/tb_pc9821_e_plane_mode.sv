@@ -13,12 +13,11 @@ module tb_pc9821_e_plane_mode;
   integer errors = 0;
 
   // ==== DUT ====
-  reg [31:2] cpu_addr = 30'd0;
-  reg [3:0]  cpu_be = 4'd0;
-  reg        cpu_write = 1'b0;
-  reg        cpu_io = 1'b0;
-  reg [31:0] cpu_din = 32'd0;
-  reg        cpu_valid = 1'b0;
+  reg         ioctl_download = 1'b0;
+  reg         ioctl_wr = 1'b0;
+  reg  [26:0] ioctl_addr = 27'd0;
+  reg  [15:0] ioctl_dout = 16'd0;
+  wire        ioctl_wait;
 
   pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b0)) dut (
@@ -29,27 +28,14 @@ module tb_pc9821_e_plane_mode;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0), .img_buff_addr(13'd0),
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(1'b0));
-
-  // ==== THE CPU SIDE ====
-  initial begin
-    force dut.memory.loader.cpu_run = 1'b1;
-    force dut.z_inta = 1'b0;
-    force dut.z_io = cpu_io;
-    force dut.z_valid = cpu_valid;
-    force dut.z_addr = cpu_addr;
-    force dut.z_be = cpu_be;
-    force dut.z_write = cpu_write;
-    force dut.z_dout = cpu_din;
-    force dut.z_burstcount = 8'd1;
-    force dut.z_line_read = 1'b0;
-  end
 
   task automatic fail(input string message);
     begin
@@ -58,64 +44,71 @@ module tb_pc9821_e_plane_mode;
     end
   endtask
 
-  task automatic out8(input [15:0] port, input [7:0] data);
+  task automatic load_pack_and_wait_cpu();
     integer waited;
     begin
       @(negedge clk_sys);
-      cpu_io = 1'b1;
-      cpu_addr = {16'd0, port[15:2]};
-      cpu_be = 4'b0001 << port[1:0];
-      cpu_write = 1'b1;
-      cpu_din = 32'd0;
-      cpu_din[{port[1:0], 3'b000} +: 8] = data;
-      cpu_valid = 1'b1;
+      ioctl_download = 1'b1;
+      repeat (4) @(negedge clk_sys);
+      while (ioctl_wait) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      ioctl_download = 1'b0;
       waited = 0;
-      while (!dut.io_cpu_ready) begin
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1) begin
         @(negedge clk_sys);
         waited = waited + 1;
-        if (waited > 5000) $fatal(1, "TB_PC9821_E_PLANE_MODE: FAIL - OUT %04x never completed", port);
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_E_PLANE_MODE: FAIL - CPU never left reset after pack load");
       end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
+  task automatic bfm_txn(input bit is_io, input bit wr, input [31:2] addr, input [3:0] be,
+                         input [31:0] wdata, output [31:0] rdata);
+    logic prev_rsp;
+    integer waited;
+    begin
       @(negedge clk_sys);
-      cpu_valid = 1'b0; cpu_be = 4'd0; cpu_write = 1'b0; cpu_io = 1'b0;
+      prev_rsp = z486_bfm_pkg::rsp_tog[0];
+      z486_bfm_pkg::req_io[0]    = is_io;
+      z486_bfm_pkg::req_write[0] = wr;
+      z486_bfm_pkg::req_line[0]  = 1'b0;
+      z486_bfm_pkg::req_addr[0]  = addr;
+      z486_bfm_pkg::req_be[0]    = be;
+      z486_bfm_pkg::req_burst[0] = 8'd1;
+      z486_bfm_pkg::req_wdata[0] = wdata;
+      z486_bfm_pkg::req_tog[0]   = ~z486_bfm_pkg::req_tog[0];
+      waited = 0;
+      while (z486_bfm_pkg::rsp_tog[0] === prev_rsp) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 5000) $fatal(1, "TB_PC9821_E_PLANE_MODE: FAIL - bus txn %s %08x never completed",
+                                  is_io ? "IO" : "MEM", {addr, 2'b00});
+      end
+      rdata = z486_bfm_pkg::rsp_rdata[0];
       repeat (4) @(negedge clk_sys);
     end
   endtask
 
-  task automatic mem32(input [31:0] addr, input bit wr, input [31:0] wdata, output [31:0] rdata);
-    integer waited;
-    bit got_resp;
+  task automatic out8(input [15:0] port, input [7:0] data);
+    reg [31:0] wdata, ignored;
     begin
-      @(negedge clk_sys);
-      cpu_io = 1'b0;
-      cpu_addr = addr[31:2];
-      cpu_be = 4'hF;
-      cpu_write = wr;
-      cpu_din = wdata;
-      cpu_valid = 1'b1;
-      got_resp = 1'b0;
-      rdata = 32'hDEAD_BEEF;
-      waited = 0;
-      while (!dut.mem_cpu_ready) begin
-        if (dut.mem_cpu_resp_valid) begin got_resp = 1'b1; rdata = dut.mem_cpu_dout; end
-        @(negedge clk_sys);
-        waited = waited + 1;
-        if (waited > 5000) $fatal(1, "TB_PC9821_E_PLANE_MODE: FAIL - an access to %08x was never accepted", addr);
-      end
-      if (dut.mem_cpu_resp_valid) begin got_resp = 1'b1; rdata = dut.mem_cpu_dout; end
-      @(negedge clk_sys);
-      cpu_valid = 1'b0; cpu_be = 4'd0; cpu_write = 1'b0;
-      if (!wr) begin
-        waited = 0;
-        while (!got_resp) begin
-          if (dut.mem_cpu_resp_valid) begin got_resp = 1'b1; rdata = dut.mem_cpu_dout; end
-          else begin
-            @(negedge clk_sys);
-            waited = waited + 1;
-            if (waited > 5000) $fatal(1, "TB_PC9821_E_PLANE_MODE: FAIL - a read of %08x was never answered", addr);
-          end
-        end
-      end
-      repeat (8) @(negedge clk_sys);
+      wdata = 32'd0;
+      wdata[{port[1:0], 3'b000} +: 8] = data;
+      bfm_txn(1'b1, 1'b1, {16'd0, port[15:2]}, 4'b0001 << port[1:0], wdata, ignored);
+    end
+  endtask
+
+  task automatic mem32(input [31:0] addr, input bit wr, input [31:0] wdata, output [31:0] rdata);
+    begin
+      bfm_txn(1'b0, wr, addr[31:2], 4'hF, wdata, rdata);
+      repeat (4) @(negedge clk_sys);
     end
   endtask
 
@@ -137,7 +130,7 @@ module tb_pc9821_e_plane_mode;
   initial begin
     repeat (8) @(negedge clk_sys);
     reset = 0;
-    repeat (200) @(negedge clk_sys);
+    load_pack_and_wait_cpu();
 
     store32(32'h000E_0004, 32'h0000_09EB);
     expect32(32'h000E_0004, 32'hFFFF_FFFF, "(a) digital mode: 0xE0004 reads FF and keeps no store (P4 V1)");
@@ -162,7 +155,7 @@ module tb_pc9821_e_plane_mode;
   end
 
   initial begin
-    #20_000_000;
+    #100_000_000;
     $fatal(1, "TB_PC9821_E_PLANE_MODE: TIMEOUT");
   end
 endmodule

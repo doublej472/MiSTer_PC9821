@@ -1,4 +1,84 @@
-`timescale 1ns / 1ns
+`timescale 1ns / 1ps
+`default_nettype none
+
+// MiSTer top-level wrapper (`emu`) for the PC-9821 (NEC Xe10) core.
+//
+// Top-level contract:
+//   1. Clock domains, reset hierarchy, and parameters:
+//      - `CLK_50M` (50 MHz board oscillator): main PLL (`pll`) and video PLL (`vpll`) reference,
+//        dynamic SDRAM phase-shift driver (`pc9821_sdram_dps`), and video PLL reconfiguration
+//        (`pll_cfg_hdmi` / `pc9821_vpll_ctl`).
+//      - `clk_sys` (`CLOCK_RATE_HZ`, set by `build_profile.py`, default 90 MHz): core peripherals
+//        (`pc9821_system`), `hps_io`, `sdram_backend`, and `sdram` controller. Inside
+//        `pc9821_system`, `pc9821_cpu_clk` derives a gated `cpu_clk` domain from `clk_sys` for
+//        `z486` and `pc9821_cpu_dbg_adapter` (bridged to `clk_sys` by `pc9821_cpu_bus_bridge`).
+//      - `CLK_AUDIO` (24.576 MHz MiSTer audio clock): CD-DA fractional-N divider (`cdda`), audio
+//        interpolator (`pc9821_audio_interp`), stereo mixer (`pc9821_audio_mix`), and final 16-bit
+//        saturating output (`pc9821_audio_out`).
+//      - `clk_vid` (dynamic reconfigurable video PLL per `pc9821_vclk_pkg.sv`: ~42.105 MHz in
+//        24 kHz, ~50.336 MHz in 31 kHz, ~49.342 MHz in 15 kHz): `pc9821_video_out`,
+//        `pc9821_video_cleaner`, MT32-Pi OSD overlay (`pc9821_mt32pi_link`), `gamma_fast`,
+//        `pc9821_hdmi_ce`, `pc9821_aspect`, and `video_freak`.
+//      - Cold clock-loss reset `clk_lost_r` (3-stage async-assert on `!pll_locked`, sync-deassert
+//        on `clk_sys`): triggers `sdram`'s 200 us power-up initialization only when PLL lock is
+//        lost.
+//      - Frame-aligned warm reset `reset_sync_r` (3-stage async-assert on `RESET | ~pll_locked`,
+//        re-asserted synchronously on `pc9821_reset_align`'s `reset_go` for `buttons[1] |
+//        hps_reset_req | disk_change_reset`): drives `pc9821_reset_tree` (`rst_top`),
+//        `pc9821_system`, audio, and MT32-Pi resets while preserving SDRAM contents.
+//      - Decoupled disk-reset synchronizer `disk_rst_sync_r` (2-stage async-assert on
+//        `RESET | ~pll_locked` only, independent of `reset_go`): resets `pc9821_disk_change_reset`
+//        so disk-swap quiet/taken state survives frame-aligned platform resets.
+//      - Parameters: fixed parameterless MiSTer framework port boundary (`sys/emu_ports.vh`);
+//        build-time `localparam` configuration (`CLOCK_RATE_HZ`, `CDROM_EN`, `GATHER_K`,
+//        `VIDEO_DBL_EN`, `VIDEO_TV_EN`, etc.) is managed by `build_profile.py`.
+//   2. Port-group handshake semantics:
+//      - `HPS_BUS[45:0]` (`clk_sys`): MiSTer `hps_io` bidirectional protocol providing OSD
+//        `status[127:0]`, BIOS/keymap `ioctl_*` downloads (`ioctl_wait` held-level backpressure),
+//        virtual block-device `img_mounted[4:0]` 1-cycle mount/eject pulses and `sd_rd`/`sd_wr`/
+//        `sd_ack` handshakes (slots 0=HDD, 1=FDD1, 2=FDD2, 3=HDD2, 4=CD-ROM when `CDROM_EN=1`),
+//        `sdram_sz`, keyboard/mouse/joystick packets, and `info_req` OSD toasts.
+//      - Video (`CLK_VIDEO`, `CE_PIXEL`, `VGA_*`, `VIDEO_ARX`/`VIDEO_ARY`, `HDMI_WIDTH`/
+//        `HDMI_HEIGHT`, `OSD_STATUS`): `CLK_VIDEO` drives `clk_vid`; `CE_PIXEL` is a 1-cycle pixel
+//        enable pulse (`pc9821_hdmi_ce`); `VGA_R/G/B/HS/VS/DE/F1/SL` are synchronous to `clk_vid`
+//        and qualified by `CE_PIXEL`; `VIDEO_ARX`/`VIDEO_ARY` update per frame on `hdmi_vs`.
+//      - Audio (`CLK_AUDIO`, `AUDIO_L`/`AUDIO_R`, `AUDIO_S`, `AUDIO_MIX`): continuous signed 16-bit
+//        stereo PCM updated in `CLK_AUDIO` by `pc9821_audio_interp` -> `pc9821_audio_mix` ->
+//        `pc9821_audio_out` (`pc9821_system` feeds `CLK_AUDIO` via `pc9821_sample_cdc` and
+//        `synchronizer`).
+//      - SDRAM (`SDRAM_*`): synchronous to `clk_sys` (`SDRAM_CLK` forwarded phase-shifted clock),
+//        driven by `sdram_backend`/`sdram` with `SDRAM_CKE=1` and tri-state `SDRAM_DQ`.
+//      - Serial / MT32-Pi / LEDs (`UART_*`, `USER_IN`/`USER_OUT`, `LED_*`): `UART_TXD` muxes debug
+//        UART (`uart_mode==0`), MIDI (`uart_mode==3`), or video monitor (`VIDEO_MON_EN=1`);
+//        `USER_OUT[6:0]` is open-drain owned exclusively by `u_mt32pi`; `LED_*` are held levels.
+//      - Framework tie-offs (`sys/emu_ports.vh`): `VGA_SCALER=0`, `VGA_DISABLE=0`, `HDMI_FREEZE=0`,
+//        `HDMI_BLACKOUT=0`, `HDMI_BOB_DEINT=0`, `FB_EN=0` (under `MISTER_FB`), `AUDIO_S=1`,
+//        `AUDIO_MIX=0`, `BUTTONS=0`, `ADC_BUS`/`SD_*` high-Z, `DDRAM_*` idle (`DDRAM_CLK=clk_sys`,
+//        `DDRAM_RD=0`, `DDRAM_WE=0`), `UART_RTS=0`, and `UART_DTR=0`.
+//   3. Response / read latency and mode asymmetry:
+//      - `pc9821_reset_align` aligns `reset_req` to `core_frame_end` (up to `CLOCK_RATE_HZ / 20` =
+//        50 ms timeout) before pulsing `reset_go`; `reset_sync_r` holds 3 `clk_sys` cycles and
+//        `u_reset_tree` adds 1 `clk_sys` stage. Warm reset drains SDRAM accesses in flight and
+//        preserves contents; cold `!pll_locked` runs `sdram`'s 200 us power-up init.
+//      - Video crosses `clk_sys` -> `clk_vid` inside `pc9821_video_out` (with `vid_rst` held during
+//        `vpll_ctl` reconfiguration across 24/31/15 kHz modes), followed by fixed registered stages
+//        in `pc9821_video_cleaner`, `u_mt32pi` OSD overlay, and `gamma_fast`; `VGA_SL` is active
+//        only when `VIDEO_DBL_EN && dbl_active`.
+//      - Audio crosses `clk_sys` -> `CLK_AUDIO` via `pc9821_sample_cdc` (2-FF toggle handshake) and
+//        `cdda`'s internal CDC, then flows through `pc9821_audio_interp`, `pc9821_audio_mix`, and
+//        `pc9821_audio_out` (unclamped wide internal sum, single final 16-bit saturation).
+//   4. Bit/byte packing, valid ranges, and alignment:
+//      - `VGA_R/G/B[7:0]`: unsigned 8-bit RGB; `VGA_SL[1:0]`: scanlines (0=None, 1=25%, 2=50%,
+//        3=75%); `VIDEO_ARX/ARY[12:0]`: 13-bit aspect ratio (`ar_vid` 0=Original, 1=Full, 2/3=ARC1/2).
+//      - `AUDIO_L/R[15:0]`: signed 16-bit two's-complement stereo (`AUDIO_S=1`, `AUDIO_MIX=2'd0`).
+//      - `SDRAM_A[12:0]`, `SDRAM_BA[1:0]`, `SDRAM_DQ[15:0]`, `SDRAM_DQML/H`: x16 SDRAM pins;
+//        `sdram_sz[1:0]` selects 32/64/128 MB (`1/2/3`, `0` defaults to 32 MB), capping guest RAM
+//        to 16M/32M/96M respectively (`configured_ram_size` codes 0..7 = 1M..96M).
+//      - `LED_POWER = {1'b1, core_bios_loaded}`, `LED_DISK = {1'b1, core_led_disk}`,
+//        `LED_USER = core_led_fdd` (bit 1 high claims core LED ownership).
+//      - `status[127:0]` (decoded in `pc9821_osd`) and `status_menumask = {10'd0,
+//        (input_ctrl_mode == 3'd3), video_tv_on, video_tv_il_on, ~video_tv_on, video_dbl_on,
+//        mt32_present}` follow `CONF_STR` (`h0..h5`).
 
 // MiSTer needs the top-level module to be named `emu`.
 /* verilator lint_off DECLFILENAME */
@@ -119,6 +199,7 @@ module emu
   /* verilator lint_on DECLFILENAME */
 
   localparam CLOCK_RATE_HZ = 90_000_000;
+  localparam integer CLK_AUDIO_RATE = 24_576_000;
 
   localparam TRACE_EN = 1'b0;
   localparam PERF_LOG_EN = 1'b0;
@@ -165,10 +246,10 @@ module emu
   localparam DCACHE_SET_BITS = 6;
   localparam ICACHE_SET_BITS = 6;
   localparam ENABLE_X87 = 1'b0;
-  // Main_MiSTer serves ao486's hps_ext commands only to x86 core names.
   localparam CDDA_EN = CDROM_AUDIO_EN;
 
-  // info_req code n shows the n-th `I` string (ao486_MiSTer ao486.sv): 1..12 MT32-pi, 13..18 input remapper toasts.
+  // info_req code n shows the n-th `I` string (ao486_MiSTer ao486.sv):
+  // TOAST_MT32_MIN..TOAST_MT32_MAX (1..12) MT32-pi, TOAST_INPUT_MIN..TOAST_INPUT_MAX (13..18) input remapper toasts.
   localparam CONF_STR_INFO = "I,MT32-pi: SoundFont #0,MT32-pi: SoundFont #1,MT32-pi: SoundFont #2,MT32-pi: SoundFont #3,MT32-pi: SoundFont #4,MT32-pi: SoundFont #5,MT32-pi: SoundFont #6,MT32-pi: SoundFont #7,MT32-pi: MT-32 v1,MT32-pi: MT-32 v2,MT32-pi: CM-32L,MT32-pi: Unknown mode,Numpad: On,Numpad: Off,Shift layer: On,Shift layer: Off,Keymap loaded,Keymap reset;";
 
   localparam CONF_STR = {
@@ -176,7 +257,7 @@ module emu
       "-;",
       // F0's digit is the ioctl_index (Main_MiSTer menu.cpp:2425); an MGL file finds it by type and index
       // (menu.cpp:2030).
-      "F0,BIN,Load BIOS ROM;",
+      "F0,ROMBIN,Load BIOS ROM;",
       "-;",
       // An MGL finds a slot by its S{n} digit, and only among entries visible on the current page (Main_MiSTer
       // menu.cpp:1987, :2462).
@@ -194,6 +275,7 @@ module emu
       // (RWIPE-XE10.TXT).
       "O[79],CPU IO port timing,Fast,Xe10;",
       "O[102:100],Controller,Joypad,Keypad,Arrows,Mouse,Remapped;",
+      "h5O[115:114],Mouse speed,Normal,Slow,Fast;",
       "F1,KMP,Load Keymap;",
       "T[103],Reset keymap;",
       "-;",
@@ -240,9 +322,10 @@ module emu
       CONF_STR_VIDEO,
       "T[0],Reset;",
       "R[0],Reset and close OSD;",
-      // Two joypad buttons on bits 4-5, plus optional keyboard/mouse bindings on bits 6-13. `J`, not `J1`, keeps the
-      // keyboard out of joystick mode.
-      "J,Button 1,Button 2,Return,Space,Esc,Shift,Z,X,Mouse L,Mouse R;",
+      // Ten standard gamepad buttons on bits 4-13 (`J`, not `J1`, keeps the keyboard out of joystick mode).
+      "J,A,B,X,Y,L,R,Select,Start,L2,R2;",
+      "jn,A,B,X,Y,L,R,Select,Start,L2,R2;",
+      "jp,A,B,X,Y,L,R,Select,Start,L2,R2;",
       CONF_STR_INFO,
       "V,v"
   };
@@ -252,10 +335,12 @@ module emu
   wire        clk_sdram_pin;
   /* verilator lint_on UNUSEDSIGNAL */
   wire        pll_locked;
+  wire        hps_reset_req;
   wire        reset_async = RESET | ~pll_locked;
-  wire        reset_req = buttons[1] | status[0] | disk_change_reset;
+  wire        reset_req = buttons[1] | hps_reset_req | disk_change_reset;
   /* verilator lint_off PROCASSINIT */
   reg  [2:0]  reset_sync_r = 3'b111;
+  reg  [1:0]  disk_rst_sync_r = 2'b11;
   /* verilator lint_on PROCASSINIT */
 
   // [24] toggles per packet, [23:16] Y, [15:8] X, [2:0] {middle, right, left}.
@@ -268,10 +353,6 @@ module emu
   wire [24:0] ps2_mouse;
   wire [15:0] ps2_mouse_ext;
   /* verilator lint_on UNUSEDSIGNAL */
-  wire        ps2_kbd_clk_out;
-  wire        ps2_kbd_data_out;
-  wire        ps2_kbd_clk_in;
-  wire        ps2_kbd_data_in;
   /* verilator lint_off UNUSEDSIGNAL */
   wire        ps2_mouse_clk_out;
   wire        ps2_mouse_data_out;
@@ -311,20 +392,6 @@ module emu
   wire        core_dbg_uart_we;
   /* verilator lint_on UNUSEDSIGNAL */
   /* verilator lint_off UNUSEDSIGNAL */
-  wire        core_dbg_gate_read;
-  wire [31:0] core_dbg_gate_addr;
-  wire  [2:0] core_dbg_pf_code;
-  wire [31:0] core_dbg_pf_addr;
-  wire [31:0] core_dbg_eflags;
-  wire        core_dbg_page_fault;
-  wire [31:0] core_dbg_walk_pde;
-  wire [31:0] core_dbg_walk_pte;
-  wire [31:0] core_dbg_cr3;
-  wire [15:0] core_dbg_SP;
-  wire        core_dbg_issue;
-  wire [31:0] core_dbg_issue_eip;
-  /* verilator lint_on UNUSEDSIGNAL */
-  /* verilator lint_off UNUSEDSIGNAL */
   wire [15:0] cpu_cs;
   wire [31:0] cpu_eip;
   wire [31:0] trace_ctx_addr;
@@ -345,17 +412,8 @@ module emu
   wire  [4:0] vol_voice_r;
   wire  [4:0] vol_cd_l;
   wire  [4:0] vol_cd_r;
-  /* verilator lint_off UNUSEDSIGNAL */
-  wire  [4:0] vol_line_l;
-  wire  [4:0] vol_line_r;
-  /* verilator lint_on UNUSEDSIGNAL */
   wire  [1:0] vol_spk;
-  /* verilator lint_off UNUSEDSIGNAL */
-  wire  [4:0] vol_en;
-  /* verilator lint_on UNUSEDSIGNAL */
-  /* verilator lint_off UNUSEDSIGNAL */
-  wire        dummy_sd_clk;
-  /* verilator lint_on UNUSEDSIGNAL */
+  wire  [1:0] vol_en_cd;
   wire [35:0] ext_bus;
   // Bit 20 is gamma_fast's clock: sys/hps_io.sv:281 `assign     gamma_bus[20:0] = {clk_sys,`
   /* verilator lint_off SYNCASYNCNET */
@@ -373,82 +431,81 @@ module emu
   wire [15:0] status_menumask;
   wire [127:0] status_in = 128'd0;
   wire        status_set = 1'b0;
-  // hps_io takes info on a rising info_req: sys/hps_io.sv:324 `if(~old_info & info_req) info_n <= info;`
   wire        mt32_info_req;
   wire  [3:0] mt32_info;
   wire        input_info_req;
   wire  [4:0] input_info_code;
-  /* verilator lint_off PROCASSINIT */
-  reg         info_req_r  = 1'b0;
-  reg   [7:0] info_r      = 8'd0;
-  reg         mt32_pend   = 1'b0;
-  reg   [3:0] mt32_pend_v = 4'd0;
-  reg         in_pend     = 1'b0;
-  reg   [4:0] in_pend_v   = 5'd0;
-  /* verilator lint_on PROCASSINIT */
-  always @(posedge clk_sys) begin
-    if (info_req_r) begin
-      info_req_r <= 1'b0;
-      if (mt32_info_req)  begin mt32_pend <= 1'b1; mt32_pend_v <= mt32_info;       end
-      if (input_info_req) begin in_pend   <= 1'b1; in_pend_v   <= input_info_code; end
-    end else if (mt32_pend) begin
-      info_req_r <= 1'b1;
-      info_r     <= {4'd0, mt32_pend_v};
-      mt32_pend  <= mt32_info_req;
-      if (mt32_info_req)  mt32_pend_v <= mt32_info;
-      if (input_info_req) begin in_pend <= 1'b1; in_pend_v <= input_info_code; end
-    end else if (in_pend) begin
-      info_req_r <= 1'b1;
-      info_r     <= {3'd0, in_pend_v};
-      in_pend    <= input_info_req;
-      if (input_info_req) in_pend_v <= input_info_code;
-      if (mt32_info_req)  begin mt32_pend <= 1'b1; mt32_pend_v <= mt32_info; end
-    end else if (mt32_info_req) begin
-      info_req_r <= 1'b1;
-      info_r     <= {4'd0, mt32_info};
-      if (input_info_req) begin in_pend <= 1'b1; in_pend_v <= input_info_code; end
-    end else if (input_info_req) begin
-      info_req_r <= 1'b1;
-      info_r     <= {3'd0, input_info_code};
-    end
-  end
-  wire        info_req = info_req_r;
-  wire  [7:0] info     = info_r;
+  wire        info_req;
+  wire  [7:0] info;
   wire [2:0]  ps2_kbd_led_status;
   wire [2:0]  ps2_kbd_led_use = 3'b111;
   wire        video_rotated = 1'b0;
 
-  wire [2:0]  selected_ram_size;
+  wire  [3:0] cpu_speed_sel;
+  wire  [1:0] aspect_sel;
   wire        gdc_clock_5m;
+  wire  [2:0] boot_order_sel;
+  wire  [1:0] scale_sel;
+  wire        gfx_line_double;
+  wire  [2:0] selected_ram_size;
+  wire  [4:0] cd_volume_code;
+  wire        ide_bank1_hdd;
   wire        text_lines_20;
   wire        msw_keep;
   wire  [1:0] floppy_mode;
   wire  [4:0] snd86_level_code;
   wire  [4:0] beep_level_code;
-  wire  [4:0] cd_volume_code;
-  wire  [4:0] mt32_level_code;
+  wire        io_timing_xe10;
+  wire  [1:0] video_sel;
+  wire  [1:0] video_scanlines;
   wire        sound_spb;
-  pc9821_osd #(.CD_AUDIO_EN(CDROM_AUDIO_EN)) u_osd (
-      .osd_ram_size (status[63:61]),
-      .osd_gdc_clock(status[32]),
-      .osd_text_lines(status[68]),
-      .osd_msw_keep (status[69]),
-      .osd_floppy_mode(status[72:71]),
-      .osd_snd86_level(status[75:73]),
-      .osd_beep_level(status[78:76]),
-      .osd_cd_volume(status[66:64]),
-      .osd_sound_board(status[84]),
-      .osd_mt32_level(status[88:86]),
-      .ram_size_code(selected_ram_size),
-      .gdc_clock_5m (gdc_clock_5m),
-      .text_lines_20(text_lines_20),
-      .msw_keep     (msw_keep),
-      .floppy_mode  (floppy_mode),
+  wire        mt32_off;
+  wire  [4:0] mt32_level_code;
+  wire        mt32_fluidsynth;
+  wire  [1:0] mt32_rom;
+  wire  [2:0] mt32_soundfont;
+  wire  [1:0] osd_mt32_info;
+  wire  [1:0] out_level;
+  wire  [2:0] input_ctrl_mode;
+  wire  [1:0] input_mouse_speed;
+  wire        input_kmp_reset;
+  wire  [1:0] osd_video_df;
+  wire  [3:0] osd_video_hoff;
+  wire  [3:0] osd_video_voff;
+  pc9821_osd #(.CDROM_EN(CDROM_EN), .CD_AUDIO_EN(CDROM_AUDIO_EN)) u_osd (
+      .status          (status),
+      .hps_reset_req   (hps_reset_req),
+      .cpu_speed_sel   (cpu_speed_sel),
+      .aspect_sel      (aspect_sel),
+      .gdc_clock_5m    (gdc_clock_5m),
+      .boot_order_sel  (boot_order_sel),
+      .scale_sel       (scale_sel),
+      .gfx_line_double (gfx_line_double),
+      .ram_size_code   (selected_ram_size),
+      .cd_volume_code  (cd_volume_code),
+      .ide_bank1_hdd   (ide_bank1_hdd),
+      .text_lines_20   (text_lines_20),
+      .msw_keep        (msw_keep),
+      .floppy_mode     (floppy_mode),
       .snd86_level_code(snd86_level_code),
-      .beep_level_code(beep_level_code),
-      .cd_volume_code(cd_volume_code),
-      .mt32_level_code(mt32_level_code),
-      .sound_spb(sound_spb)
+      .beep_level_code (beep_level_code),
+      .io_timing_xe10  (io_timing_xe10),
+      .video_sel       (video_sel),
+      .video_scanlines (video_scanlines),
+      .sound_spb       (sound_spb),
+      .mt32_off        (mt32_off),
+      .mt32_level_code (mt32_level_code),
+      .mt32_fluidsynth (mt32_fluidsynth),
+      .mt32_rom        (mt32_rom),
+      .mt32_soundfont  (mt32_soundfont),
+      .mt32_info       (osd_mt32_info),
+      .out_level       (out_level),
+      .input_ctrl_mode  (input_ctrl_mode),
+      .input_mouse_speed(input_mouse_speed),
+      .input_kmp_reset  (input_kmp_reset),
+      .video_df        (osd_video_df),
+      .video_hoff      (osd_video_hoff),
+      .video_voff      (osd_video_voff)
   );
   /* verilator lint_off UNUSEDSIGNAL */
   wire [31:0] joystick_0;
@@ -524,7 +581,6 @@ module emu
   wire [HPS_VDNUM-1:0] img_mounted;
   wire        img_readonly;
   wire [63:0] img_size;
-  wire ide_bank1_hdd = CDROM_EN ? status[67] : 1'b1;
   pc9821_mount_eject #(.N(HPS_VDNUM)) mount_eject (
       .clk         (clk_sys),
       .hps_mounted (hps_img_mounted),
@@ -542,7 +598,7 @@ module emu
   wire        reset_go, reset_waiting;
   pc9821_disk_change_reset disk_change_reset_gate (
       .clk         (clk_sys),
-      .reset_async (reset_async),
+      .reset       (disk_rst_sync_r[1]),
       .img_mounted (img_mounted[1:0]),
       .pack_loaded (core_bios_loaded),
       .hdd1_mounted(img_mounted[3]),
@@ -583,6 +639,11 @@ module emu
   wire [31:0] ioctl_file_ext;
   wire [15:0] sdram_sz;
   /* verilator lint_on UNUSEDSIGNAL */
+  // sdram_sz[1:0] reports detected SDRAM size (1=32MB, 2=64MB, 3=128MB, 0=fallback 32MB).
+  // pc9821_osd remaps CONF_STR's O[63:61] menu order (16M,32M,64M,96M,1M,2M,4M,8M) into
+  // monotonic guest RAM codes 0..7 = 1M,2M,4M,8M,16M,32M,64M,96M. Cap guest RAM below
+  // physical SDRAM capacity to leave room for ROMs/VRAM/buffers: 32MB->4 (16M), 64MB->5 (32M),
+  // 128MB->7 (96M).
   wire [1:0] detected_ram_size = |sdram_sz[1:0] ? sdram_sz[1:0] : 2'd1;
   wire [2:0] ram_size_max = detected_ram_size == 2'd1 ? 3'd4 :
                             detected_ram_size == 2'd2 ? 3'd5 : 3'd7;
@@ -638,10 +699,12 @@ module emu
     assign sdph_fault    = 1'b0;
   end endgenerate
 
-  pc9821_reset_align reset_align (
+  pc9821_reset_align #(.TIMEOUT(CLOCK_RATE_HZ / 20)) reset_align (
       .clk(clk_sys), .req(reset_req), .wrap(core_frame_end), .active(reset_sync_r[1]),
       .go(reset_go), .waiting(reset_waiting)
   );
+  // Platform 3-stage async-assert, sync-deassert reset synchronizer (also re-asserted synchronously
+  // on frame-aligned reset_go). Drives core, audio, and mt32pi resets.
   always @(posedge clk_sys or posedge reset_async) begin
     if (reset_async)
       reset_sync_r <= 3'b111;
@@ -649,6 +712,14 @@ module emu
       reset_sync_r <= 3'b111;
     else
       reset_sync_r <= {reset_sync_r[1:0], 1'b0};
+  end
+  // Dedicated 2-stage async-assert, sync-deassert reset synchronizer for disk_change_reset_gate
+  // (independent of reset_go so disk-change quiet/taken state survives platform reset_go).
+  always @(posedge clk_sys or posedge reset_async) begin
+    if (reset_async)
+      disk_rst_sync_r <= 2'b11;
+    else
+      disk_rst_sync_r <= {disk_rst_sync_r[0], 1'b0};
   end
 
   localparam int T_SDRAM = 0;
@@ -671,6 +742,17 @@ module emu
   end
 
   pc9821_reset_tree #(.N(T_N)) u_reset_tree (.clk(clk_sys), .reset(reset_sync_r[2]), .q(rst_top));
+
+  pc9821_info_arb u_info_arb (
+      .clk            (clk_sys),
+      .reset          (rst_top[T_UART]),
+      .input_info_req (input_info_req),
+      .input_info_code(input_info_code),
+      .mt32_info_req  (mt32_info_req),
+      .mt32_info      (mt32_info),
+      .info_req       (info_req),
+      .info           (info)
+  );
 
   hps_io #(
       .CONF_STR(CONF_STR),
@@ -740,10 +822,12 @@ module emu
       .status            (status),
       .buttons           (buttons),
       .ps2_key           (ps2_key),
-      .ps2_kbd_clk_out   (ps2_kbd_clk_out),
-      .ps2_kbd_data_out  (ps2_kbd_data_out),
-      .ps2_kbd_clk_in    (ps2_kbd_clk_in),
-      .ps2_kbd_data_in   (ps2_kbd_data_in),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .ps2_kbd_clk_out   (),
+      .ps2_kbd_data_out  (),
+      /* verilator lint_on PINCONNECTEMPTY */
+      .ps2_kbd_clk_in    (1'b1),
+      .ps2_kbd_data_in   (1'b1),
       .ps2_kbd_led_status(ps2_kbd_led_status),
       .ps2_kbd_led_use   (ps2_kbd_led_use),
       .ps2_mouse_clk_out (ps2_mouse_clk_out),
@@ -809,58 +893,54 @@ module emu
   wire        cdda_tog;
   wire [15:0] cdda_cnt;
 
-  // With EXT_BUS[32] low hps_io answers itself.
+  // With EXT_BUS[32] low hps_io answers itself (Main_MiSTer serves ao486's hps_ext commands only to x86 core names).
   assign ext_bus[15:0] = 16'd0;
   assign ext_bus[32]   = 1'b0;
 
   wire guest_mem_busy;
-  wire [31:0] guest_mem0_addr;
+  wire [26:0] guest_mem0_addr;
   wire [31:0] guest_mem0_din;
   wire [31:0] guest_mem0_din_hi;
   wire        guest_mem0_gath;
-  wire [440:0] guest_mem0_gath_extra;
+  wire [sdram_pkg::GATH_EXTRA_W-1:0] guest_mem0_gath_extra;
   wire [31:0] guest_mem0_dout;
   wire        guest_mem0_resp_valid;
   wire  [3:0] guest_mem0_be;
-  wire  [7:0] guest_mem0_burstcount;
+  wire  [3:0] guest_mem0_burst;
   wire        guest_mem0_ready;
   wire        guest_mem0_valid;
   wire        guest_mem0_write;
-  wire [31:0] guest_mem1_addr;
-  wire [31:0] guest_mem1_din;
+
+  wire [26:0] guest_mem1_addr;
   wire [31:0] guest_mem1_dout;
   wire        guest_mem1_resp_valid;
-  wire  [3:0] guest_mem1_be;
-  wire  [7:0] guest_mem1_burstcount;
+  wire  [3:0] guest_mem1_burst;
   wire        guest_mem1_ready;
   wire        guest_mem1_valid;
-  wire        guest_mem1_write;
-  wire [31:0] guest_mem3_addr;
-  wire [31:0] guest_mem3_din;
-  wire [31:0] guest_mem3_dout;
-  wire        guest_mem3_resp_valid;
-  wire  [3:0] guest_mem3_be;
-  wire  [7:0] guest_mem3_burstcount;
-  wire        guest_mem3_ready;
-  wire        guest_mem3_valid;
-  wire        guest_mem3_write;
-  wire [31:0] guest_mem2_addr;
+
+  wire [26:0] guest_mem2_addr;
   wire [31:0] guest_mem2_din;
   wire [31:0] guest_mem2_dout;
   wire        guest_mem2_resp_valid;
   wire  [3:0] guest_mem2_be;
-  wire  [7:0] guest_mem2_burstcount;
   wire        guest_mem2_ready;
   wire        guest_mem2_valid;
   wire        guest_mem2_write;
 
-  assign trace_ctx_addr       = guest_mem0_addr;
+  wire [26:0] guest_mem3_addr;
+  wire [31:0] guest_mem3_dout;
+  wire        guest_mem3_resp_valid;
+  wire  [3:0] guest_mem3_burst;
+  wire        guest_mem3_ready;
+  wire        guest_mem3_valid;
+
+  assign trace_ctx_addr       = {5'd0, guest_mem0_addr};
   assign trace_ctx_valid      = guest_mem0_valid;
   assign trace_ctx_write      = guest_mem0_write;
   assign trace_ctx_ready      = guest_mem0_ready;
   assign trace_ctx_resp_valid = guest_mem0_resp_valid;
 
-  split_sdram_backend #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(CLOCK_RATE_HZ),
       .ADQM(1'b1),
       .GATHER_K(GATHER_K),
@@ -887,16 +967,13 @@ module emu
       .mem0_dout(guest_mem0_dout),
       .mem0_resp_valid(guest_mem0_resp_valid),
       .mem0_be(guest_mem0_be),
-      .mem0_burstcount(guest_mem0_burstcount),
+      .mem0_burst(guest_mem0_burst),
       .mem1_valid(guest_mem1_valid),
       .mem1_ready(guest_mem1_ready),
-      .mem1_write(guest_mem1_write),
       .mem1_addr(guest_mem1_addr),
-      .mem1_din(guest_mem1_din),
       .mem1_dout(guest_mem1_dout),
       .mem1_resp_valid(guest_mem1_resp_valid),
-      .mem1_be(guest_mem1_be),
-      .mem1_burstcount(guest_mem1_burstcount),
+      .mem1_burst(guest_mem1_burst),
       .mem2_valid(guest_mem2_valid),
       .mem2_ready(guest_mem2_ready),
       .mem2_write(guest_mem2_write),
@@ -905,16 +982,12 @@ module emu
       .mem2_dout(guest_mem2_dout),
       .mem2_resp_valid(guest_mem2_resp_valid),
       .mem2_be(guest_mem2_be),
-      .mem2_burstcount(guest_mem2_burstcount),
       .mem3_valid(guest_mem3_valid),
       .mem3_ready(guest_mem3_ready),
-      .mem3_write(guest_mem3_write),
       .mem3_addr(guest_mem3_addr),
-      .mem3_din(guest_mem3_din),
       .mem3_dout(guest_mem3_dout),
       .mem3_resp_valid(guest_mem3_resp_valid),
-      .mem3_be(guest_mem3_be),
-      .mem3_burstcount(guest_mem3_burstcount),
+      .mem3_burst(guest_mem3_burst),
       .sdram_dq(SDRAM_DQ),
       .sdram_a(SDRAM_A),
       .sdram_ba(SDRAM_BA),
@@ -961,7 +1034,7 @@ module emu
   ) core (
       .clk_sys             (clk_sys),
       .reset               (reset_sync_r[2]),
-      .hps_apply_reset     (status[0] | reset_waiting),
+      .hps_apply_reset     (hps_reset_req | reset_waiting),
       .rtc                 (rtc[55:0]),
       .rtc_upd             (rtc[64]),
       .joystick_dis        (joystick_dis),
@@ -986,37 +1059,30 @@ module emu
       .ext_mem0_dout       (guest_mem0_dout),
       .ext_mem0_resp_valid (guest_mem0_resp_valid),
       .ext_mem0_be         (guest_mem0_be),
-      .ext_mem0_burstcount (guest_mem0_burstcount),
+      .ext_mem0_burst      (guest_mem0_burst),
       .ext_mem0_ready      (guest_mem0_ready),
       .ext_mem0_valid      (guest_mem0_valid),
       .ext_mem0_write      (guest_mem0_write),
       .ext_mem1_addr       (guest_mem1_addr),
-      .ext_mem1_din        (guest_mem1_din),
       .ext_mem1_dout       (guest_mem1_dout),
       .ext_mem1_resp_valid (guest_mem1_resp_valid),
-      .ext_mem1_be         (guest_mem1_be),
-      .ext_mem1_burstcount (guest_mem1_burstcount),
+      .ext_mem1_burst      (guest_mem1_burst),
       .ext_mem1_ready      (guest_mem1_ready),
       .ext_mem1_valid      (guest_mem1_valid),
-      .ext_mem1_write      (guest_mem1_write),
       .ext_mem2_addr       (guest_mem2_addr),
       .ext_mem2_din        (guest_mem2_din),
       .ext_mem2_dout       (guest_mem2_dout),
       .ext_mem2_resp_valid (guest_mem2_resp_valid),
       .ext_mem2_be         (guest_mem2_be),
-      .ext_mem2_burstcount (guest_mem2_burstcount),
       .ext_mem2_ready      (guest_mem2_ready),
       .ext_mem2_valid      (guest_mem2_valid),
       .ext_mem2_write      (guest_mem2_write),
       .ext_mem3_addr       (guest_mem3_addr),
-      .ext_mem3_din        (guest_mem3_din),
       .ext_mem3_dout       (guest_mem3_dout),
       .ext_mem3_resp_valid (guest_mem3_resp_valid),
-      .ext_mem3_be         (guest_mem3_be),
-      .ext_mem3_burstcount (guest_mem3_burstcount),
+      .ext_mem3_burst      (guest_mem3_burst),
       .ext_mem3_ready      (guest_mem3_ready),
       .ext_mem3_valid      (guest_mem3_valid),
-      .ext_mem3_write      (guest_mem3_write),
 
       .ioctl_download      (ioctl_download),
       .ioctl_index         (ioctl_index),
@@ -1075,30 +1141,14 @@ module emu
       .img_buff_dout       (sd_buff_din[0]),
       .img_buff_wr         (sd_buff_wr),
 
-      .ps2_kbclk_in        (ps2_kbd_clk_out),
-      .ps2_kbdat_in        (ps2_kbd_data_out),
       .ps2_key             (ps2_key),
       .ps2_mouse           (ps2_mouse),
       .ps2_mouse_ext       (ps2_mouse_ext),
-      .ps2_kbclk_out       (ps2_kbd_clk_in),
-      .ps2_kbdat_out       (ps2_kbd_data_in),
       .kbd_led_status      (ps2_kbd_led_status),
 
       .dbg_uart_byte       (core_dbg_uart_byte),
       .dbg_uart_we         (core_dbg_uart_we),
       .trace_trig          (core_trace_trig),
-      .cpu_dbg_gate_read   (core_dbg_gate_read),
-      .cpu_dbg_gate_addr   (core_dbg_gate_addr),
-      .cpu_dbg_pf_code     (core_dbg_pf_code),
-      .cpu_dbg_pf_addr     (core_dbg_pf_addr),
-      .cpu_dbg_eflags      (core_dbg_eflags),
-      .cpu_dbg_page_fault  (core_dbg_page_fault),
-      .cpu_dbg_walk_pde    (core_dbg_walk_pde),
-      .cpu_dbg_walk_pte    (core_dbg_walk_pte),
-      .cpu_dbg_cr3         (core_dbg_cr3),
-      .cpu_dbg_SP          (core_dbg_SP),
-      .cpu_dbg_issue       (core_dbg_issue),
-      .cpu_dbg_issue_eip   (core_dbg_issue_eip),
       .dbg_uart_accept     (debug_uart_wdg_accept),
       .sdph_step_req       (sdph_step_req),
       .sdph_step_up        (sdph_step_up),
@@ -1108,8 +1158,9 @@ module emu
       .mpu_present         (mt32_mpu_present),
       .ram_size            (configured_ram_size),
       .ram_size_max        (ram_size_max),
-      .input_ctrl_mode     (status[102:100]),
-      .input_kmp_reset     (status[103]),
+      .input_ctrl_mode     (input_ctrl_mode),
+      .input_mouse_speed   (input_mouse_speed),
+      .input_kmp_reset     (input_kmp_reset),
       .input_info_req      (input_info_req),
       .input_info_code     (input_info_code),
       .gdc_clock_5m        (gdc_clock_5m),
@@ -1118,11 +1169,11 @@ module emu
       .floppy_mode         (floppy_mode),
       .ide_bank1_hdd       (ide_bank1_hdd),
       .cd_volume_code      (cd_volume_code),
-      .cfg_fdd_mode        (status[42:40]),
-      .cpu_speed_sel       (status[17:14]),
-      .io_timing_xe10      (status[79]),
+      .boot_order_sel      (boot_order_sel),
+      .cpu_speed_sel       (cpu_speed_sel),
+      .io_timing_xe10      (io_timing_xe10),
       .sound_board_spb     (sound_spb),
-      .gfx_line_double     (status[52]),
+      .gfx_line_double     (gfx_line_double),
 
       .video_ce            (core_ce_pixel),
       .video_31k           (core_31k),
@@ -1143,11 +1194,9 @@ module emu
       .vol_voice_r         (vol_voice_r),
       .vol_cd_l            (vol_cd_l),
       .vol_cd_r            (vol_cd_r),
-      .vol_line_l          (vol_line_l),
-      .vol_line_r          (vol_line_r),
       .vol_spk             (vol_spk),
       .beep_vol            (beep_vol),
-      .vol_en              (vol_en),
+      .vol_en_cd           (vol_en_cd),
 
       .debug_boot_stage    (),
       .debug_sd_error      (),
@@ -1192,7 +1241,7 @@ module emu
   generate
     if (CDDA_EN) begin : g_cdda
       /* verilator lint_off PINMISSING */
-      cdda #(24576000) cdda_inst
+      cdda #(.CLK_AUDIO_RATE(CLK_AUDIO_RATE)) cdda_inst
       (
           .CLK       (clk_sys),
           .CDDA_REQ  (cdda_req),
@@ -1227,7 +1276,7 @@ module emu
   endgenerate
 
   wire signed [17:0] cd_y_l, cd_y_r, mt32_y_l, mt32_y_r;
-  pc9821_audio_interp u_audio_interp (
+  pc9821_audio_interp #(.CLK_AUDIO_RATE(CLK_AUDIO_RATE)) u_audio_interp (
       .clk    (CLK_AUDIO),
       .cd_ce  (cdda_ce),
       .cd_tog (cdda_tog),
@@ -1249,7 +1298,7 @@ module emu
   pc9821_audio_mix u_audio_mix (
       .clk_sys     (clk_sys),
       .clk_audio   (CLK_AUDIO),
-      .out_level   (status[98:97]),
+      .out_level   (out_level),
       .snd86_level (snd86_level_code),
       .beep_level  (beep_level_code),
       .vol_cd_l    (vol_cd_l),
@@ -1258,7 +1307,7 @@ module emu
       .vol_voice_l (vol_voice_l),
       .vol_voice_r (vol_voice_r),
       .vol_spk     (vol_spk),
-      .vol_en_cd   (vol_en[2:1]),
+      .vol_en_cd   (vol_en_cd),
       .sample_86_l (sample_86_l_audio),
       .sample_86_r (sample_86_r_audio),
       .cdda_l      ({{2{cd_y_l[17]}}, cd_y_l}),
@@ -1308,109 +1357,20 @@ module emu
   endgenerate
 
   generate if (DBG_FIFO_EN) begin : g_dbg_uart
-    wire        debug_uart_busy;
-    reg   [7:0] debug_uart_data;
-    reg         debug_uart_wr;
-    reg   [7:0] debug_uart_fifo [0:511];
-    reg   [8:0] debug_uart_fifo_wr;
-    reg   [8:0] debug_uart_fifo_rd;
-    reg   [9:0] debug_uart_fifo_count;
-    reg         debug_uart_enqueue;
-    reg         debug_uart_dequeue;
-    reg         debug_uart_banner_active;
-    reg   [4:0] debug_uart_banner_index;
-    reg         debug_uart_reset_d;
-    wire debug_uart_fifo_full  = (debug_uart_fifo_count == 10'd512);
-    wire debug_uart_fifo_empty = (debug_uart_fifo_count == 10'd0);
-    assign debug_uart_wdg_accept  = core_dbg_uart_we && !debug_uart_banner_active && !trace_we &&
-                                    !debug_uart_fifo_full;
-    assign debug_uart_trace_ready = !debug_uart_fifo_full && !debug_uart_banner_active;
-
-    function [7:0] debug_banner_char;
-      input [4:0] index;
-      begin
-        case(index)
-          5'd0:  debug_banner_char = "Z";
-          5'd1:  debug_banner_char = "3";
-          5'd2:  debug_banner_char = "8";
-          5'd3:  debug_banner_char = "6";
-          5'd4:  debug_banner_char = " ";
-          5'd5:  debug_banner_char = "s";
-          5'd6:  debug_banner_char = "t";
-          5'd7:  debug_banner_char = "a";
-          5'd8:  debug_banner_char = "r";
-          5'd9:  debug_banner_char = "t";
-          5'd10: debug_banner_char = 8'h0D;
-          default: debug_banner_char = 8'h0A;
-        endcase
-      end
-    endfunction
-
-    always @(*) begin
-      debug_uart_enqueue = 1'b0;
-      debug_uart_dequeue = 1'b0;
-
-      if (debug_uart_banner_active && !debug_uart_fifo_full)
-        debug_uart_enqueue = 1'b1;
-      else if (trace_we && !debug_uart_fifo_full)
-        debug_uart_enqueue = 1'b1;
-      else if (core_dbg_uart_we && !debug_uart_fifo_full)
-        debug_uart_enqueue = 1'b1;
-
-      if (!debug_uart_busy && !debug_uart_wr && !debug_uart_fifo_empty)
-        debug_uart_dequeue = 1'b1;
-    end
-
-    always @(posedge clk_sys) begin
-      if (rst_top[T_UART]) begin
-        debug_uart_data <= 8'd0;
-        debug_uart_wr <= 1'b0;
-        debug_uart_fifo_wr <= 9'd0;
-        debug_uart_fifo_rd <= 9'd0;
-        debug_uart_fifo_count <= 10'd0;
-        debug_uart_banner_active <= 1'b0;
-        debug_uart_banner_index <= 5'd0;
-        debug_uart_reset_d <= 1'b1;
-      end else begin
-        debug_uart_wr <= 1'b0;
-        debug_uart_reset_d <= 1'b0;
-
-        if (debug_uart_reset_d) begin
-          debug_uart_banner_active <= 1'b1;
-          debug_uart_banner_index <= 5'd0;
-        end
-
-        if (debug_uart_dequeue) begin
-          debug_uart_data <= debug_uart_fifo[debug_uart_fifo_rd];
-          debug_uart_fifo_rd <= debug_uart_fifo_rd + 9'd1;
-          debug_uart_wr <= 1'b1;
-        end
-
-        if (debug_uart_enqueue) begin
-          debug_uart_fifo[debug_uart_fifo_wr] <= debug_uart_banner_active ? debug_banner_char(debug_uart_banner_index) :
-                                                 trace_we ? trace_byte : core_dbg_uart_byte;
-          debug_uart_fifo_wr <= debug_uart_fifo_wr + 9'd1;
-          if (debug_uart_banner_active) begin
-            if (debug_uart_banner_index == 5'd11)
-              debug_uart_banner_active <= 1'b0;
-            debug_uart_banner_index <= debug_uart_banner_index + 5'd1;
-          end
-        end
-
-        case ({debug_uart_enqueue, debug_uart_dequeue})
-          2'b10: debug_uart_fifo_count <= debug_uart_fifo_count + 9'd1;
-          2'b01: debug_uart_fifo_count <= debug_uart_fifo_count - 9'd1;
-          default: debug_uart_fifo_count <= debug_uart_fifo_count;
-        endcase
-      end
-    end
-
-    uart_tx_V2 #(.SYS_CLOCK_HZ(CLOCK_RATE_HZ), .uart_freq(115200)) debug_uart_tx_i (
-        .clk                (clk_sys),
-        .din                (debug_uart_data),
-        .wr_en              (debug_uart_wr),
-        .tx_busy            (debug_uart_busy),
-        .tx_p               (debug_uart_tx)
+    pc9821_debug_uart #(
+        .SYS_CLOCK_HZ(CLOCK_RATE_HZ),
+        .BAUD_HZ     (115200),
+        .FIFO_AW     (9)
+    ) u_dbg_uart (
+        .clk        (clk_sys),
+        .reset      (rst_top[T_UART]),
+        .trace_we   (trace_we),
+        .trace_byte (trace_byte),
+        .trace_ready(debug_uart_trace_ready),
+        .wdg_we     (core_dbg_uart_we),
+        .wdg_byte   (core_dbg_uart_byte),
+        .wdg_accept (debug_uart_wdg_accept),
+        .tx         (debug_uart_tx)
     );
   end else begin : g_no_dbg_uart
     assign debug_uart_tx          = 1'b1;
@@ -1419,28 +1379,43 @@ module emu
   end endgenerate
 
   // CLK_VIDEO must exceed 40 MHz and CE_PIXEL come from it (MkDocs_MiSTer developer/emu.md).
-  localparam [1:0] VIDEO_SEL_DBL = 2'd1;
-  localparam [1:0] VIDEO_SEL_TV  = VIDEO_DBL_EN ? 2'd2 : 2'd1;
-  localparam [1:0] VIDEO_SEL_TVP = VIDEO_SEL_TV + 2'd1;
-  wire [1:0] video_sel = status[81:80];
-  /* verilator lint_off UNUSEDSIGNAL */
-  // CDC: CLK_50M and clk_vid sample these, so each is a clk_sys register.
-  reg        video_dbl_on, video_tv_on, video_tv_il_on, video_prog_on;
-  reg  [1:0] video_df;
-  reg  [3:0] video_hoff, video_voff;
-  always @(posedge clk_sys)
-    video_dbl_on <= VIDEO_DBL_EN && (video_sel == VIDEO_SEL_DBL || (video_sel == 2'd0 && forced_scandoubler));
-  always @(posedge clk_sys) video_tv_on <= VIDEO_TV_EN && (video_sel == VIDEO_SEL_TV || video_sel == VIDEO_SEL_TVP);
-  always @(posedge clk_sys) video_tv_il_on <= VIDEO_TV_EN && (video_sel == VIDEO_SEL_TV);
-  always @(posedge clk_sys) video_df <= VIDEO_TV_EN ? status[105:104] : 2'd0;
-  always @(posedge clk_sys) video_hoff <= VIDEO_TV_EN ? status[109:106] : 4'd0;
-  always @(posedge clk_sys) video_voff <= VIDEO_TV_EN ? status[113:110] : 4'd0;
-  // 15kHz: 240p for a 200-line picture, whose graphics are on the even lines only; 480i otherwise.
-  always @(posedge clk_sys)
-    video_prog_on <= VIDEO_TV_EN && (video_sel == VIDEO_SEL_TVP || (video_sel == VIDEO_SEL_TV && core_200));
-  /* verilator lint_on UNUSEDSIGNAL */
+  wire       video_dbl_on, video_tv_on, video_tv_il_on, video_prog_on;
+  wire [1:0] video_df;
+  wire [3:0] video_hoff, video_voff;
+  wire       want_31k_50m, want_15k_50m;
+  wire [1:0] vga_sl_vid, scale_vid, ar_vid;
+  pc9821_video_cfg_cdc #(
+      .DBL_EN(VIDEO_DBL_EN),
+      .TV_EN (VIDEO_TV_EN)
+  ) u_video_cfg_cdc (
+      .clk_sys           (clk_sys),
+      .clk_50m           (CLK_50M),
+      .clk_vid           (clk_vid),
+      .forced_scandoubler(forced_scandoubler),
+      .core_200          (core_200),
+      .core_31k          (core_31k),
+      .video_sel         (video_sel),
+      .video_df_in       (osd_video_df),
+      .video_hoff_in     (osd_video_hoff),
+      .video_voff_in     (osd_video_voff),
+      .vga_sl_in         (video_scanlines),
+      .scale_in          (scale_sel),
+      .ar_in             (aspect_sel),
+      .dbl_on_sys        (video_dbl_on),
+      .tv_on_sys         (video_tv_on),
+      .tv_il_on_sys      (video_tv_il_on),
+      .prog_on_sys       (video_prog_on),
+      .df_sys            (video_df),
+      .hoff_sys          (video_hoff),
+      .voff_sys          (video_voff),
+      .want_31k_50m      (want_31k_50m),
+      .want_15k_50m      (want_15k_50m),
+      .vga_sl_vid        (vga_sl_vid),
+      .scale_vid         (scale_vid),
+      .ar_vid            (ar_vid)
+  );
   // Main_MiSTer menu.cpp:1960: `hN` hides an entry while status_menumask[N] is clear.
-  assign status_menumask = {11'd0, video_tv_on, video_tv_il_on, ~video_tv_on, video_dbl_on, mt32_present};
+  assign status_menumask = {10'd0, (input_ctrl_mode == 3'd3), video_tv_on, video_tv_il_on, ~video_tv_on, video_dbl_on, mt32_present};
   wire       vpll_locked;
   wire       vclk_31;
   wire       vclk_15;
@@ -1460,8 +1435,9 @@ module emu
       .mgmt_write(vcfg_write), .mgmt_address(vcfg_address), .mgmt_writedata(vcfg_writedata),
       .reconfig_to_pll(vpll_to_pll), .reconfig_from_pll(vpll_from_pll)
   );
+  // CDC: want_31k_50m and want_15k_50m are 2-FF synchronized from clk_sys into CLK_50M by u_video_cfg_cdc.
   pc9821_vpll_ctl vpll_ctl (
-      .clk(CLK_50M), .want_31k(core_31k), .want_15k(video_tv_on), .pll_locked(vpll_locked),
+      .clk(CLK_50M), .want_31k(want_31k_50m), .want_15k(want_15k_50m), .pll_locked(vpll_locked),
       .mgmt_waitrequest(vcfg_waitrequest), .mgmt_write(vcfg_write),
       .mgmt_address(vcfg_address), .mgmt_writedata(vcfg_writedata),
       .pll_rst(vpll_rst), .vclk_31(vclk_31), .vclk_15(vclk_15), .busy(vclk_busy)
@@ -1470,6 +1446,8 @@ module emu
   wire       dbl_active;
   wire       il_active, il_field, scaler_f1;
   wire       vid_fifo_ev;
+  // CDC: video_dbl_on/video_prog_on/video_df/video_hoff/video_voff are registered in clk_sys and
+  // cross into clk_vid through pc9821_video_out's u_sys_vid_cdc handshake.
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_video_out #(.DBL_EN(VIDEO_DBL_EN), .TV_EN(VIDEO_TV_EN)) video_out (
       .clk_sys(clk_sys), .ce(core_ce_pixel),
@@ -1542,16 +1520,10 @@ module emu
 
   // Full screen is 3:0, not 0:0: video_freak passes only x:0 (`!SCALE || (!ary_i && arx_i)`) and sys_top makes 0:0 of
   // it. Original is NEC's monitor shape (pc9821_aspect.sv).
-  reg  [2:0] ar;
-  reg  [2:0] scale;
+  wire [2:0] ar    = {1'b0, ar_vid};
+  wire [2:0] scale = {1'b0, scale_vid};
   wire [11:0] arx_i;
   wire [11:0] ary_i;
-  /* verilator lint_off WIDTHEXPAND */
-  always @(posedge clk_vid) begin
-    ar    <= status[23:22];
-    scale <= status[46:45];
-  end
-  /* verilator lint_on WIDTHEXPAND */
   wire hdmi_ce, hdmi_vs;
   pc9821_hdmi_ce hdmi_ce_mask (
       .clk(clk_vid), .ce(vid_ce), .hs(gamma_hs), .vs(gamma_vs), .de(gamma_de),
@@ -1594,7 +1566,7 @@ module emu
   assign VGA_VS        = gamma_vs;
   assign VGA_DE        = gamma_de;
   assign VGA_F1        = scaler_f1;
-  assign VGA_SL        = (VIDEO_DBL_EN && dbl_active) ? status[83:82] : 2'b00;
+  assign VGA_SL        = (VIDEO_DBL_EN && dbl_active) ? vga_sl_vid : 2'b00;
   // 0 as in Template_MiSTer.
   assign VGA_SCALER    = 1'b0;
   assign VGA_DISABLE   = 1'b0;
@@ -1690,18 +1662,18 @@ module emu
       .clk_audio     (CLK_AUDIO),
       .clk_vid       (clk_vid),
       .vid_ce        (vid_ce),
-      .vid_vs        (gamma_vs),
-      .vid_de        (gamma_de),
+      .vid_vs        (clean_vs),
+      .vid_de        (clean_de),
       .rgb_in        ({clean_r, clean_g, clean_b}),
       .rgb_out       (mt32_rgb),
-      .osd_info      (status[96:95]),
+      .osd_info      (osd_mt32_info),
       .info_req      (mt32_info_req),
       .info          (mt32_info),
       .reset         (reset_sync_r[2]),
-      .osd_off       (status[85]),
-      .osd_fluidsynth(status[89]),
-      .osd_rom       (status[91:90]),
-      .osd_soundfont (status[94:92]),
+      .osd_off       (mt32_off),
+      .osd_fluidsynth(mt32_fluidsynth),
+      .osd_rom       (mt32_rom),
+      .osd_soundfont (mt32_soundfont),
       .mpu_tx        (mpu_uart_tx),
       .uart_midi     (uart_midi_mode),
       .level_code    (mt32_level_code),
@@ -1719,3 +1691,5 @@ module emu
 /* verilator lint_on PINCONNECTEMPTY */
 
 endmodule
+
+`default_nettype wire

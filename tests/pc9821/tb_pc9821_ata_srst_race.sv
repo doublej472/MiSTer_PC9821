@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // An SRST write to 0x074C landing in the same clk_sys cycle as the one-shot block_done completion pulse must not wedge the drive: the drain/prefetch/X_WAIT_BLOCK/X_WAIT_WRITE handlers run before the task-file write handler and retire the pulse, so the SRST arm's block_in_flight test sees the pre-consumption state and parks in X_DRAIN to wait for a completion that never recurs. The collision is driven in every consuming state - X_DRAIN, X_WAIT_WRITE, X_PIO_READ with a prefetch in flight, X_WAIT_BLOCK with sectors_left 1 and > 1, and against the SRST deassert write - and after the pair's deassert the drive must reach X_IDLE with BSY clear and the post-diagnostic signature within a bounded number of cycles, then still accept the next command.
@@ -22,21 +23,24 @@ module tb_pc9821_ata_srst_race;
   reg  [ 7:0] block_rd_addr = 0;
   wire [15:0] block_rd_data;
   wire        irq;
+  wire        xfer;
   wire [ 7:0] dbg_state;
   wire [31:0] dbg_cmd;
+  wire [15:0] dbg_sec;
 
   integer errors = 0;
   integer n;
   reg [7:0] value;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -53,8 +57,10 @@ module tb_pc9821_ata_srst_race;
       .block_rd_addr(block_rd_addr),
       .block_rd_data(block_rd_data),
       .irq(irq),
+      .xfer(xfer),
       .dbg_state(dbg_state),
-      .dbg_cmd(dbg_cmd)
+      .dbg_cmd(dbg_cmd),
+      .dbg_sec(dbg_sec)
   );
 
   task fail(input [8*160-1:0] message);
@@ -155,23 +161,26 @@ module tb_pc9821_ata_srst_race;
       ad_busy = 0;
       ad_reqs = 0;
       write_byte(16'h0432, 8'h00);
-      if (dut.status_reg !== 8'h50) fail("reset_drive: not READY at scenario start");
+      read_byte(16'h074C, value);
+      if (value !== 8'h50) fail("reset_drive: not READY at scenario start");
     end
   endtask
 
   // Error 0x01 = device 0 passed its self-test: ATA-1 X3T10/2008D EXECUTE DEVICE DIAGNOSTIC. Waived divergence: NP2kai drvreset (cbus/ideio.c:356-374) does not model it.
   task expect_recovered(input [8*80-1:0] what);
+    reg [7:0] st;
     begin
       n = 0;
-      while ((dut.xfer_state !== 3'd0 || dut.status_reg[7]) && n < 300) begin
+      while ((dbg_state[4:2] !== 3'd0 || dbg_state[1]) && n < 300) begin
         @(negedge clk);
         n = n + 1;
       end
-      if (dut.xfer_state !== 3'd0) fail({what, ": stayed out of X_IDLE (X_DRAIN wedge)"});
-      if (dut.status_reg[7])      fail({what, ": BSY never cleared (permanent wedge)"});
-      if (dut.status_reg !== 8'h50) fail({what, ": no READY|DSC after the SRST pair"});
+      if (dbg_state[4:2] !== 3'd0) fail({what, ": stayed out of X_IDLE (X_DRAIN wedge)"});
+      if (dbg_state[1])            fail({what, ": BSY never cleared (permanent wedge)"});
+      read_byte(16'h074C, st);
+      if (st !== 8'h50) fail({what, ": no READY|DSC after the SRST pair"});
       $display("WAIVED %0s: error_reg=0x01 asserts the ATA-1 device-0 diagnostic signature; NP2kai drvreset does not model it", what);
-      if (dut.error_reg !== 8'h01)  fail({what, ": no ATA-1 device-0 diagnostic signature"});
+      if (dbg_sec[7:0] !== 8'h01)  fail({what, ": no ATA-1 device-0 diagnostic signature"});
       ad_reqs = 0;
       read_sectors_lba(8'h01, 8'h01);
       repeat (4) @(negedge clk);
@@ -185,8 +194,7 @@ module tb_pc9821_ata_srst_race;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
-    repeat (4) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     read_sectors_lba(8'h01, 8'h10);
@@ -194,8 +202,8 @@ module tb_pc9821_ata_srst_race;
     if (ad_reqs != 1) fail("S1 setup: the READ never reached the block adapter");
     write_byte(16'h074C, 8'h06);
     write_byte(16'h074C, 8'h00);
-    if (dut.xfer_state !== 3'd6) fail("S1 setup: SRST with a transfer in flight did not park in X_DRAIN");
-    if (!dut.status_reg[7])      fail("S1 setup: X_DRAIN must hold BSY until the adapter finishes");
+    if (dbg_state[4:2] !== 3'd6) fail("S1 setup: SRST with a transfer in flight did not park in X_DRAIN");
+    if (!dbg_state[1])           fail("S1 setup: X_DRAIN must hold BSY until the adapter finishes");
     ctrl_write_with_done(8'h06);
     write_byte(16'h074C, 8'h00);
     expect_recovered("S1 X_DRAIN+done+SRST");
@@ -212,7 +220,7 @@ module tb_pc9821_ata_srst_race;
       write_byte(16'h0641, 8'h5A);
     end
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd5) fail("S2 setup: the sector commit did not reach X_WAIT_WRITE");
+    if (dbg_state[4:2] !== 3'd5) fail("S2 setup: the sector commit did not reach X_WAIT_WRITE");
     ctrl_write_with_done(8'h06);
     write_byte(16'h074C, 8'h00);
     expect_recovered("S2 X_WAIT_WRITE+done+SRST");
@@ -221,8 +229,8 @@ module tb_pc9821_ata_srst_race;
     read_sectors_lba(8'h02, 8'h30);
     fire_done;
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd3)    fail("S3 setup: first fetch did not present in X_PIO_READ");
-    if (dut.prefetch_busy !== 1'b1) fail("S3 setup: no read-ahead was left in flight");
+    if (dbg_state[4:2] !== 3'd3) fail("S3 setup: first fetch did not present in X_PIO_READ");
+    if (xfer !== 1'b1)           fail("S3 setup: no read-ahead was left in flight");
     ctrl_write_with_done(8'h06);
     write_byte(16'h074C, 8'h00);
     expect_recovered("S3 X_PIO_READ+prefetch+done+SRST");
@@ -232,8 +240,8 @@ module tb_pc9821_ata_srst_race;
     fire_done;
     drain_sector;
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd1) fail("S4a setup: last word with the fetch in flight did not wait in X_WAIT_BLOCK");
-    if (dut.sectors_left !== 9'd1) fail("S4a setup: expected sectors_left == 1");
+    if (dbg_state[4:2] !== 3'd1) fail("S4a setup: last word with the fetch in flight did not wait in X_WAIT_BLOCK");
+    if (dbg_sec[15:8] !== 8'd1)  fail("S4a setup: expected sectors_left == 1");
     ctrl_write_with_done(8'h06);
     write_byte(16'h074C, 8'h00);
     expect_recovered("S4a X_WAIT_BLOCK(1)+done+SRST");
@@ -243,8 +251,8 @@ module tb_pc9821_ata_srst_race;
     fire_done;
     drain_sector;
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd1) fail("S4b setup: expected X_WAIT_BLOCK");
-    if (dut.sectors_left !== 9'd2) fail("S4b setup: expected sectors_left == 2");
+    if (dbg_state[4:2] !== 3'd1) fail("S4b setup: expected X_WAIT_BLOCK");
+    if (dbg_sec[15:8] !== 8'd2)  fail("S4b setup: expected sectors_left == 2");
     ctrl_write_with_done(8'h06);
     write_byte(16'h074C, 8'h00);
     if (ad_reqs != 3) fail("S4b: the re-prefetch of the > 1 sub-case was not issued");
@@ -255,7 +263,7 @@ module tb_pc9821_ata_srst_race;
     read_sectors_lba(8'h01, 8'h60);
     repeat (3) @(negedge clk);
     write_byte(16'h074C, 8'h06);
-    if (dut.xfer_state !== 3'd6) fail("S5 setup: expected X_DRAIN");
+    if (dbg_state[4:2] !== 3'd6) fail("S5 setup: expected X_DRAIN");
     ctrl_write_with_done(8'h00);
     expect_recovered("S5 X_DRAIN+done+SRST deassert");
 

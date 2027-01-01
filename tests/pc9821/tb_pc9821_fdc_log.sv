@@ -164,6 +164,38 @@ module tb_pc9821_fdc_log;
       $display("FAIL: %0d delivered + %0d lost != the 400 writes", nrec - n0 - nl, nlost); errors = errors + 1;
     end
     $display("fdc_log: %0d records, %0d lost in the overrun", nrec, nlost);
+
+    // Warm reset with pending lost > 0: ring drains while !rst_n, but LOST (0x5E) must NOT
+    // serialize during !rst_n or ahead of the post-reset ALIVE (0x5F) marker.
+    acc_en = 1'b0;
+    for (i = 0; i < 400; i = i + 1) acc(1'b1, 16'h0092, i[7:0]);
+    @(negedge clk); rst_n = 1'b0;
+    repeat (20) @(negedge clk);
+    n0 = nrec;
+    acc_en = 1'b1;
+    repeat (6000) @(negedge clk);
+    parse;
+    for (k = n0; k < nrec; k = k + 1) begin
+      if (rt[k] == 8'h5E) begin
+        $display("FAIL: LOST record (0x5E) serialized while !rst_n (record %0d, lost=%0d)", k, ra[k]);
+        errors = errors + 1;
+      end
+    end
+    n0 = nrec;
+    @(negedge clk); rst_n = 1'b1;
+    repeat (2000) @(negedge clk);
+    parse;
+    if (nrec < n0 + 2) begin
+      $display("FAIL: expected ALIVE then LOST after reset release (got %0d new records)", nrec - n0);
+      errors = errors + 1;
+    end else begin
+      expect_rec(n0,     8'h5F, 8'h5A, 8'h00, "post-reset ALIVE before deferred LOST");
+      if (rt[n0 + 1] !== 8'h5E || ra[n0 + 1] === 8'h00 || rb[n0 + 1] !== 8'h00) begin
+        $display("FAIL: expected deferred LOST (0x5E, nonzero, 0x00) after ALIVE, got %02x/%02x/%02x",
+                 rt[n0 + 1], ra[n0 + 1], rb[n0 + 1]);
+        errors = errors + 1;
+      end
+    end
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "TB_PC9821_FDC_LOG: %0d check(s) failed", errors);
     $display("TB_PC9821_FDC_LOG: PASS");

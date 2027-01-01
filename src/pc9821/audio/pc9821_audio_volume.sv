@@ -4,6 +4,34 @@
 // (https://github.com/MiSTer-devel/ao486_MiSTer). Licence text: NOTICE, part 4.
 
 // Code 0 is exact zero (NP2kai sound/beepg.c:166, cbus/ideio.c:1737-1745), 1..31 are -60..0 dB in 2 dB steps.
+//
+// Port-group contract:
+//   1. Clock / reset / parameters: single `clk` domain; resetless — internal frame counter `ch`,
+//      accumulators, and outputs power up to `0`. Elaboration-guarded parameters:
+//      `5 <= NUM_CH <= 16`, `2 <= SAMPLE_WIDTH <= 27`, and per-channel `PEAK` products/sums must
+//      fit within signed `SAMPLE_WIDTH` bits without overflow for `USED`, `SUM_A`, and `SUM_B`.
+//   2. Handshake: free-running `NUM_CH`-cycle time-multiplexed frame (`ch = 0 .. NUM_CH-1`, no
+//      backpressure). `valid` pulses high for 1 `clk` cycle per frame (when `ch == 0` advances),
+//      framing the completed `sum_a` and `sum_b` outputs. Channels with `ONCE[c] == 1` must
+//      change at most once per `NUM_CH` cycles (checked by sim-only `$fatal`); channels with
+//      `ONCE[c] == 0` are boxcar-averaged across all `NUM_CH` cycles of the frame.
+//   3. Latency / mode asymmetry:
+//      - `HOLD = USED & ~(SUM_A | SUM_B)`: ONLY `HOLD` channels write their scaled sample into
+//        `samples_out[SAMPLE_WIDTH*c +: SAMPLE_WIDTH]` (at `ch == (c + 1) % NUM_CH`); channels
+//        included in `SUM_A` or `SUM_B`, or with `USED[c] == 0`, are excluded from `samples_out`
+//        and remain `0` there.
+//      - `USED[c] == 0` disables channel `c` completely (including its sim-only range check);
+//        `PEAK[c] == 0` on a `USED[c] == 1` channel asserts `word == 0` (it does NOT disable
+//        the range check).
+//   4. Packing / valid ranges:
+//      - Packed channel `c` (`0 .. NUM_CH-1`): `volumes_in[5*c +: 5]` (unsigned 5-bit gain code),
+//        `samples_in[SAMPLE_WIDTH*c +: SAMPLE_WIDTH]` (signed two's-complement, `|word| <= PEAK[c]`,
+//        checked by sim-only `$fatal`), `samples_out[SAMPLE_WIDTH*c +: SAMPLE_WIDTH]` (signed),
+//        and `PEAK[SAMPLE_WIDTH*c +: SAMPLE_WIDTH]` (unsigned magnitude bound).
+//      - `sum_a`, `sum_b`: signed `SAMPLE_WIDTH`-bit two's-complement unclamped sums.
+//      - `out_level[1:0]`: unsigned master shift `0` = 0 dB, `1` = -6 dB, `2`/`3` = -12 dB.
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_audio_volume
@@ -14,7 +42,7 @@ module pc9821_audio_volume
     parameter [NUM_CH-1:0] SUM_A   = {NUM_CH{1'b0}},
     parameter [NUM_CH-1:0] SUM_B   = {NUM_CH{1'b0}},
     parameter [NUM_CH-1:0] ONCE    = {NUM_CH{1'b0}},  // the word changes at most once a frame
-    // Each channel's accepted range, |word| <= PEAK (tools/formal/check_fir_acc_bound.py).
+    // Each channel's accepted range, |word| <= PEAK (USED[c]==0 disables channel c; PEAK==0 on a USED channel asserts word==0).
     parameter [NUM_CH*SAMPLE_WIDTH-1:0] PEAK = {NUM_CH*SAMPLE_WIDTH{1'b0}}
 )(
     input                                clk,
@@ -24,9 +52,9 @@ module pc9821_audio_volume
     input      [NUM_CH*SAMPLE_WIDTH-1:0] samples_in,
     /* verilator lint_on UNUSEDSIGNAL */
     output wire [NUM_CH*SAMPLE_WIDTH-1:0] samples_out,
-    output reg       [SAMPLE_WIDTH-1:0] sum_a,
-    output reg       [SAMPLE_WIDTH-1:0] sum_b,
-    output reg                           valid
+    output wire      [SAMPLE_WIDTH-1:0] sum_a,
+    output wire      [SAMPLE_WIDTH-1:0] sum_b,
+    output wire                         valid
 );
 
   localparam [511:0] gain_lut = {
@@ -64,12 +92,18 @@ module pc9821_audio_volume
       16'h0000  // mute
   };
 
+  localparam integer SAFE_SW = (SAMPLE_WIDTH >= 2 && SAMPLE_WIDTH <= 27) ? SAMPLE_WIDTH : 16;
   localparam [3:0] CH_LAST = 4'(NUM_CH-1);
   localparam integer GAIN_SHIFT  = 19;
   localparam integer FRAME_UNITY = ((1 << GAIN_SHIFT) + NUM_CH / 2) / NUM_CH;
-  generate if (NUM_CH < 5 || NUM_CH > 16) begin : g_bad_num_ch
-    pc9821_audio_volume_frame_gain_needs_5_to_16_channels bad_num_ch ();
-  end endgenerate
+  generate
+    if (NUM_CH < 5 || NUM_CH > 16) begin : g_bad_num_ch
+      pc9821_audio_volume_frame_gain_needs_5_to_16_channels bad_num_ch ();
+    end
+    if (SAMPLE_WIDTH < 2 || SAMPLE_WIDTH > 27) begin : g_bad_sample_width
+      pc9821_audio_volume_requires_sample_width_2_to_27 bad_sample_width ();
+    end
+  endgenerate
 
   // |product| for |word| <= p.
   localparam integer GAIN_OVER = (FRAME_UNITY * NUM_CH > (1 << GAIN_SHIFT)) ? FRAME_UNITY * NUM_CH - (1 << GAIN_SHIFT) : 0;
@@ -82,7 +116,7 @@ module pc9821_audio_volume
     for (c = 0; c < NUM_CH; c = c + 1)
       if (m[c]) sum_bound = sum_bound + product_bound(32'(pk[SAMPLE_WIDTH*c +: SAMPLE_WIDTH]));
   endfunction
-  localparam integer WORD_MAX = (1 << (SAMPLE_WIDTH - 1)) - 1;
+  localparam integer WORD_MAX = (1 << (SAFE_SW - 1)) - 1;
   function automatic integer peaks_fit(input [NUM_CH*SAMPLE_WIDTH-1:0] pk, input [NUM_CH-1:0] m);
     integer c;
     peaks_fit = 1;
@@ -90,13 +124,15 @@ module pc9821_audio_volume
       if (m[c] && (32'(pk[SAMPLE_WIDTH*c +: SAMPLE_WIDTH]) > WORD_MAX || product_bound(32'(pk[SAMPLE_WIDTH*c +: SAMPLE_WIDTH])) > WORD_MAX))
         peaks_fit = 0;
   endfunction
-  generate if (peaks_fit(PEAK, USED) == 0 || sum_bound(PEAK, SUM_A) > WORD_MAX || sum_bound(PEAK, SUM_B) > WORD_MAX) begin : g_bad_peak
-    pc9821_audio_volume_peak_products_or_sums_exceed_the_word bad_peak ();
+  generate if (SAMPLE_WIDTH >= 2 && SAMPLE_WIDTH <= 27) begin : g_peak_valid_sw
+    if (peaks_fit(PEAK, USED) == 0 || sum_bound(PEAK, SUM_A) > WORD_MAX || sum_bound(PEAK, SUM_B) > WORD_MAX) begin : g_bad_peak
+      pc9821_audio_volume_peak_products_or_sums_exceed_the_word bad_peak ();
+    end
   end endgenerate
   /* verilator lint_off PROCASSINIT */
   reg [3:0] ch = 4'd0;
 
-  localparam integer IW = SAMPLE_WIDTH + 4;
+  localparam integer IW = SAFE_SW + 4;
   // Signed bits for |sum| <= b, at most IW.
   function automatic integer acc_width(input integer b);
     integer w;
@@ -188,15 +224,21 @@ module pc9821_audio_volume
   end
 
   reg [NUM_CH*SAMPLE_WIDTH-1:0] out_q;
+  reg       [SAMPLE_WIDTH-1:0]  sum_a_q;
+  reg       [SAMPLE_WIDTH-1:0]  sum_b_q;
+  reg                           valid_q;
   assign samples_out = out_q;
+  assign sum_a       = sum_a_q;
+  assign sum_b       = sum_b_q;
+  assign valid       = valid_q;
   integer oc;
   always @(posedge clk) begin
     for (oc = 0; oc < NUM_CH; oc = oc + 1)
       if (HOLD[oc] && (ch == 4'((oc + 1) % NUM_CH)))
         out_q[SAMPLE_WIDTH*oc +: SAMPLE_WIDTH] <= product;
-    sum_a             <= ((ch == 4'd1) ? {SAMPLE_WIDTH{1'b0}} : sum_a) + (in_a ? product : {SAMPLE_WIDTH{1'b0}});
-    sum_b             <= ((ch == 4'd1) ? {SAMPLE_WIDTH{1'b0}} : sum_b) + (in_b ? product : {SAMPLE_WIDTH{1'b0}});
-    valid             <= (ch == 0);
+    sum_a_q           <= ((ch == 4'd1) ? {SAMPLE_WIDTH{1'b0}} : sum_a_q) + (in_a ? product : {SAMPLE_WIDTH{1'b0}});
+    sum_b_q           <= ((ch == 4'd1) ? {SAMPLE_WIDTH{1'b0}} : sum_b_q) + (in_b ? product : {SAMPLE_WIDTH{1'b0}});
+    valid_q           <= (ch == 0);
     ch                <= (ch == CH_LAST) ? 4'd0 : ch + 4'd1;
   end
 
@@ -232,12 +274,12 @@ module pc9821_audio_volume
 
   /* verilator lint_off PROCASSINIT */
   initial begin
-    out_q = '0;
-    sum_a = '0;
-    sum_b = '0;
-    valid = 1'b0;
+    out_q   = '0;
+    sum_a_q = '0;
+    sum_b_q = '0;
+    valid_q = 1'b0;
   end
-/* verilator lint_on PROCASSINIT */
+  /* verilator lint_on PROCASSINIT */
 
 endmodule
 

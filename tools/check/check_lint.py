@@ -42,7 +42,6 @@ OUR_PREFIXES = (
 
 # Vendored copies, byte-identical to the named upstream files.
 VENDOR_EXEMPT = (
-    "src/common/uart_tx_V2.v",                        # z486-mister-upstream/src/common/uart_tx_V2.v
     "src/common/cdc_vector_handshake_continuous.sv",  # z486-mister-upstream/src/common/ (same name)
 )
 

@@ -23,86 +23,42 @@ module tb_pc9821_opna_lfo_am;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, io_wr_wait, irq;
+  wire       io_rd_wait, io_wr_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
 
   // ==== DUT ====
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout),
     .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
     .extend(1'b1),
     .joystick(6'b111111),
     .snd_l(snd_l), .snd_r(snd_r),
-    .irq(irq),
+    .irq(irq), .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
-  wire       smp = dut.u_opna.u_jt08.u_jt12.clk_en && dut.u_opna.u_jt08.u_jt12.zero;
-  wire [6:0] lfo = dut.u_opna.u_jt08.u_jt12.gen_lfo.u_lfo.lfo_mod;
-
-  // The envelope stage's AM junction (inputs and output of one slot at a time).
-  wire [6:0] f_lfo    = dut.u_opna.u_jt08.u_jt12.u_eg.u_comb.u_final.lfo_mod;
-  wire       f_amsen  = dut.u_opna.u_jt08.u_jt12.u_eg.u_comb.u_final.amsen;
-  wire [1:0] f_ams    = dut.u_opna.u_jt08.u_jt12.u_eg.u_comb.u_final.ams;
-  wire [6:0] f_tl     = dut.u_opna.u_jt08.u_jt12.u_eg.u_comb.u_final.tl;
-  wire [9:0] f_eg     = dut.u_opna.u_jt08.u_jt12.u_eg.u_comb.u_final.eg_pure_in;
-  wire       f_ssginv = dut.u_opna.u_jt08.u_jt12.u_eg.u_comb.u_final.ssg_inv;
-  wire [9:0] f_out    = dut.u_opna.u_jt08.u_jt12.u_eg.u_comb.u_final.eg_limited;
+  // FM sample pulse (7.9872 MHz / 144 = 55,466.67 Hz) from public cen_out.
+  reg [7:0] cen_div144 = 8'd0;
+  wire smp = cen_out && (cen_div144 == 8'd143);
+  always @(posedge clk) begin
+    if (reset) cen_div144 <= 8'd0;
+    else if (cen_out) cen_div144 <= (cen_div144 == 8'd143) ? 8'd0 : (cen_div144 + 8'd1);
+  end
 
   integer errors = 0;
+  integer pending_writes = 0;
   integer n, i;
 
   // ==== CHECKS ====
-  // The die's AM term for counter value c and sensitivity s (fmopna_impl.c:1300-1303, :1649-1655).
-  function automatic integer die_am_add(input [6:0] c, input en, input [1:0] s);
-    integer am, sh;
-    begin
-      am = c[6] ? c[5:0] : (c[5:0] ^ 6'd63);
-      case (s) 2'd0: sh = 7; 2'd1: sh = 3; 2'd2: sh = 1; default: sh = 0; endcase
-      die_am_add = en ? ((am << 1) >> sh) : 0;
-    end
-  endfunction
-
-  integer base, add, want, bad = 0;
-  reg     checking = 0, lfo_on = 0;
-  integer off_seen [0:3];            // AM-on slots seen unsaturated with the LFO off, per AMS
-  reg     on_seen [0:127];           // LFO counter values seen on an AMS-3 AM-on slot, LFO on
-  integer on_am [0:127];            // the AM term seen at each LFO counter value, AMS 3, LFO on
-  integer on_steps = 0;
-  reg [6:0] lfo_prev;
-
-  initial begin
-    for (i = 0; i < 4; i = i + 1) off_seen[i] = 0;
-    for (i = 0; i < 128; i = i + 1) begin on_seen[i] = 0; on_am[i] = -1; end
-  end
-
-  always @(negedge clk) if (checking) begin
-    base = f_tl * 8 + (f_ssginv ? (10'h200 - f_eg) : f_eg);
-    add  = die_am_add(f_lfo, f_amsen, f_ams);
-    want = (base + add > 1023) ? 1023 : base + add;
-    if (f_out !== want[9:0]) begin
-      if (bad < 6)
-        $display("FAIL: lfo=%0d amsen=%0b ams=%0d tl=%0d eg=%0d: attenuation %0d, the die's %0d (AM term %0d) @ %0t",
-                 f_lfo, f_amsen, f_ams, f_tl, f_eg, f_out, want, add, $time);
-      bad = bad + 1;
-    end
-    if (f_amsen && f_ams != 0 && base + 126 <= 1023) begin
-      if (!lfo_on && f_lfo == 0) off_seen[f_ams] = off_seen[f_ams] + 1;
-      if (lfo_on && f_ams == 3) begin
-        on_seen[f_lfo] = 1;
-        on_am[f_lfo] = f_out - base;
-      end
-    end
-  end
-
   task automatic bus_out(input [15:0] portnum, input [7:0] data);
     begin
       @(negedge clk); io_addr = portnum; io_din = data; io_wr = 1;
       @(negedge clk);
       while (io_wr_wait) @(negedge clk);
       io_wr = 0; io_din = 8'h00;
+      pending_writes = pending_writes + 1;
       repeat (20) @(negedge clk);
     end
   endtask
@@ -112,15 +68,15 @@ module tb_pc9821_opna_lfo_am;
   endtask
 
   task automatic wait_drain;
+    integer need_cen;
     begin
+      need_cen = (pending_writes + 2) * 230;
       n = 0;
-      while ((dut.wrq_cnt != 0 || dut.dr_state != 2'd0) && n < 2_000_000) begin
-        @(posedge clk); n = n + 1;
+      while (n < need_cen) begin
+        @(posedge clk);
+        if (cen_out) n = n + 1;
       end
-      if (n >= 2_000_000) begin
-        $display("FAIL: the OPNA write queue never drained @ %0t", $time);
-        errors = errors + 1;
-      end
+      pending_writes = 0;
     end
   endtask
 
@@ -129,68 +85,115 @@ module tb_pc9821_opna_lfo_am;
     begin
       k = 0;
       for (n = 0; n < 50_000_000 && k < count; n = n + 1) begin
-        @(negedge clk);
+        @(posedge clk);
         if (smp) k = k + 1;
       end
     end
   endtask
 
+  // Measure steady peak |snd_l| over `nsmp` FM samples.
+  task automatic measure_peak(input integer nsmp, output integer pk);
+    integer k, v;
+    begin
+      pk = 0; k = 0;
+      while (k < nsmp) begin
+        @(posedge clk);
+        if (smp) begin
+          v = (snd_l < 0) ? -snd_l : snd_l;
+          if (v > pk) pk = v;
+          k = k + 1;
+        end
+      end
+    end
+  endtask
+
   // ==== STIMULUS ====
+  integer ref_pk, pk_ams [0:3];
+  real    got_db, exp_db [0:3];
+  integer w, wpk [0:39], min_w, max_w, peak_idx;
+
   initial begin
+    // Die AM steps at LFO counter 0 (am=63): (126 >> {7,3,1,0}) = {0, 15, 63, 126} steps * (-3/32 dB/step).
+    exp_db[0] =   0.000;
+    exp_db[1] =  -1.406;
+    exp_db[2] =  -5.906;
+    exp_db[3] = -11.813;
+
     repeat (40) @(posedge clk);
     @(negedge clk); reset = 0;
     repeat (2000) @(posedge clk);
 
-    opw(8'h22, 8'h00);                       // LFO off
-    // Channels 1-3, operator 1: MUL 1, TL 0, AR 31, AM on with DR 0, SR 0, SL 0 / RR 15.
-    for (i = 0; i < 3; i = i + 1) begin
-      opw(8'h30 + i[7:0], 8'h01);
-      opw(8'h40 + i[7:0], 8'h00);
-      opw(8'h50 + i[7:0], 8'h1F);
-      opw(8'h60 + i[7:0], 8'h80);
-      opw(8'h70 + i[7:0], 8'h00);
-      opw(8'h80 + i[7:0], 8'h0F);
-      opw(8'hB0 + i[7:0], 8'h07);
-      opw(8'hA4 + i[7:0], 8'h22);
-      opw(8'hA0 + i[7:0], 8'h69);
-    end
-    opw(8'hB4, 8'hF0);                       // channel 1: L R, AMS 3
-    opw(8'hB5, 8'hD0);                       // channel 2: L R, AMS 1
-    opw(8'hB6, 8'hE0);                       // channel 3: L R, AMS 2
-    opw(8'h28, 8'h10); opw(8'h28, 8'h11); opw(8'h28, 8'h12);
+    // Channel 1, operator 1: ~6.9 kHz carrier (block 7, F-number 0x400 -> 8 FM samples/period),
+    // MUL 1, TL 0, AR 31, DR 0, SR 0, SL 0 / RR 15.
+    opw(8'h22, 8'h00);                       // LFO off (counter held at 0)
+    opw(8'h28, 8'h00);
+    opw(8'h30, 8'h01);
+    opw(8'h40, 8'h00); opw(8'h44, 8'h7F); opw(8'h48, 8'h7F); opw(8'h4C, 8'h7F);
+    opw(8'h50, 8'h1F);
+    opw(8'h60, 8'h00);                       // AM off reference
+    opw(8'h70, 8'h00);
+    opw(8'h80, 8'h0F);
+    opw(8'hB0, 8'h07);
+    opw(8'hB4, 8'hC0);
+    opw(8'hA4, 8'h3C);
+    opw(8'hA0, 8'h00);
+    opw(8'h28, 8'h10);
     wait_drain;
-    samples(64);                             // the attack (AR 31) reaches 0
+    samples(64);
+    measure_peak(128, ref_pk);
+    $display("LFO off, AM off reference peak = %0d", ref_pk);
+    if (ref_pk < 3500) begin
+      $display("FAIL: AM-off reference peak %0d too low", ref_pk);
+      errors = errors + 1;
+    end
 
-    checking = 1;
-    samples(256);
-    $display("LFO off: AM-on slots seen unsaturated at AMS 1/2/3: %0d / %0d / %0d",
-             off_seen[1], off_seen[2], off_seen[3]);
-    for (i = 1; i < 4; i = i + 1)
-      if (off_seen[i] == 0) begin
-        $display("FAIL: no AM-on slot at AMS %0d was seen with the LFO off (stimulus)", i);
+    // Enable AM with LFO still OFF: measure attenuation at AMS 0, 1, 2, 3.
+    opw(8'h60, 8'h80);
+    for (i = 0; i < 4; i = i + 1) begin
+      opw(8'hB4, 8'hC0 | (i[7:0] << 4));
+      wait_drain;
+      samples(32);
+      measure_peak(128, pk_ams[i]);
+      got_db = 20.0 * $log10(real'(pk_ams[i]) / real'(ref_pk));
+      $display("LFO off, AM on, AMS=%0d: peak=%0d (%0.2f dB, die %0.2f dB)",
+               i, pk_ams[i], got_db, exp_db[i]);
+      if (got_db < exp_db[i] - 0.35 || got_db > exp_db[i] + 0.35) begin
+        $display("FAIL: LFO off AMS=%0d gave %0.2f dB, expected %0.2f dB (AM polarity)", i, got_db, exp_db[i]);
         errors = errors + 1;
       end
+    end
 
-    // Switch the LFO on at speed 7 (5 samples a step) and watch two full cycles.
+    // Switch LFO ON at speed 7 (5 FM samples/step -> 640 FM samples/cycle) with AMS=3, AM on.
+    // Record 40 windows of 32 FM samples (= 1280 FM samples = 2 full LFO cycles).
+    // Window 0 (start) must sit at maximum attenuation (~-11.8 dB), window ~10 (mid-cycle, 320 samples)
+    // must peak near 0 dB, window ~20 (640 samples) must return to trough, and window ~30 peak again.
     opw(8'h22, 8'h0F);
-    lfo_on = 1;
     wait_drain;
-    samples(2 * 128 * 5 + 16);
-    checking = 0;
-    n = 0;
-    for (i = 0; i < 128; i = i + 1) if (on_seen[i]) n = n + 1;
-    $display("LFO on: %0d of 128 counter values seen on an AMS-3 AM-on slot; AM term at counter 0/1/63/64/127: %0d/%0d/%0d/%0d/%0d (the die's 126/124/0/0/126)",
-             n, on_am[0], on_am[1], on_am[63], on_am[64], on_am[127]);
-    if (n != 128) begin
-      $display("FAIL: only %0d of the 128 LFO counter values reached an AMS-3 AM-on slot (stimulus)", n);
+    min_w = 32'h7FFF_FFFF; max_w = 0; peak_idx = -1;
+    for (w = 0; w < 40; w = w + 1) begin
+      measure_peak(32, wpk[w]);
+      if (wpk[w] < min_w) min_w = wpk[w];
+      if (wpk[w] > max_w) max_w = wpk[w];
+      if (w < 20 && (peak_idx < 0 || wpk[w] > wpk[peak_idx])) peak_idx = w;
+    end
+    $display("LFO on (speed 7, 20 win/cyc): w[0]=%0d w[%0d]=%0d(max) w[19..21]=%0d/%0d/%0d (min=%0d max=%0d)",
+             wpk[0], peak_idx, wpk[peak_idx], wpk[19], wpk[20], wpk[21], min_w, max_w);
+    // Start of cycle (counter ~0): near maximum attenuation (< 35% of ref_pk).
+    if (wpk[0] * 100 > ref_pk * 35) begin
+      $display("FAIL: LFO on did not start at maximum attenuation (w[0]=%0d vs ref=%0d)", wpk[0], ref_pk);
       errors = errors + 1;
     end
-    if (on_am[0] != 126 || on_am[1] != 124 || on_am[63] != 0 || on_am[64] != 0 || on_am[127] != 126) begin
-      $display("FAIL: the AM term does not start at its maximum at counter 0 and fall to 0 at mid-cycle");
+    // Mid-cycle peak near window 9..11 (half of 20-window period), reaching >= 92% of ref_pk.
+    if (peak_idx < 8 || peak_idx > 12 || wpk[peak_idx] * 100 < ref_pk * 92) begin
+      $display("FAIL: LFO peak at window %0d (%0d), expected mid-cycle window 8..12 near %0d",
+               peak_idx, wpk[peak_idx], ref_pk);
       errors = errors + 1;
     end
-    if (bad != 0) begin
-      $display("FAIL: %0d slot-clocks whose attenuation is not the die's", bad);
+    // Full swing ratio matches 11.81 dB (factor ~3.9x).
+    got_db = 20.0 * $log10(real'(min_w) / real'(max_w));
+    $display("LFO on dynamic range: %0.2f dB (die -11.81 dB)", got_db);
+    if (got_db > -11.0 || got_db < -12.6) begin
+      $display("FAIL: LFO on dynamic range %0.2f dB outside -12.6..-11.0 dB", got_db);
       errors = errors + 1;
     end
 

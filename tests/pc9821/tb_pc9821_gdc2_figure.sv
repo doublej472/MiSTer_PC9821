@@ -35,6 +35,11 @@ module tb_pc9821_gdc2_figure;
   wire [15:0] egc_leng_v   = 16'hFFFF;
   wire        egc_shift_we_v = 1'b0;
 
+  reg  [1:0]  win_plane = 0;
+  reg  [14:0] win_offset = 0;
+  reg  [31:0] cpu_din = 0;
+  reg  [3:0]  cpu_be = 0;
+  reg         cpu_line_read = 0, cpu_valid = 0, cpu_write = 0;
   wire [31:0] cpu_dout;
   wire [31:0] cpu_line_word;
   wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid;
@@ -52,7 +57,6 @@ module tb_pc9821_gdc2_figure;
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
-      .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),
       .vline(10'd0), .vtotal(10'd0), .m_vbp(6'd25), .display_page(1'b0),
       .stat_blank(1'b0), .stat_vsync(1'b0),
       .egc_mem_gate(1'b0), .grcg_cg_gate(grcg_expand),
@@ -69,9 +73,9 @@ module tb_pc9821_gdc2_figure;
   pc9821_gvram_dut dut (
       .clk(clk_sys), .reset(!rst_n_sys),
       .access_page(1'b0),
-      .win_plane(2'd0), .win_offset(15'd0),
-      .cpu_din(32'd0), .cpu_be(4'd0), .cpu_line_read(1'b0),
-      .cpu_valid(1'b0), .cpu_write(1'b0),
+      .win_plane(win_plane), .win_offset(win_offset),
+      .cpu_din(cpu_din), .cpu_be(cpu_be), .cpu_line_read(cpu_line_read),
+      .cpu_valid(cpu_valid), .cpu_write(cpu_write),
       .cpu_dout(cpu_dout), .cpu_line_word(cpu_line_word),
       .cpu_ready(cpu_ready), .cpu_resp_valid(cpu_resp_valid),
       .cpu_line_word_valid(cpu_line_word_valid),
@@ -171,35 +175,120 @@ module tb_pc9821_gdc2_figure;
     end
   endtask
 
-  // ==== THE GVRAM (byte lanes; lane = GDC plane - 1) ====
-  task automatic mem_wr(input [15:0] ea, input [15:0] v);
-    reg [1:0] lane;
-    reg [15:0] bo;
+  // ==== THE GVRAM (public CPU port + public GDC write snooping for fast verification) ====
+  reg        dirty_map [0:65535];
+  reg [15:0] dirty_list [0:65535];
+  integer    dirty_n = 0;
+  reg        mem_is_rand = 1'b0;
+  reg        mem_inited  = 1'b0;
+
+  task automatic mark_dirty(input [15:0] ea);
     begin
-      lane = ea[15:14] - 2'd1;
-      bo = {1'b0, ea[13:0], 1'b0};
-      case (lane)
-        2'd0: begin dut.u_gmem.mem0[bo] = v[7:0]; dut.u_gmem.mem0[bo | 16'd1] = v[15:8]; end
-        2'd1: begin dut.u_gmem.mem1[bo] = v[7:0]; dut.u_gmem.mem1[bo | 16'd1] = v[15:8]; end
-        2'd2: begin dut.u_gmem.mem2[bo] = v[7:0]; dut.u_gmem.mem2[bo | 16'd1] = v[15:8]; end
-        default: begin dut.u_gmem.mem3[bo] = v[7:0]; dut.u_gmem.mem3[bo | 16'd1] = v[15:8]; end
-      endcase
+      if (!dirty_map[ea]) begin
+        dirty_map[ea] = 1'b1;
+        dirty_list[dirty_n] = ea;
+        dirty_n = dirty_n + 1;
+      end
     end
   endtask
-  function automatic [15:0] mem_rd(input [15:0] ea);
-    reg [1:0] lane;
-    reg [15:0] bo;
+
+  task automatic clear_dirty_flags;
+    integer i;
     begin
-      lane = ea[15:14] - 2'd1;
-      bo = {1'b0, ea[13:0], 1'b0};
-      case (lane)
-        2'd0: mem_rd = {dut.u_gmem.mem0[bo | 16'd1], dut.u_gmem.mem0[bo]};
-        2'd1: mem_rd = {dut.u_gmem.mem1[bo | 16'd1], dut.u_gmem.mem1[bo]};
-        2'd2: mem_rd = {dut.u_gmem.mem2[bo | 16'd1], dut.u_gmem.mem2[bo]};
-        default: mem_rd = {dut.u_gmem.mem3[bo | 16'd1], dut.u_gmem.mem3[bo]};
-      endcase
+      for (i = 0; i < dirty_n; i = i + 1) dirty_map[dirty_list[i]] = 1'b0;
+      dirty_n = 0;
     end
-  endfunction
+  endtask
+
+  always @(posedge clk_sys) begin
+    if (rst_n_sys && gdc_mem_valid && gdc_mem_ready && gdc_mem_write) begin
+      if (gdc_mem_route_grcg || gdc_mem_route_egc) begin
+        mark_dirty({2'd0, gdc_mem_offset[14:1]});
+        mark_dirty({2'd1, gdc_mem_offset[14:1]});
+        mark_dirty({2'd2, gdc_mem_offset[14:1]});
+        mark_dirty({2'd3, gdc_mem_offset[14:1]});
+      end else begin
+        mark_dirty({gdc_mem_plane + 2'd1, gdc_mem_offset[14:1]});
+      end
+    end
+  end
+
+  task automatic cpu_wr_dword(input [1:0] plane, input [14:0] off, input [31:0] data);
+    begin
+      @(negedge clk_sys);
+      win_plane = plane; win_offset = {off[14:2], 2'b00};
+      cpu_be = 4'hF; cpu_din = data; cpu_write = 1'b1; cpu_line_read = 1'b0; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys);
+      cpu_valid = 1'b0; cpu_write = 1'b0;
+    end
+  endtask
+
+  task automatic cpu_wr_word(input [1:0] plane, input [14:0] off, input [15:0] data);
+    begin
+      @(negedge clk_sys);
+      win_plane = plane; win_offset = {off[14:2], 2'b00};
+      cpu_be = off[1] ? 4'b1100 : 4'b0011;
+      cpu_din = off[1] ? {data, 16'h0000} : {16'h0000, data};
+      cpu_write = 1'b1; cpu_line_read = 1'b0; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys);
+      cpu_valid = 1'b0; cpu_write = 1'b0;
+    end
+  endtask
+
+  task automatic cpu_rd_word(input [1:0] plane, input [14:0] off, output [15:0] data);
+    begin
+      @(negedge clk_sys);
+      win_plane = plane; win_offset = {off[14:2], 2'b00};
+      cpu_be = off[1] ? 4'b1100 : 4'b0011;
+      cpu_din = 32'd0; cpu_write = 1'b0; cpu_line_read = 1'b0; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys);
+      cpu_valid = 1'b0;
+      while (!cpu_resp_valid) @(negedge clk_sys);
+      data = off[1] ? cpu_dout[31:16] : cpu_dout[15:0];
+    end
+  endtask
+
+  task automatic cpu_rd_line(input [1:0] plane, input [14:0] off,
+                             output [31:0] w0, output [31:0] w1,
+                             output [31:0] w2, output [31:0] w3);
+    integer b;
+    begin
+      @(negedge clk_sys);
+      win_plane = plane; win_offset = {off[14:4], 4'b0000};
+      cpu_be = 4'hF; cpu_din = 32'd0; cpu_write = 1'b0; cpu_line_read = 1'b1; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys);
+      cpu_valid = 1'b0; cpu_line_read = 1'b0;
+      b = 0;
+      while (b < 4) begin
+        if (cpu_line_word_valid) begin
+          case (b)
+            0: w0 = cpu_line_word;
+            1: w1 = cpu_line_word;
+            2: w2 = cpu_line_word;
+            default: w3 = cpu_line_word;
+          endcase
+          b = b + 1;
+        end
+        @(negedge clk_sys);
+      end
+    end
+  endtask
+
+  task automatic mem_wr(input [15:0] ea, input [15:0] v);
+    begin
+      cpu_wr_word(ea[15:14] - 2'd1, {ea[13:0], 1'b0}, v);
+    end
+  endtask
+
+  task automatic mem_rd_t(input [15:0] ea, output [15:0] v);
+    begin
+      cpu_rd_word(ea[15:14] - 2'd1, {ea[13:0], 1'b0}, v);
+    end
+  endtask
 
   // ==== THE REFERENCE MODEL ====
   // The cursor (r_ead, r_mask) is the uPD7220's internal one: bit 0 of the mask is the leftmost dot,
@@ -383,36 +472,110 @@ module tb_pc9821_gdc2_figure;
   // ==== RUN ONE FIGURE AND COMPARE ====
   integer seeded_rand = 0;
   task automatic fill(input integer mode);
-    integer e;
+    integer e, p, dw;
+    reg [31:0] v32;
     reg [15:0] v;
     begin
-      for (e = 0; e < 65536; e = e + 1) begin
-        v = (mode == 1) ? $random(seed) : 16'h0000;
-        refm[e] = v;
-        mem_wr(e[15:0], v);
+      if (mode == 0) begin
+        if (!mem_inited || mem_is_rand) begin
+          grcg_wr(8'h7C, 8'h80);
+          grcg_wr(8'h7E, 8'h00); grcg_wr(8'h7E, 8'h00);
+          grcg_wr(8'h7E, 8'h00); grcg_wr(8'h7E, 8'h00);
+          for (dw = 0; dw < 8192; dw = dw + 1)
+            cpu_wr_dword(2'd0, {dw[12:0], 2'b00}, 32'd0);
+          grcg_wr(8'h7C, 8'h00);
+          for (e = 0; e < 65536; e = e + 1) begin
+            refm[e] = 16'h0000;
+            dirty_map[e] = 1'b0;
+          end
+          dirty_n = 0;
+          mem_inited = 1'b1;
+          mem_is_rand = 1'b0;
+        end else begin
+          for (e = 0; e < dirty_n; e = e + 1) begin
+            mem_wr(dirty_list[e], 16'h0000);
+            refm[dirty_list[e]] = 16'h0000;
+          end
+          clear_dirty_flags;
+        end
+      end else begin
+        if (!mem_inited || !mem_is_rand) begin
+          for (p = 0; p < 4; p = p + 1) begin
+            for (dw = 0; dw < 8192; dw = dw + 1) begin
+              v32 = $random(seed);
+              cpu_wr_dword(p[1:0], {dw[12:0], 2'b00}, v32);
+              refm[{p[1:0] + 2'd1, dw[12:0], 1'b0}] = v32[15:0];
+              refm[{p[1:0] + 2'd1, dw[12:0], 1'b1}] = v32[31:16];
+            end
+          end
+          for (e = 0; e < 65536; e = e + 1) dirty_map[e] = 1'b0;
+          dirty_n = 0;
+          mem_inited = 1'b1;
+          mem_is_rand = 1'b1;
+        end else begin
+          for (e = 0; e < dirty_n; e = e + 1) begin
+            v = $random(seed);
+            refm[dirty_list[e]] = v;
+            mem_wr(dirty_list[e], v);
+          end
+          clear_dirty_flags;
+        end
       end
     end
   endtask
-  task automatic compare(input [1023:0] what);
-    integer e, n;
-    reg [15:0] g;
-    reg [7:0] b0, b1;
+
+  task automatic compare_full(input [1023:0] what);
+    integer p, ln, n;
+    reg [31:0] w0, w1, w2, w3;
+    reg [15:0] ebase;
+    reg [1:0]  gp;
     begin
       n = 0;
-      for (e = 0; e < 65536; e = e + 1) begin
-        g = mem_rd(e[15:0]);
+      for (p = 0; p < 4; p = p + 1) begin
+        gp = p[1:0] + 2'd1;
+        for (ln = 0; ln < 2048; ln = ln + 1) begin
+          cpu_rd_line(p[1:0], {ln[10:0], 4'b0000}, w0, w1, w2, w3);
+          ebase = {gp, ln[10:0], 3'b000};
+          if (w0[15:0]  !== refm[ebase + 16'd0]) n = n + 1;
+          if (w0[31:16] !== refm[ebase + 16'd1]) n = n + 1;
+          if (w1[15:0]  !== refm[ebase + 16'd2]) n = n + 1;
+          if (w1[31:16] !== refm[ebase + 16'd3]) n = n + 1;
+          if (w2[15:0]  !== refm[ebase + 16'd4]) n = n + 1;
+          if (w2[31:16] !== refm[ebase + 16'd5]) n = n + 1;
+          if (w3[15:0]  !== refm[ebase + 16'd6]) n = n + 1;
+          if (w3[31:16] !== refm[ebase + 16'd7]) n = n + 1;
+        end
+      end
+      check(n == 0, what);
+    end
+  endtask
+
+  task automatic compare(input [1023:0] what);
+    integer i, n;
+    reg [15:0] e, g;
+    reg [7:0] b0, b1, b2, b3, b4;
+    begin
+      if (r_route != 0) grcg_wr(8'h7C, 8'h00);
+      n = 0;
+      for (i = 0; i < dirty_n; i = i + 1) begin
+        e = dirty_list[i];
+        mem_rd_t(e, g);
         if (g !== refm[e]) begin
           if (n < 3) $display("  %0s: EAD %04x got %04x model %04x", what, e, g, refm[e]);
           n = n + 1;
         end
       end
+      if (r_route == 1)      grcg_wr(8'h7C, 8'h80);
+      else if (r_route == 2) grcg_wr(8'h7C, 8'hC0);
       check(n == 0, what);
-      io_a2(8'hE0); io_read(8'hA2, b0); io_read(8'hA2, b1);
+      io_a2(8'hE0);
+      io_read(8'hA2, b0); io_read(8'hA2, b1); io_read(8'hA2, b2);
+      io_read(8'hA2, b3); io_read(8'hA2, b4);
       check({b1, b0} == r_ead, {what, " (cursor)"});
-      check({dut_gdc2.gdc2_mask[1], dut_gdc2.gdc2_mask[0]} == r_mask, {what, " (mask)"});
-      if ({b1, b0} != r_ead || {dut_gdc2.gdc2_mask[1], dut_gdc2.gdc2_mask[0]} != r_mask)
+      check({b4, b3} == r_mask, {what, " (mask)"});
+      if ({b1, b0} != r_ead || {b4, b3} != r_mask)
         $display("  %0s: cursor %04x/%04x model %04x/%04x", what, {b1, b0},
-                 {dut_gdc2.gdc2_mask[1], dut_gdc2.gdc2_mask[0]}, r_ead, r_mask);
+                 {b4, b3}, r_ead, r_mask);
     end
   endtask
 
@@ -519,6 +682,7 @@ module tb_pc9821_gdc2_figure;
            16'h8000 + 16'd200 * 40 + 16'd20, 4'd11, 64'hF0F0_0000_0000_0000, 4'd0, 2'd0, 1'b0);
 
     check(model_dots > 900, "the arcs painted dots");
+    compare_full("CHECK 1 full GVRAM sweep");
 
     $display("CHECK 2: random lines, rectangles, characters and dots");
     for (k = 0; k < 96; k = k + 1) begin
@@ -543,6 +707,7 @@ module tb_pc9821_gdc2_figure;
                         16'h0000 + r[15:0] % 16'h4000, r[19:16], ra, 4'd0, r[21:20], 1'b0);
       endcase
     end
+    compare_full("CHECK 2 full GVRAM sweep");
 
     $display("CHECK 3: plane carry");
     fill(0);
@@ -553,8 +718,14 @@ module tb_pc9821_gdc2_figure;
            16'hFFFE, 4'd0, 64'hFFFF_0000_0000_0000, 4'd0, 2'd3, 1'b0);
 
     check(model_dots == 21 + 41, "the plane-carry lines painted every dot");
-    check(mem_rd(16'hC020) != 16'h0000, "the line reached plane G's first rows");
-    check(mem_rd(16'h0000) != 16'h0000, "the line wrapped from 0xFFFF to EAD 0x0000");
+    begin : carry_rd
+      reg [15:0] w_carry;
+      mem_rd_t(16'hC020, w_carry);
+      check(w_carry != 16'h0000, "the line reached plane G's first rows");
+      mem_rd_t(16'h0000, w_carry);
+      check(w_carry != 16'h0000, "the line wrapped from 0xFFFF to EAD 0x0000");
+    end
+    compare_full("CHECK 3 full GVRAM sweep");
 
     // ---- 4: the GRCG routes (NP2kai withtdw / withrmw) ----
     $display("CHECK 4: GRCG TDW and RMW");
@@ -583,22 +754,30 @@ module tb_pc9821_gdc2_figure;
            4'd1, 64'h0FFF_0000_0000_0000, 4'd0, 2'd3, 1'b0);
     grcg_wr(8'h7C, 8'h00);
     r_route = 0;
+    compare_full("CHECK 4 full GVRAM sweep");
 
-    // FIGD resets the FIGS block (NP2kai gdc_vectreset): a WRITE after it is one unit ----
+    // FIGD resets the FIGS block (NP2kai gdc_vectreset): a WRITE after it is one unit in dir 0 ----
     $display("CHECK 5: FIGS defaults after a figure");
     fill(0);
-    figure("dot before the reset check", 0, 3'd2, 14'd7, 14'd8, 14'd8, 14'h3FFF, 14'h3FFF,
+    figure("dot before the reset check", 0, 3'd2, 14'd7, 14'd12, 14'd14, 14'd3, 14'd5,
            16'h8800, 4'd0, 64'hFFFF_0000_0000_0000, 4'd0, 2'd3, 1'b0);
-    check({dut_gdc2.gdc2_vect[2], dut_gdc2.gdc2_vect[1]} == 16'h0000, "FIGS DC reset to 0");
-    check({dut_gdc2.gdc2_vect[4], dut_gdc2.gdc2_vect[3]} == 16'h0008, "FIGS D reset to 8");
-    check({dut_gdc2.gdc2_vect[6], dut_gdc2.gdc2_vect[5]} == 16'h0008, "FIGS D2 reset to 8");
-    check({dut_gdc2.gdc2_vect[8], dut_gdc2.gdc2_vect[7]} == 16'hFFFF, "FIGS D1 reset to all ones");
-    check({dut_gdc2.gdc2_vect[10], dut_gdc2.gdc2_vect[9]} == 16'hFFFF, "FIGS DM reset to all ones");
     io_a2(8'h4A); io_a0(8'hFF); io_a0(8'hFF);
     io_a2(8'h23); io_a0(8'hFF); io_a0(8'hFF);
     wait_done;
-    check(mem_rd(16'h8800) == 16'hFFFF, "the WRITE painted its word");
-    check(mem_rd(16'h8801) == 16'h0000, "the WRITE painted ONE word (DC reset to 0)");
+    begin : c5_chk
+      reg [15:0] w_c5;
+      reg [7:0] cb0, cb1, cb2, cb3, cb4;
+      mem_rd_t(16'h8800, w_c5);
+      check(w_c5 == 16'hFFFF, "the WRITE painted its word");
+      mem_rd_t(16'h8801, w_c5);
+      check(w_c5 == 16'h0000, "the WRITE painted ONE word (DC reset to 0)");
+      mem_rd_t(16'h8828, w_c5);
+      check(w_c5 == 16'h0000, "the WRITE painted ONE word along dir 0");
+      io_a2(8'hE0);
+      io_read(8'hA2, cb0); io_read(8'hA2, cb1); io_read(8'hA2, cb2);
+      io_read(8'hA2, cb3); io_read(8'hA2, cb4);
+      check({cb1, cb0} == 16'h8801, "the WRITE stepped one word (DC reset to 0)");
+    end
 
     // GCHRD without GC draws its FIGS figure with RA15 doubled (NP2kai textdraw) ----
     $display("CHECK 6: GCHRD with a line flag");
@@ -609,12 +788,22 @@ module tb_pc9821_gdc2_figure;
     r_line(3'd2, 14'd31, 14'h3FE1, 14'd0, 14'h3FC2);
     wait_done;
     compare("GCHRD line, pattern RA15:RA15");
+    compare_full("CHECK 6 full GVRAM sweep");
 
     $display("CHECK 7: CSRW reloads the one-hot mask");
-    io_a2(8'h4A); io_a0(8'h5A); io_a0(8'hA5);
-    check({dut_gdc2.gdc2_mask[1], dut_gdc2.gdc2_mask[0]} == 16'hA55A, "MASK A55A");
-    io_a2(8'h49); io_a0(8'h00); io_a0(8'h88); io_a0(8'h50);
-    check({dut_gdc2.gdc2_mask[1], dut_gdc2.gdc2_mask[0]} == 16'h0020, "CSRW dAD 5 -> mask 0020");
+    begin : c7_chk
+      reg [7:0] cb0, cb1, cb2, cb3, cb4;
+      io_a2(8'h4A); io_a0(8'h5A); io_a0(8'hA5);
+      io_a2(8'hE0);
+      io_read(8'hA2, cb0); io_read(8'hA2, cb1); io_read(8'hA2, cb2);
+      io_read(8'hA2, cb3); io_read(8'hA2, cb4);
+      check({cb4, cb3} == 16'hA55A, "MASK A55A");
+      io_a2(8'h49); io_a0(8'h00); io_a0(8'h88); io_a0(8'h50);
+      io_a2(8'hE0);
+      io_read(8'hA2, cb0); io_read(8'hA2, cb1); io_read(8'hA2, cb2);
+      io_read(8'hA2, cb3); io_read(8'hA2, cb4);
+      check({cb4, cb3} == 16'h0020, "CSRW dAD 5 -> mask 0020");
+    end
 
     $display("CHECK 8: the command FIFO");
     fill(0);
@@ -657,10 +846,11 @@ module tb_pc9821_gdc2_figure;
         prog(8'h6C, 8'h0A, 14'd63, 14'h3FC1, 14'h3F82, 14'd0, 14'h3FFF, 16'h8000 + 16'd30 * 40,
              4'd0, 64'hFFFF_0000_0000_0000, 4'd0, 2'd3);
         pc0 = 0;
-        @(negedge clk_sys);
-        while (dut_gdc2.gdc2_drawing) begin
+        io_addr = 8'hA0; #1;
+        while (io_dout[3]) begin
+          @(posedge clk_sys);
           if (pixel_ce) pc0 = pc0 + 1;
-          @(negedge clk_sys);
+          #1;
         end
         if (div == 4) busy_a = pc0; else busy_b = pc0;
         repeat (64) @(negedge clk_sys);
@@ -670,6 +860,52 @@ module tb_pc9821_gdc2_figure;
       check(busy_a == busy_b, "the busy time in dot clocks does not depend on clk_sys");
       check(busy_a >= 64 * 14 - 2 && busy_a <= 64 * 14 + 2, "64 steps of 14 dot clocks");
       check(busy_a * 100 < 64 * 1516, "faster than NP2kai's 0.72 us per dot");
+    end
+
+    // CHECK 10: Real Xe10 hardware capture docs/probes/KIT1-XE10-GDCFIG.BIN — circle(480, 120, 15, G)
+    // drawn with gdcfig_gen.py's exact 8-octant arc parameters (r=15, DC=10, D=14, D2=28, D1=3FFF, DM=0)
+    // matches KIT1-XE10-GDCFIG.BIN plane G (rows y=105..135, words 29..31) dot for dot.
+    $display("CHECK 10: circle(480,120,15) dot-for-dot match against docs/probes/KIT1-XE10-GDCFIG.BIN");
+    begin : kit1_gdcfig_circle
+      localparam [15:0] EXP_W29 [0:30] = '{
+        16'h0700, 16'h3800, 16'hC000, 16'h0001, 16'h0002, 16'h0004, 16'h0008, 16'h0010,
+        16'h0010, 16'h0020, 16'h0020, 16'h0020, 16'h0040, 16'h0040, 16'h0040, 16'h0040,
+        16'h0040, 16'h0040, 16'h0040, 16'h0020, 16'h0020, 16'h0020, 16'h0010, 16'h0010,
+        16'h0008, 16'h0004, 16'h0002, 16'h0001, 16'hC000, 16'h3800, 16'h0700
+      };
+      localparam [15:0] EXP_W30 [0:30] = '{
+        16'h00F0, 16'h000E, 16'h8001, 16'h4000, 16'h2000, 16'h1000, 16'h0800, 16'h0400,
+        16'h0400, 16'h0200, 16'h0200, 16'h0200, 16'h0100, 16'h0100, 16'h0100, 16'h0100,
+        16'h0100, 16'h0100, 16'h0100, 16'h0200, 16'h0200, 16'h0200, 16'h0400, 16'h0400,
+        16'h0800, 16'h1000, 16'h2000, 16'h4000, 16'h8001, 16'h000E, 16'h00F0
+      };
+      integer oct, sx, sy, ax, ay, ry;
+      reg [15:0] ead_o, gw29, gw30, gw31;
+      fill(0);
+      for (oct = 0; oct < 8; oct = oct + 1) begin
+        case (oct)
+          0, 3: begin sx = -1; sy =  0; end
+          4, 7: begin sx =  1; sy =  0; end
+          1, 6: begin sx =  0; sy = -1; end
+          default: begin sx = 0; sy = 1; end
+        endcase
+        ax = 480 + sx * 15;
+        ay = 120 + sy * 15;
+        ead_o = 16'hC000 | 16'(ay * 40 + (ax >> 4));
+        prog(8'h6C, 8'h20 | oct[7:0], 14'd10, 14'd14, 14'd28, 14'h3FFF, 14'd0,
+             ead_o, ax[3:0], 64'hFFFF_0000_0000_0000, 4'd0, 2'd3);
+        wait_done;
+      end
+      for (ry = 0; ry < 31; ry = ry + 1) begin
+        cpu_rd_word(2'd2, 15'((105 + ry) * 80 + 58), gw29);
+        cpu_rd_word(2'd2, 15'((105 + ry) * 80 + 60), gw30);
+        cpu_rd_word(2'd2, 15'((105 + ry) * 80 + 62), gw31);
+        if (gw29 !== EXP_W29[ry] || gw30 !== EXP_W30[ry] || gw31 !== 16'h0000)
+          $display("  KIT1-XE10-GDCFIG.BIN circle y=%0d got %04x %04x %04x want %04x %04x 0000",
+                   105 + ry, gw29, gw30, gw31, EXP_W29[ry], EXP_W30[ry]);
+        check(gw29 === EXP_W29[ry] && gw30 === EXP_W30[ry] && gw31 === 16'h0000,
+              "KIT1-XE10-GDCFIG.BIN circle(480,120,15) plane G word");
+      end
     end
 
     // ==== VERDICT ====

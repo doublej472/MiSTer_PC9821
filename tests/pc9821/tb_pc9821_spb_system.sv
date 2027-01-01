@@ -14,15 +14,17 @@ module tb_pc9821_spb_system;
   integer errors = 0;
 
   // ==== DUT ====
-  reg [31:2] cpu_addr = 30'd0;
-  reg [3:0]  cpu_be = 4'd0;
-  reg        cpu_write = 1'b0;
-  reg [31:0] cpu_din = 32'd0;
-  reg        cpu_valid = 1'b0;
+  reg         ioctl_download = 1'b0;
+  reg         ioctl_wr = 1'b0;
+  reg  [26:0] ioctl_addr = 27'd0;
+  reg  [15:0] ioctl_dout = 16'd0;
+  wire        ioctl_wait;
 
-  wire [31:0] m2_addr, m2_din;
+  wire [26:0] m0_addr;
+  wire        m0_valid, m0_write;
+  wire [26:0] m2_addr;
+  wire [31:0] m2_din;
   wire  [3:0] m2_be;
-  wire  [7:0] m2_burst;
   wire        m2_valid, m2_write;
   reg  [31:0] m2_dout = 32'd0;
   reg         m2_resp = 1'b0;
@@ -34,30 +36,29 @@ module tb_pc9821_spb_system;
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0), .joystick_mode(2'd0), .joystick_timed(2'd0),
       .ext_mem_busy(1'b0),
+      .ext_mem0_addr(m0_addr), .ext_mem0_valid(m0_valid), .ext_mem0_write(m0_write),
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
-      .ext_mem2_addr(m2_addr), .ext_mem2_din(m2_din), .ext_mem2_be(m2_be),
-      .ext_mem2_burstcount(m2_burst), .ext_mem2_valid(m2_valid), .ext_mem2_write(m2_write),
+      .ext_mem2_addr(m2_addr), .ext_mem2_din(m2_din), .ext_mem2_be(m2_be), .ext_mem2_valid(m2_valid), .ext_mem2_write(m2_write),
       .ext_mem2_dout(m2_dout), .ext_mem2_resp_valid(m2_resp), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0), .img_buff_addr(13'd0),
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(1'b0), .sound_board_spb(osd_spb));
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // ==== THE CPU SIDE ====
-  initial begin
-    force dut.memory.loader.cpu_run = 1'b1;
-    force dut.z_inta = 1'b0;
-    force dut.z_io = 1'b1;
-    force dut.z_valid = cpu_valid;
-    force dut.z_addr = cpu_addr;
-    force dut.z_be = cpu_be;
-    force dut.z_write = cpu_write;
-    force dut.z_dout = cpu_din;
+  // Capture pack_base directly from the pack loader's ext_mem0 write address.
+  reg [31:0] pack_base_obs = 32'd0;
+  reg        pack_base_seen = 1'b0;
+  always @(posedge clk_sys) begin
+    if (m0_valid && m0_write && !pack_base_seen) begin
+      pack_base_obs  <= {5'd0, m0_addr[26:20], 20'd0};
+      pack_base_seen <= 1'b1;
+    end
   end
 
   task automatic fail(input string message);
@@ -84,7 +85,7 @@ module tb_pc9821_spb_system;
     rd_pipe[0] <= m2_word;
     if (m2_valid) begin
       n_req <= n_req + 1;
-      if (m2_addr < req_lo || m2_addr >= req_hi) n_out <= n_out + 1;
+      if ({5'd0, m2_addr} < req_lo || {5'd0, m2_addr} >= req_hi) n_out <= n_out + 1;
       if (m2_write) begin
         n_wr <= n_wr + 1;
         if (m2_be[0]) sdm[m2_word][7:0]   <= m2_din[7:0];
@@ -95,28 +96,57 @@ module tb_pc9821_spb_system;
     end
   end
 
-  // ==== STIMULUS: the guest's I/O ====
-  task automatic io_byte(input [15:0] port, input bit wr, input [7:0] wdata, output [7:0] rdata);
+  task automatic load_pack_and_wait_cpu();
     integer waited;
-    reg [31:0] got;
     begin
       @(negedge clk_sys);
-      cpu_addr = {16'd0, port[15:2]};
-      cpu_be = 4'b0001 << port[1:0];
-      cpu_write = wr;
-      cpu_din = 32'd0;
-      cpu_din[{port[1:0], 3'b000} +: 8] = wdata;
-      cpu_valid = 1'b1;
+      ioctl_download = 1'b1;
+      repeat (4) @(negedge clk_sys);
+      while (ioctl_wait) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      ioctl_download = 1'b0;
       waited = 0;
-      while (!dut.io_cpu_ready) begin
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_SPB_SYSTEM: FAIL - CPU never left reset after pack load");
+      end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
+  // ==== STIMULUS: the guest's I/O ====
+  task automatic io_byte(input [15:0] port, input bit wr, input [7:0] wdata, output [7:0] rdata);
+    logic prev_rsp;
+    integer waited;
+    reg [31:0] got, din_w;
+    begin
+      din_w = 32'd0;
+      din_w[{port[1:0], 3'b000} +: 8] = wdata;
+      @(negedge clk_sys);
+      prev_rsp = z486_bfm_pkg::rsp_tog[0];
+      z486_bfm_pkg::req_io[0]    = 1'b1;
+      z486_bfm_pkg::req_write[0] = wr;
+      z486_bfm_pkg::req_line[0]  = 1'b0;
+      z486_bfm_pkg::req_addr[0]  = {16'd0, port[15:2]};
+      z486_bfm_pkg::req_be[0]    = 4'b0001 << port[1:0];
+      z486_bfm_pkg::req_burst[0] = 8'd1;
+      z486_bfm_pkg::req_wdata[0] = din_w;
+      z486_bfm_pkg::req_tog[0]   = ~z486_bfm_pkg::req_tog[0];
+      waited = 0;
+      while (z486_bfm_pkg::rsp_tog[0] === prev_rsp) begin
         @(negedge clk_sys);
         waited = waited + 1;
         if (waited > 20000) $fatal(1, "TB_PC9821_SPB_SYSTEM: FAIL - an I/O access to %04x never completed", port);
       end
-      got = dut.io_cpu_dout;
+      got = z486_bfm_pkg::rsp_rdata[0];
       rdata = got[{port[1:0], 3'b000} +: 8];
-      @(negedge clk_sys);
-      cpu_valid = 1'b0; cpu_be = 4'd0; cpu_write = 1'b0;
       repeat (4) @(negedge clk_sys);
     end
   endtask
@@ -178,16 +208,24 @@ module tb_pc9821_spb_system;
   endtask
 
   task automatic platform_reset(input bit spb);
+    integer waited;
     begin
       @(negedge clk_sys); reset = 1; osd_spb = spb;
       repeat (8) @(negedge clk_sys);
       reset = 0;
+      waited = 0;
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1 && waited < 5000) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+      end
+      if (z486_bfm_pkg::obs_reset_n[0] !== 1'b1)
+        $fatal(1, "TB_PC9821_SPB_SYSTEM: FAIL - CPU did not leave reset after platform_reset");
       repeat (400) @(negedge clk_sys);
     end
   endtask
 
   // ==== CHECKS ====
-  reg [7:0] b, st;
+  reg [7:0] b, irr;
   integer   i, bad;
 
   // Eight bytes written at start 0 in 8-bit mode, then read back from the third read on.
@@ -216,14 +254,19 @@ module tb_pc9821_spb_system;
     req_lo = 32'd0; req_hi = 32'hFFFF_FFFF;
     repeat (8) @(negedge clk_sys);
     reset = 0;
-    repeat (400) @(negedge clk_sys);
-    req_lo = dut.pack_base + 32'h0010_0000;
+    load_pack_and_wait_cpu();
+    if (!pack_base_seen || pack_base_obs !== 32'h0600_0000)
+      fail($sformatf("observed pack_base %08x (seen=%b), want 06000000 for ram_size_max=7",
+                     pack_base_obs, pack_base_seen));
+    req_lo = pack_base_obs + 32'h0010_0000;
     req_hi = req_lo + 32'h0004_0000;
-    $display("  pack_base %08x: the board's region %08x-%08x", dut.pack_base, req_lo, req_hi - 1);
+    $display("  pack_base %08x: the board's region %08x-%08x", pack_base_obs, req_lo, req_hi - 1);
 
     // ==== the Speak Board, chosen across the reset ====
     expect8(16'hA460, 8'hFF, "(a) Speak Board: no -86 ID at 0xA460");
-    if (dut.pcm86.reset !== 1'b1) fail("(a) Speak Board: the -86 PCM is not held in reset");
+    expect8(16'hA468, 8'hFF, "(a) Speak Board: -86 PCM disabled (0xA468 reads open bus FF)");
+    out8(16'hA468, 8'h00);
+    expect8(16'hA468, 8'hFF, "(a) Speak Board: write to 0xA468 ignored while -86 PCM absent");
     ram_rows("(a) Speak Board, 0xA460 never written");
     repeat (2000) @(negedge clk_sys);
     $display("  SDRAM words 0, 1: %08x %08x; %0d requests, %0d writes, %0d outside the region",
@@ -232,28 +275,37 @@ module tb_pc9821_spb_system;
       fail("(a) the bytes did not reach the board's SDRAM region at pack_base + 0x100000");
     if (n_out != 0) fail("(a) the sound board's SDRAM port left its 256 KiB region");
     if (n_req == 0) fail("(a) the Speak Board's RAM never reached the SDRAM port");
-    // Timer A, NA = 0x3FF, loaded and its flag enabled: INT5.
+    // Unmask master IR7 (cascade) + slave IR4 (INT5 = IRQ12) and trigger Timer A overflow.
+    out8(16'h0128, 8'h00);
+    out8(16'h0002, 8'h7F);
+    out8(16'h000A, 8'hEF);
     put(8'h24, 8'hFF); put(8'h25, 8'h03); put(8'h27, 8'h05);
     repeat (4000) @(negedge clk_sys);
-    if (dut.int5_irq !== 1'b1) fail("(a) Speak Board: a Timer A overflow did not reach INT5");
+    in8(16'h0008, irr);
+    if (irr[4] !== 1'b1 || z486_bfm_pkg::obs_intr[0] !== 1'b1)
+      fail($sformatf("(a) Speak Board: a Timer A overflow did not reach INT5 (slave IRR=%02x INTR=%b)",
+                     irr, z486_bfm_pkg::obs_intr[0]));
     put(8'h27, 8'h30);
 
     // ==== the OSD input changed while the guest runs: nothing moves ====
     osd_spb = 1'b0;
     repeat (200) @(negedge clk_sys);
     expect8(16'hA460, 8'hFF, "(b) OSD cleared while running: still no -86 ID");
-    if (dut.pcm86.reset !== 1'b1) fail("(b) OSD cleared while running: the -86 PCM left reset");
+    expect8(16'hA468, 8'hFF, "(b) OSD cleared while running: -86 PCM still disabled");
     ram_rows("(b) OSD cleared while running");
 
     // ==== the next reset fits the -86 ====
     platform_reset(1'b0);
     expect8(16'hA460, 8'h40, "(c) -86: the board ID");
     expect8(16'h018C, 8'hFF, "(c) -86: the extended status reads FF with 0xA460 bit 0 clear");
-    if (dut.pcm86.reset !== 1'b0) fail("(c) -86: the PCM is held in reset");
+    expect8(16'hA468, 8'h08, "(c) -86: PCM out of reset (cold 0xA468 = 0x08)");
+    out8(16'hA468, 8'h00);
+    expect8(16'hA468, 8'h00, "(c) -86: PCM register write sticks");
 
     // ==== and the one after it the Speak Board again ====
     platform_reset(1'b1);
     expect8(16'hA460, 8'hFF, "(d) Speak Board again: no -86 ID");
+    expect8(16'hA468, 8'hFF, "(d) Speak Board again: -86 PCM disabled");
     ram_rows("(d) Speak Board again");
     if (n_out != 0) fail("(d) the sound board's SDRAM port left its 256 KiB region");
 

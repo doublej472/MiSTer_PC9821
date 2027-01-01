@@ -29,8 +29,17 @@ MISTER_PASS="${MISTER_PASS-1}"
 if [ -n "$MISTER_PASS" ]; then export SSHPASS="$MISTER_PASS"; SSHP="sshpass -e"; fi
 PACK_SIZE=$(python3 -c 'import sys; sys.path.insert(0, "tools/images"); import pack_layout; print(pack_layout.PACK_SIZE)')
 SSHO="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10"
-SCPO="-O $SSHO"
-run() { $SSHP ssh $SSHO $HOST "$@"; }
+run() { $SSHP ssh $SSHO "$HOST" "$@"; }
+
+shq() {
+  local q="'\\''"
+  printf "'%s'" "${1//\'/$q}"
+}
+
+remote_put() {
+  local src=$1 dst=$2
+  $SSHP ssh $SSHO "$HOST" "cat > $(shq "$dst")" < "$src"
+}
 
 MGL_PACK_SED='s/.*<file[^>]*type="f"[^>]*path="\([^"]*\)".*/\1/p'
 
@@ -89,23 +98,28 @@ list)
 use)
   name=${2:?usage: mister_packs.sh use <pack.bin> [mgl]  -- a name under packs/}
   mgl=${3:-$DEFAULT_MGL}
-  run "test -f $GAMES/packs/'$name' || { echo \"no such stash: $GAMES/packs/$name\" >&2;
-         echo 'available:' >&2; ls -1 $GAMES/packs/ >&2; exit 1; }
-       test -f '$mgl' || { echo \"no such MGL: $mgl\" >&2; exit 1; }
-       target=\$(sed -n '$MGL_PACK_SED' '$mgl' | head -1)
-       [ -n \"\$target\" ] || { echo \"$mgl names no pack (type=f entry); not touching it\" >&2; exit 1; }
-       cp -f $GAMES/packs/'$name' $GAMES/\"\$target\".tmp && mv -f $GAMES/\"\$target\".tmp $GAMES/\"\$target\"
-       echo \"installed $name as \$target, which $mgl names\"
-       echo -n '  sha256 '; sha256sum $GAMES/\"\$target\" | cut -c1-16"
+  q_name=$(shq "$name")
+  q_mgl=$(shq "$mgl")
+  q_games=$(shq "$GAMES")
+  q_sed=$(shq "$MGL_PACK_SED")
+  run "name=$q_name; mgl=$q_mgl; games=$q_games
+       test -f \"\$games/packs/\$name\" || { printf 'no such stash: %s/packs/%s\n' \"\$games\" \"\$name\" >&2;
+         echo 'available:' >&2; ls -1 \"\$games/packs/\" >&2; exit 1; }
+       test -f \"\$mgl\" || { printf 'no such MGL: %s\n' \"\$mgl\" >&2; exit 1; }
+       target=\$(sed -n $q_sed \"\$mgl\" | head -1)
+       [ -n \"\$target\" ] || { printf '%s names no pack (type=f entry); not touching it\n' \"\$mgl\" >&2; exit 1; }
+       cp -f \"\$games/packs/\$name\" \"\$games/\$target.tmp\" && mv -f \"\$games/\$target.tmp\" \"\$games/\$target\"
+       printf 'installed %s as %s, which %s names\n' \"\$name\" \"\$target\" \"\$mgl\"
+       printf '  sha256 '; sha256sum \"\$games/\$target\" | cut -c1-16"
   ;;
 
 stash)
   file=${2:?usage: mister_packs.sh stash <file> [name]}
   name=${3:-$(basename "$file")}
   [ -f "$file" ] || { echo "no such file: $file" >&2; exit 1; }
-  run "mkdir -p $GAMES/packs"
-  $SSHP scp $SCPO "$file" $HOST:$GAMES/packs/$name >/dev/null
-  run "wc -c < $GAMES/packs/'$name'" | sed 's/^/  stashed bytes: /'
+  run "mkdir -p $(shq "$GAMES/packs")"
+  remote_put "$file" "$GAMES/packs/$name"
+  run "wc -c < $(shq "$GAMES/packs/$name")" | sed 's/^/  stashed bytes: /'
   ;;
 
 prune)
@@ -121,19 +135,24 @@ prune)
     read -r ans || ans=
     case $ans in y|Y|yes) ;; *) echo "nothing removed"; exit 1 ;; esac
   fi
+  q_games=$(shq "$GAMES")
+  q_sed=$(shq "$MGL_PACK_SED")
   run "
-    prot=''
+    games=$q_games
+    nl='
+'
+    prot=\"\$nl\"
     for m in /media/fat/PC9821*.mgl; do
       [ -e \"\$m\" ] || continue
-      p=\$(sed -n '$MGL_PACK_SED' \"\$m\" | head -1)
-      [ -n \"\$p\" ] && prot=\"\$prot $GAMES/\$p\"
+      p=\$(sed -n $q_sed \"\$m\" | head -1)
+      [ -n \"\$p\" ] && prot=\"\$prot\$games/\$p\$nl\"
     done
     gone=0
     for f in $(printf '%s\n' "$stale" | sed "s/'/'\\\\''/g; s/.*/'&'/" | tr '\n' ' '); do
-      case \"\$f\" in $GAMES/pc98pack*.bin) ;; *) echo \"  skip   \$f (not a pack name)\"; continue;; esac
-      case \" \$prot \" in *\" \$f \"*) echo \"  keep   \$f (an MGL names it)\"; continue;; esac
-      [ \"\$(wc -c < \"\$f\" 2>/dev/null)\" -eq $PACK_SIZE ] 2>/dev/null || { echo \"  skip   \$f (not $PACK_SIZE bytes)\"; continue; }
-      rm -f \"\$f\" && { echo \"  remove \$f\"; gone=\$((gone+1)); }
+      case \"\$f\" in \"\$games\"/pc98pack*.bin) ;; *) printf '  skip   %s (not a pack name)\n' \"\$f\"; continue;; esac
+      case \"\$prot\" in *\"\$nl\$f\$nl\"*) printf '  keep   %s (an MGL names it)\n' \"\$f\"; continue;; esac
+      [ \"\$(wc -c < \"\$f\" 2>/dev/null)\" -eq $PACK_SIZE ] 2>/dev/null || { printf '  skip   %s (not $PACK_SIZE bytes)\n' \"\$f\"; continue; }
+      rm -f \"\$f\" && { printf '  remove %s\n' \"\$f\"; gone=\$((gone+1)); }
     done
     echo \"  \$gone removed\""
   ;;

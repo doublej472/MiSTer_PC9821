@@ -1,6 +1,81 @@
 // The EGC: shifter, raster operation, compare read and write mask over the four GVRAM planes. State names and the
 // shifter follow NP2kai mem/memegc.c; compare reads follow docs/probes/egc-conformance/ (README.md there).
+//
+// Port-group contract:
+// 1. Clock/Reset: single clock clk, active-high synchronous reset. Post-reset, an
+//    internal 32-cycle scrub clears the M10K ring banks (scrubbing=1), holding off
+//    S_IDLE acceptance until complete.
+// 2. Handshake:
+//    - reg_* / reg_shift_we: live EGC register inputs latched at S_IDLE accept.
+//      reg_shift_we is a 1-cycle re-arm pulse; if pulsed while busy, it is latched
+//      in shift_arm_pend and deferred until S_IDLE. In addition, when the shifter is
+//      already armed (`sft_fresh`), a live change in `{reg_sft[12], reg_sft[7:0]}`
+//      relative to the last armed value (`sft_rewritten`) re-arms the shifter at
+//      S_IDLE without requiring a separate `reg_shift_we` pulse.
+//    - cpu_*: registered request/response (`cpu_valid` held level -> 1-cycle
+//      `cpu_ready` accept pulse; reads return 1-cycle `cpu_resp_valid` + `cpu_dout`).
+//      Caller MUST release `cpu_valid` low between consecutive accesses (`S_HOLD`
+//      bubble; enforced by sim-only `$fatal`).
+//    - cl_*: 4-plane column-access client port. `cl_valid` holds with stable
+//      `cl_write`/`cl_addr`/`cl_wbe`/`cl_burst`/`cl_wdata`/`cl_wdata2` until the
+//      1-cycle `cl_ready` accept pulse; `cl_done` is a 1-cycle completion pulse
+//      (paired with `cl_rdata` on reads, 1 pulse per fetched column on read bursts,
+//      and 1 completion pulse for single-column writes).
+//    - dbg_*: observability outputs (`dbg_busy` held level; `dbg_egc_txn` and
+//      `dbg_egc_unit` 1-cycle event pulses).
+// 3. Latency & mode asymmetry:
+//    - cpu_ready: asserted at S_IDLE accept for writes and `cpu_be==4'b0000` no-ops;
+//      asserted at S_EVAL->S_HOLD completion for reads, with `cpu_resp_valid` 1 cycle
+//      later in S_HOLD (so a `cpu_be==4'b0000` read asserts `cpu_ready` in S_IDLE and
+//      `cpu_resp_valid` with `32'hFFFF_FFFF` in S_HOLD).
+//    - cl_burst writes vs single writes: 2-column full-plane writes (`cl_burst=1`,
+//      `cl_write=1`, `S_WR_B_ACC`) advance immediately on `cl_valid && cl_ready`
+//      without waiting for `cl_done`; single-column writes (`cl_burst=0`, `cl_write=1`,
+//      `S_WR_ACC`) wait for `cl_done` after `cl_ready`; reads (`cl_burst=1`,
+//      `cl_write=0`, `S_RD_RESP`) collect one `cl_done` beat per fetched column from
+//      `acc_col0` to `acc_col1`. Store latency is independent of the enabled plane
+//      count (`docs/probes/XE10T-XE10.TXT`).
+//    - Xe10 mode & shifter rules:
+//      * `fgbg_sel == 2'b11` (`0x6000`) selects FG colour (same as `2'b10`) for both
+//        word and byte direct stores (`ope_mode == 2'b10`; `docs/probes/XAUTO2-XE10-GVST.TXT`,
+//        `docs/probes/KIT15-XE10-BS11.TXT`).
+//      * A byte read under `PLOAD` (`reg_ope[9:8] == 2'b01`, or `2'b10` on writes)
+//        fetches and loads the full aligned 16-bit word of the pattern register
+//        (`docs/probes/XAUTO2-XE10-GVST.TXT`); byte stores with `ope_mode == 2'b10`
+//        and `fgbg_sel == 2'b00` write the pattern register byte (`docs/probes/KIT14-XE10-PWD.TXT`).
+//      * Writing `0x4AC` (`reg_sft`) mid-run does not re-arm an active shifter run;
+//        `sft_rewritten` re-arms only while `sft_fresh == 1` before the first unit
+//        (`docs/probes/KIT15-XE10-SHRA2.TXT`).
+// 4. Packing & valid ranges:
+//    - `cpu_offset[14:0]`: byte offset inside a 32 KiB GVRAM plane; `cpu_offset[1:0]`
+//      is ignored (dword-aligned base `{cpu_offset[14:2], 2'b00}`; active byte lanes
+//      within the dword travel in `cpu_be[3:0]`).
+//    - `cl_*` column-access packing:
+//      * `cl_addr[15:0]` = `{cpu_page, dword_offset[14:2], column[1:0]}` (1-byte column
+//        address across the 4-plane 64 KiB GVRAM space).
+//      * `cl_wbe[3:0]`: on writes (`cl_write=1`), a 4-plane write enable mask (`bit p`
+//        enables plane `p` in `0..3`, always `4'hF` on `cl_burst=1`); on read bursts
+//        (`cl_write=0, cl_burst=1`), a 4-column span mask (`bit c` marks column `c` in
+//        the dword that must be fetched).
+//      * `cl_wdata[31:0]` / `cl_rdata[31:0]`: plane `p` (`0..3`) byte lives in
+//        `[8*p +: 8]` (little-endian plane-per-byte packing).
+//      * `cl_wdata2[63:0]`: 2-column write burst payload with beat 0 in `[31:0]`
+//        (matching `cl_wdata`) and beat 1 (next column) in `[63:32]`.
+//    - Used reg_* bit slices (all other bits ignored):
+//      reg_access[3:0] (active-low plane enables 0..3);
+//      reg_fgbg[14:13] (fgbg_sel), reg_fgbg[9:8] (read_plane);
+//      reg_ope[13:0] ([13] cmprd, [12:11] mode, [10] sftcpu, [9:8] pat, [7:0] ROP);
+//      reg_fg[15:0], reg_mask[15:0], reg_bg[15:0];
+//      reg_sft[12] (dir), reg_sft[7:4] (dstbit), reg_sft[3:0] (srcbit);
+//      reg_leng[11:0] (bit length - 1; remain in 1..4096).
+//    - cpu_be[3:0]: full 4-bit range handled safely (`4'b0000` is accepted in S_IDLE,
+//      with read response `32'hFFFF_FFFF` in S_HOLD; contiguous patterns 0001, 0010,
+//      0100, 1000, 0011, 0110, 1100, 0111, 1110, 1111 decompose into byte/aligned-word
+//      units matching NP2kai; non-contiguous patterns with holes have no x86/NP2kai
+//      counterpart and step their set lanes deterministically via word_unit/
+//      next_set_lane without stalling).
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 /* verilator lint_off DECLFILENAME */
@@ -41,7 +116,6 @@ module pc9821_egc (
 
     input wire        cpu_page,
     input wire [14:0] cpu_offset,
-    input wire [1:0]  cpu_plane,
     input wire [31:0] cpu_din,
     input wire [3:0]  cpu_be,
     input wire        cpu_valid,
@@ -55,7 +129,6 @@ module pc9821_egc (
     output reg         cl_write,
     output reg  [15:0] cl_addr,
     output wire [31:0] cl_wdata,
-    output wire [3:0]  cl_datum0,
     output reg  [3:0]  cl_wbe,
     output reg         cl_burst,
     output wire [63:0] cl_wdata2,
@@ -251,11 +324,10 @@ module pc9821_egc (
   reg        unit_read;
   reg [31:0] acc_din;
   reg [3:0]  acc_be;
-  /* verilator lint_off UNUSEDSIGNAL */
+  /* verilator lint_off UNUSEDSIGNAL */ // acc_off[1:0] replaced by unit_lane[1:0]
   reg [14:0] acc_off;
-  reg [1:0]  acc_plane;
-  reg        acc_page;
   /* verilator lint_on UNUSEDSIGNAL */
+  reg        acc_page;
   reg [31:0] resp_data;
   assign cpu_dout = resp_data;
   reg        dword_valid;
@@ -552,7 +624,7 @@ module pc9821_egc (
   reg        scrubbing;
   wire       scrub_we = scrubbing;
   // Simple dual-port 32x32 M10K banks (1 M10K each): S_FEED reads slot 0 into win_s0 on S_STEP_LO
-  // (with same-cycle write bypass), then S_STEP_LO reads slots 1 and 2 onto ebuf_e_q/ebuf_o_q (#21).
+  // (with same-cycle write bypass), then S_STEP_LO reads slots 1 and 2 onto ebuf_e_q/ebuf_o_q.
   wire       eb_we_e = scrub_we || we_e;
   wire       eb_we_o = scrub_we || we_o;
   wire [4:0] eb_wa_e = scrub_we ? scrub : wa_e;
@@ -596,8 +668,6 @@ module pc9821_egc (
   wire       wr_burst2 = unit_word && (wbe_lo == 4'hF) && (wbe_hi == 4'hF);
   assign cl_wdata  = wsel_hi ? wacc_hi : wacc_lo;
   assign cl_wdata2 = {wacc_hi, wacc_lo};
-  assign cl_datum0 = {(cl_wdata[31:24] == 8'h00), (cl_wdata[23:16] == 8'h00),
-                      (cl_wdata[15:8]  == 8'h00), (cl_wdata[7:0]   == 8'h00)};
 
   // Odd word order (memegc.c:1405 `else if (!(egc.sft & 0x1000))`). The order across beats is not captured.
   function [3:0] byte_walk_next(input [3:0] be, input desc, input [3:0] cur);
@@ -654,7 +724,6 @@ module pc9821_egc (
       acc_din <= 32'd0;
       acc_be <= 4'd0;
       acc_off <= 15'd0;
-      acc_plane <= 2'd0;
       acc_page  <= 1'b0;
       resp_data <= 32'hFFFF_FFFF;
       dword_valid <= 1'b0;
@@ -701,13 +770,13 @@ module pc9821_egc (
       acc_bg     <= 16'h0000;
       acc_sft    <= 9'h000;
       acc_leng   <= 12'h00F;
-`ifdef VERILATOR
+      // synthesis translate_off
       acc_ref_access <= 16'hFFF0;
       acc_ref_fgbg   <= 16'h00FF;
       acc_ref_ope    <= 16'h0000;
       acc_ref_sft    <= 16'h0000;
       acc_ref_leng   <= 16'h000F;
-`endif
+      // synthesis translate_on
       shift_arm_pend <= 1'b0;
       sft_fresh      <= 1'b1;
       sft_armed      <= 9'h000;
@@ -748,7 +817,7 @@ module pc9821_egc (
       cl_valid <= cl_valid_set | (cl_valid & ~cl_ready);
       if (cl_valid && cl_ready) req_acc <= 1'b1;
 
-      // A re-arm (pc9821_iobus pulses it on a 0x4AE write) sets srcmask to 0xFFFF (NP2kai io/egc.c:93
+      // A re-arm (pulsed on a 0x4AE write) sets srcmask to 0xFFFF (NP2kai io/egc.c:93
       // `egcshift();`, :94 `egc.srcmask.w = 0xffff`).
       if (shifter_arm) begin
         remain  <= {1'd0, reg_leng[11:0]} + 13'd1;
@@ -820,10 +889,16 @@ module pc9821_egc (
         end
 
         S_IDLE: if (cpu_valid && !scrubbing) begin
+          if (cpu_be == 4'b0000) begin
+            cpu_ready  <= 1'b1;
+            unit_write <= cpu_write;
+            unit_read  <= !cpu_write;
+            resp_data  <= 32'hFFFF_FFFF;
+            state      <= S_HOLD;
+          end else begin
           acc_din <= cpu_din;
           acc_be <= cpu_be;
           acc_off <= cpu_offset;
-          acc_plane <= cpu_plane;
           acc_page  <= cpu_page;
           acc_access <= reg_access[3:0];
           acc_fgbg   <= {reg_fgbg[9:8], reg_fgbg[14:13]};
@@ -833,13 +908,13 @@ module pc9821_egc (
           acc_bg     <= reg_bg;
           acc_sft    <= {reg_sft[12], reg_sft[7:0]};
           acc_leng   <= reg_leng[11:0];
-`ifdef VERILATOR
+          // synthesis translate_off
           acc_ref_access <= reg_access;
           acc_ref_fgbg   <= reg_fgbg;
           acc_ref_ope    <= reg_ope;
           acc_ref_sft    <= reg_sft;
           acc_ref_leng   <= reg_leng;
-`endif
+          // synthesis translate_on
           unit_lane <= {2'b0, cpu_lane0};
           unit_write <= cpu_write;
           unit_read <= !cpu_write;
@@ -859,6 +934,7 @@ module pc9821_egc (
             dword_valid <= 1'b1;
             state <= S_FEED;
           end else state <= S_FEED;
+          end
         end
 
         S_RD_RESP: if (cl_done && req_acc) begin
@@ -946,7 +1022,7 @@ module pc9821_egc (
     end
   end
 
-  // Declared ranges, proved by tools/formal/check_gfx_contracts.py: LENG is 12 bits and remain = LENG + 1
+  // Declared ranges (checked in simulation): LENG is 12 bits and remain = LENG + 1
   // (NP2kai mem/memegc.c:54 `egc.remain = LOW12(egc.leng) + 1`); a feed adds at most 16 while stack <= 16
   // (mem/memegc.c:613 `if (egc.stack <= 16)`).
   localparam [12:0] REMAIN_MAX = 13'd4096;
@@ -960,7 +1036,7 @@ module pc9821_egc (
   end
   // synthesis translate_on
 
-`ifdef VERILATOR
+  // synthesis translate_off
   /* verilator lint_off UNUSEDSIGNAL */
   reg [15:0] acc_ref_access, acc_ref_fgbg, acc_ref_ope, acc_ref_sft, acc_ref_leng;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -1002,9 +1078,9 @@ module pc9821_egc (
       if (rop_b[fi] !== acc_ref_ope[{1'b0, src_b[fi], dq_w[fi], pat_b[fi]}])
         $fatal(1, "pc9821_egc snapshot fence: rop_b[%0d]", fi);
   end
-`endif
+  // synthesis translate_on
 
-`ifdef VERILATOR
+  // synthesis translate_off
   reg        sf_win;
   reg        sf_hi;
   reg [5:0]  sf_outptr, sf_inptr, sf_stack, sf_outptr_feed, sf_ebuf_base;
@@ -1050,9 +1126,9 @@ module pc9821_egc (
         sf_hi <= 1'b0;
     end
   end
-`endif
+  // synthesis translate_on
 
-`ifdef VERILATOR
+  // synthesis translate_off
   reg hold_q;
   reg req_live;
   wire cpu_take = (state == S_IDLE) && cpu_valid && !scrubbing;
@@ -1062,15 +1138,15 @@ module pc9821_egc (
       req_live <= 1'b0;
     end else begin
       if ((state == S_HOLD) && hold_q)
-        $error("pc9821_egc: S_HOLD lasted more than one cycle - the bubble must not observe cpu_valid (R6)");
+        $fatal(1, "pc9821_egc: S_HOLD lasted more than one cycle - the bubble must not observe cpu_valid (R6)");
       if (cpu_take && req_live)
-        $error("pc9821_egc: cpu_valid was never released between two EGC accesses - the CPU's accept gap is what the unconditional S_HOLD bubble rests on (R6/R8)");
+        $fatal(1, "pc9821_egc: cpu_valid was never released between two EGC accesses - the accept gap is what the unconditional S_HOLD bubble rests on (R6/R8)");
       hold_q <= (state == S_HOLD);
       if (!cpu_valid)  req_live <= 1'b0;
       else if (cpu_take) req_live <= 1'b1;
     end
   end
-`endif
+  // synthesis translate_on
 
 endmodule
 

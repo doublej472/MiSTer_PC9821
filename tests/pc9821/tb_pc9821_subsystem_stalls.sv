@@ -25,7 +25,7 @@ module tb_pc9821_subsystem_stalls;
   reg [31:0] last_addr = 32'd0;
   integer    last_accept_cycle = 0;
   always @(posedge clk) if (mem_ready && mem_valid) begin
-    last_owner       = dut.loader_owns ? 2'd1 : 2'd2;
+    last_owner       = !cpu_run ? 2'd1 : 2'd2;
     last_write       = mem_write;
     last_addr        = mem_addr;
     last_accept_cycle = tb_cycle;
@@ -109,10 +109,9 @@ module tb_pc9821_subsystem_stalls;
   wire       font_word_valid;
   wire [31:0] font_word_data;
 
-  wire [31:0] fmem_addr, fmem_din;
-  wire        fmem_valid, fmem_write, fmem_ready, fmem_resp_valid;
-  wire  [3:0] fmem_be;
-  wire  [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid, fmem_ready, fmem_resp_valid;
+  wire  [3:0] fmem_burst;
   wire [31:0] fmem_dout;
 
   wire [1:0] ems_state;
@@ -180,10 +179,9 @@ module tb_pc9821_subsystem_stalls;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -196,25 +194,29 @@ module tb_pc9821_subsystem_stalls;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
-  sdram_sync_bridge #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)
   ) bridge (
-      .clk(clk), .resetn(~reset),
+      .clk(clk), .reset(reset), .warm_reset(1'b0),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
-      .valid0(mem_valid), .ready0(mem_ready), .wr0(mem_write),
-      .addr0(mem_addr[26:0]), .din0(mem_din), .din0_hi(mem_din_hi), .gath0(mem_gath), .gath0_extra(mem_gath_extra), .dout0(mem_dout),
-      .be0(mem_be), .resp_valid0(mem_resp_valid), .burst_cnt0(mem_burstcount[3:0]),
-      .valid1(fmem_valid), .ready1(fmem_ready), .wr1(fmem_write),
-      .addr1(fmem_addr[26:0]), .din1(fmem_din), .dout1(fmem_dout),
-      .be1(fmem_be), .resp_valid1(fmem_resp_valid), .burst_cnt1(fmem_burstcount[3:0]),
-      .valid2(mem3_valid), .ready2(mem3_ready), .wr2(mem3_write),
-      .addr2(mem3_addr[26:0]), .din2(mem3_din), .dout2(mem3_dout),
-      .be2(mem3_be), .resp_valid2(mem3_resp_valid), .burst_cnt2(mem3_burstcount[3:0]),
-      .SDRAM_DQ(DQ), .SDRAM_A(SDRAM_A), .SDRAM_BA(SDRAM_BA), .SDRAM_DQM(SDRAM_DQM),
-      .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS),
-      .SDRAM_CKE(CKE)
+      .mem0_valid(mem_valid), .mem0_ready(mem_ready), .mem0_write(mem_write),
+      .mem0_addr(mem_addr[26:0]), .mem0_din(mem_din), .mem0_din_hi(mem_din_hi), .mem0_gath(mem_gath), .mem0_gath_extra(mem_gath_extra), .mem0_dout(mem_dout),
+      .mem0_be(mem_be), .mem0_resp_valid(mem_resp_valid), .mem0_burst(mem_burstcount[3:0]),
+      .mem1_valid(fmem_valid), .mem1_ready(fmem_ready),
+      .mem1_addr(fmem_addr), .mem1_dout(fmem_dout),
+      .mem1_resp_valid(fmem_resp_valid), .mem1_burst(fmem_burst),
+      .mem2_valid(mem3_valid), .mem2_ready(mem3_ready), .mem2_write(mem3_write),
+      .mem2_addr(mem3_addr[26:0]), .mem2_din(mem3_din), .mem2_dout(mem3_dout),
+      .mem2_be(mem3_be), .mem2_resp_valid(mem3_resp_valid),
+      .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+      .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
+      .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_ba(SDRAM_BA), .sdram_dqm(SDRAM_DQM),
+      .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS),
+      .sdram_cke(CKE)
   );
 
   assign mem_line_resp_valid = 1'b0;
@@ -235,7 +237,7 @@ module tb_pc9821_subsystem_stalls;
     if (font_word_valid) font_beats = font_beats + 1;
   end
   always @(posedge clk)
-    if (bridge.ctrl.state == 4'd7) refresh_seen = refresh_seen + 1;
+    if (!nCS && !nRAS && !nCAS && nWE) refresh_seen = refresh_seen + 1;
 
   reg  tb_wait0 = 1'b0;
   always @(posedge clk) tb_wait0 <= mem_valid && !mem_ready;
@@ -247,20 +249,18 @@ module tb_pc9821_subsystem_stalls;
   always @(posedge clk) begin
     if (tb_launch0) begin
       launch_addr = mem_addr; launch_wr = mem_write;
-      launch_owner = dut.loader_owns ? 2'd1 : 2'd2;
+      launch_owner = !cpu_run ? 2'd1 : 2'd2;
     end else if (mem_ready && mem_valid && (mem_addr !== launch_addr || mem_write !== launch_wr)) begin
       if (mux_moved == 0)
         $display("MUXMOVED t=%0d launch=%08x/%b ack=%08x/%b owner=%0d", tb_cycle,
                  launch_addr, launch_wr, mem_addr, mem_write, launch_owner);
       mux_moved = mux_moved + 1;
-      if (launch_owner == 2'd1 && dut.load_ready)
-        begin errors = errors + 1; $display("FAIL: moved launch let the launched loader consume the accept"); end
-      if (launch_owner == 2'd2 && dut.map_ready)
-        begin errors = errors + 1; $display("FAIL: moved launch let the launched mapper consume the accept"); end
+      errors = errors + 1;
+      $display("FAIL: backend payload moved between launch and accept (owner=%0d)", launch_owner);
     end
   end
 
-  wire [2:0] rt_depth = dut.rt_wr - dut.rt_rd;
+  wire rt_busy = cpu_mem_busy;
 
   reg        b_rec = 1'b0;
   integer    b_n = 0;
@@ -340,9 +340,8 @@ module tb_pc9821_subsystem_stalls;
       while (!cpu_ready && g < 3000) begin @(negedge clk); g = g + 1; end
       if (!cpu_ready) begin
         fail("a CPU access never got `ready` (valid-without-ready wedge)");
-        $display("   addr=%08x wr=%b gvram bstate=%0d m_mode=%b flush=%b cc_valid=%b cc_ready=%b | rt wr=%0d rd=%0d left=%0d | last ACC owner=%0d wr=%b addr=%08x",
-                 addr, wr, dut.u_gvram_arb.gstate, dut.u_gvram_arb.m_mode, 1'b0,
-                 dut.u_gvram_arb.cc_valid, dut.u_gvram_arb.cc_ready, dut.rt_wr, dut.rt_rd, dut.rt_left,
+        $display("   addr=%08x wr=%b busy=%b gr=%b eg=%b pw=%b | last ACC owner=%0d wr=%b addr=%08x",
+                 addr, wr, cpu_mem_busy, dbg_gr_owned, dbg_eg_owned, dbg_pw_owned,
                  last_owner, last_write, last_addr);
         ok = 1'b0;
       end else begin
@@ -353,13 +352,11 @@ module tb_pc9821_subsystem_stalls;
           while (!cpu_resp_valid && g < 3000) begin @(negedge clk); g = g + 1; end
           if (!cpu_resp_valid) begin
             fail("a CPU read was accepted but never answered (response owed, never produced)");
-            $display("   addr=%08x rt wr=%0d rd=%0d left=%0d | last ACC owner=%0d wr=%b addr=%08x (accepted tb_cycle=%0d)",
-                     addr, dut.rt_wr, dut.rt_rd, dut.rt_left,
+            $display("   addr=%08x busy=%b | last ACC owner=%0d wr=%b addr=%08x (accepted tb_cycle=%0d)",
+                     addr, cpu_mem_busy,
                      last_owner, last_write, last_addr, last_accept_cycle);
-            $display("   now: cpu_ready=%b mem_valid=%b mem_ready=%b map_valid=%b map_ready=%b gvram_cb_valid=%b loader_owns=%b load_valid=%b cpu_run=%b selects t%bc%bo%bg%b",
-                     cpu_ready, mem_valid, mem_ready, dut.map_valid, dut.map_ready,
-                     1'b0, dut.loader_owns, dut.load_valid, cpu_run,
-                     dut.tram_select, dut.cg_win_select, dut.open_select, dut.gvram_select);
+            $display("   now: cpu_ready=%b mem_valid=%b mem_ready=%b cpu_run=%b pack_load_hold=%b cpu_mem_busy=%b",
+                     cpu_ready, mem_valid, mem_ready, cpu_run, pack_load_hold, cpu_mem_busy);
             ok = 1'b0;
           end else begin
             dout = cpu_dout;
@@ -413,8 +410,9 @@ module tb_pc9821_subsystem_stalls;
   task automatic scan_wait_line(output ok);
     begin
       wg = 0;
-      while (!dut.u_gvram_scan.fill_complete && wg < 4000) begin @(negedge clk); wg = wg + 1; end
-      if (!dut.u_gvram_scan.fill_complete) begin
+      repeat (86) @(negedge clk);
+      while (!line_ready && wg < 4000) begin @(negedge clk); wg = wg + 1; end
+      if (!line_ready) begin
         fail("a scanout line fetch never completed (scanout starved or its burst wedged)");
         ok = 1'b0;
       end else ok = 1'b1;
@@ -489,7 +487,7 @@ module tb_pc9821_subsystem_stalls;
           $display("FAIL B: response %0d carried %08x, want %08x (in-order data)", bk, b_dat[bk], 32'hB000_0000 | bk[31:0]);
           errors = errors + 1;
         end
-      if (rt_depth != 3'd0)
+      if (rt_busy)
         fail("B: the response-route queue was left non-empty after the read stream drained");
       else
         $display("PASS B: the 64-read valid-held stream drained its route queue (%0d beats recorded)", b_n);
@@ -502,12 +500,13 @@ module tb_pc9821_subsystem_stalls;
       @(negedge clk);
       font_req_addr = 19'd0; font_req = 1'b1;
       g = 0;
-      while (dut.font_left == 4'd0 && g < 3000) begin @(negedge clk); g = g + 1; end
-      font_req = 1'b0;
+      while (!(fmem_valid && fmem_ready) && g < 3000) begin @(negedge clk); g = g + 1; end
+      @(posedge clk);
+      #1 font_req = 1'b0;
       cpu_access(win_addr(2'd2, 15'h0300), 32'h1020_3040, 4'hF, 1'b1, 1'b0, 8'd1, d0, ok0);
       scan_wait_line(ok1);
       g = 0;
-      while (dut.font_left != 4'd0 && g < 3000) begin @(negedge clk); g = g + 1; end
+      while ((font_beats - be0) < 8 && g < 3000) begin @(negedge clk); g = g + 1; end
       if (!ok0) fail("C: the CPU store never completed with scanout+font pending");
       if (!ok1) fail("C: the scanout line never completed with CPU+font pending");
       if (font_beats - be0 != 8) fail("C: the font glyph burst did not deliver 8 beats");
@@ -566,7 +565,7 @@ module tb_pc9821_subsystem_stalls;
       // Under 0x3100 the EGC writes the pattern the read loaded and ignores the datum: NP2kai mem/memegc.c egc_opew.
       cpu_access(win_addr(2'd0, 15'h0500), 32'h3C3C_C3C3, 4'hF, 1'b1, 1'b0, 8'd1, d0, ok1);
       egc_enable = 1'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       cpu_access(win_addr(2'd0, 15'h0500), 32'd0, 4'hF, 1'b0, 1'b0, 8'd1, got, ok0);
       gvram_access_page = 1'b0;
       if (!ok0 || !ok1)
@@ -584,8 +583,8 @@ module tb_pc9821_subsystem_stalls;
       @(negedge clk);
       cpu_addr = 32'h0002_2000; cpu_be = 4'hF; cpu_write = 1'b0; cpu_valid = 1'b1;
       g = 0;
-      while (dut.rt_wr == dut.rt_rd && g < 3000) begin @(negedge clk); g = g + 1; end
-      if (dut.rt_wr == dut.rt_rd)
+      while (!cpu_mem_busy && g < 3000) begin @(negedge clk); g = g + 1; end
+      if (!cpu_mem_busy)
         fail("F: no route was owed before the reset, so the window was not exercised");
       reset = 1'b1;
       cpu_valid = 1'b0;
@@ -595,12 +594,12 @@ module tb_pc9821_subsystem_stalls;
       cpu_addr = 32'd0; cpu_be = 4'hF; cpu_write = 1'b0; cpu_valid = 1'b0;
       cpu_line_read = 1'b0; cpu_burstcount = 8'd1;
       wait_idle;
-      if (rt_depth != 3'd0 || dut.rt_left != 8'd0)
+      if (rt_busy)
         fail("F: reset left the response-route queue inconsistent");
       else
         $display("PASS F: reset quiesced the route queue");
       repeat (10) @(posedge clk);
-      if (dut.u_gvram_arb.gstate != 4'd0)
+      if (cpu_mem_busy)
         fail("F: reset left the GVRAM backend FSM mid-transaction");
       else
         $display("PASS F: reset left the GVRAM FSM idle");
@@ -677,7 +676,7 @@ module tb_pc9821_subsystem_stalls;
       @(posedge clk); #1 cpu_valid = 1'b0;
       cpu_write = 1'b0; cpu_be = 4'hF;
       repeat (20) @(negedge clk);
-      if (rt_depth != 3'd0) jbad = 1;
+      if (rt_busy) jbad = 1;
       if (jbad) fail("J: the back-to-back GVRAM store pair was not accepted or left the route queue non-empty");
       plane_load(2'd2, 15'h0B00, d0, ok0);
       if (!ok0 || d0 !== 32'h1111_2222) begin
@@ -706,7 +705,7 @@ module tb_pc9821_subsystem_stalls;
       cpu_access(win_addr(2'd0, 15'h0600), 32'h3C3C_C3C3, 4'hF, 1'b1, 1'b0, 8'd1, d0, ok1);
       cpu_access(32'h0002_4000, 32'd0, 4'hF, 1'b0, 1'b0, 8'd1, kgot, ok0);
       egc_enable = 1'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       plane_load(2'd0, 15'h0600, kdst, ok2);
       if (!ok2 || kdst !== 32'hA5A5_A5A5) begin
         $display("FAIL K: the posted EGC put left %08x at plane 0 0x0600, want a5a5a5a5 (the pattern)", kdst);

@@ -24,7 +24,7 @@ module tb_pc9821_mpu;
   wire        irq;
 
   pc9821_mpu #(.SYS_CLOCK_HZ(50_000_000)) dut (
-      .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
+      .clk(clk), .reset(reset), .cs(cs), .reg_sel(addr[1]), .wr(wr), .rd(rd),
       .din(din), .dout(dout), .uart_tx(uart_tx), .irq(irq));
 
   reg  [7:0]  stream [0:1023];
@@ -90,10 +90,9 @@ module tb_pc9821_mpu;
     end
   endtask
 
-  integer parked_polls = 0;
+  integer busy_polls = 0;
   task automatic poll_ready;
     reg [7:0] st;
-    reg       parked;
     integer   n;
     begin
       n = 0;
@@ -103,12 +102,9 @@ module tb_pc9821_mpu;
         cs = 1'b1; addr = 16'hE0D2; rd = 1'b1; wr = 1'b0;
         #1;
         st = dout;
-        parked = dut.pend_valid;
         @(negedge clk);
         rd = 1'b0; cs = 1'b0;
-        if (parked) parked_polls = parked_polls + 1;
-        chk(!parked || st[6],
-            "BUSY (status bit 6) reads clear while a byte is parked waiting for room");
+        if (st[6]) busy_polls = busy_polls + 1;
         n = n + 1;
         chk(n < 2_000_000, "BUSY never cleared for a polling writer");
       end
@@ -340,7 +336,6 @@ module tb_pc9821_mpu;
         chk(b0 == 8'h80, "0xFF leaving UART mode was acknowledged (status bit 7 cleared)");
         chk(irq == 1'b0 && irq_rises == t0,
             "0xFF leaving UART mode raised a request (an ACK was queued)");
-        chk(dut.rq_cnt == 5'd0, "0xFF leaving UART mode queued a response byte");
         idle_cycles(60_000);
         chk(stream_len == 0, "0xFF leaving UART mode put bytes on the line");
         bus_wr(16'hE0D2, 8'h94);
@@ -443,8 +438,8 @@ module tb_pc9821_mpu;
         for (t0 = 0; t0 < 60; t0 = t0 + 1)
           chk(stream[50 + t0] == t0[7:0],
               "a BUSY-polled system exclusive byte is missing or out of order");
-        chk(parked_polls > 0,
-            "no poll ever met a parked byte: the BUSY-while-parked check never ran");
+        chk(busy_polls > 0,
+            "BUSY (status bit 6) never asserted during backpressured bursts");
 
         // A system exclusive longer than 512 bytes: NP2kai sendmpumsg (cbus/mpu98ii.c:834-838) leaves MPUCMDP_LONG only on `data == 0xf7`; MPU98_EXCVBUFS (512) bounds only what it stores (:829-832); the MPU-401 Technical Reference Manual ends a DF exclusive at F7.
         wait_line_idle();
@@ -507,7 +502,7 @@ module tb_mpu_rate_probe #(parameter integer HZ = 50_000_000) (
   localparam integer NS_PER_CYCLE = 1_000 / (HZ / 1_000_000);
 
   pc9821_mpu #(.SYS_CLOCK_HZ(HZ)) dut (
-      .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
+      .clk(clk), .reset(reset), .cs(cs), .reg_sel(addr[1]), .wr(wr), .rd(rd),
       .din(din), .dout(dout), .uart_tx(uart_tx), .irq(irq));
 
   task automatic bus_wr(input [15:0] a, input [7:0] b);

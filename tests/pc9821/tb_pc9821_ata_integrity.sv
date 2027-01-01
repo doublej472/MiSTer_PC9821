@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_INTEGRITY:
@@ -48,10 +49,11 @@ module tb_pc9821_ata_integrity;
   wire [15:0] ata_buf_rd_data;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .block_read(ata_block_read), .block_write(ata_block_write),
@@ -175,11 +177,11 @@ module tb_pc9821_ata_integrity;
     integer n;
     begin
       n = 0;
-      while (ata.xfer_state !== 3'd0 && n < 400000) begin
+      while (dbg_state[4:2] !== 3'd0 && n < 400000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (ata.xfer_state !== 3'd0) fail("transfer did not return to X_IDLE");
+      if (dbg_state[4:2] !== 3'd0) fail("transfer did not return to X_IDLE");
     end
   endtask
 
@@ -284,7 +286,7 @@ module tb_pc9821_ata_integrity;
     @(negedge clk);
     rst_n = 1;
     mount(64'd200000 * 64'd512, 1'b0);
-    while (ata.current_cylinders !== 16'd1470) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     // 0x641 advances the word pointer, 0x640 does not: NP2kai ideio_r16 (cbus/ideio.c), QEMU ide_data_readw.

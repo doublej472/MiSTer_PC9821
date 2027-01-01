@@ -18,7 +18,7 @@ module tb_pc9821_grcg_cpu;
   localparam [31:0]  MEM_MASK = MEM_SIZE - 1;
   reg [7:0] mem [0:MEM_SIZE-1];
 
-  localparam [31:0] PACK_BASE = 32'h02F8_0000;
+  localparam [31:0] PACK_BASE = 32'h0200_0000;
   localparam [31:0] PROG_BASE = 32'h000C_0000;
   localparam [15:0] PROG_SEG  = 16'hC000;
 
@@ -84,6 +84,10 @@ module tb_pc9821_grcg_cpu;
   wire [31:0]  gv_cpu_dout;
   wire [31:0] gv_cpu_line_word;
   wire         gv_cpu_ready, gv_cpu_resp_valid, gv_cpu_line_word_valid;
+  wire         gv_grcg_expand, gv_dbg_gr_owned, gv_dbg_walk_cycle;
+  wire [15:0]  cpu_dbg_cs;
+  wire [31:0]  cpu_dbg_eip;
+  wire         cpu_dbg_halted;
 
   reg  [7:0] port_addr = 8'd0, port_din = 8'd0;
   reg        port_we   = 1'b0;
@@ -99,15 +103,17 @@ module tb_pc9821_grcg_cpu;
       .cpu_ready(gv_cpu_ready), .cpu_resp_valid(gv_cpu_resp_valid),
       .cpu_line_word_valid(gv_cpu_line_word_valid),
       .grcg_we(port_we), .grcg_addr(port_addr), .grcg_din(port_din),
+      .grcg_expand(gv_grcg_expand),
       .egc_gate(1'b0),
       .egc_access(16'hFFFF), .egc_fgbg(16'd0), .egc_ope(16'd0),
       .egc_fg(16'd0), .egc_mask(16'hFFFF), .egc_bg(16'd0),
       .egc_sft(16'd0), .egc_leng(16'd0), .egc_shift_we(1'b0),
       .scan_enable(1'b0), .scan_line_tick(1'b0), .scan_page(1'b0),
       .scan_line_base(15'd0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
-      .line_data(), .line_sel(), .line_ready());
+      .line_data(), .line_sel(), .line_ready(),
+      .dbg_walk_cycle(gv_dbg_walk_cycle), .dbg_gr_owned(gv_dbg_gr_owned));
 
-  // iobus port_addr: pc9821_iobus.sv:377 `wire [15:0] port_addr = {base_addr[15:2], lane};`.
+  // iobus port_addr: pc9821_iobus.sv:378 `wire [15:0] port_addr = {base_addr[15:2], lane};`.
   reg  [1:0] io_lane;
   always_comb begin
     if      (z_be[0]) io_lane = 2'd0;
@@ -228,6 +234,7 @@ module tb_pc9821_grcg_cpu;
   end
 
   z486 #(
+      .ENABLE_HW_DEBUG(1'b1),
       `Z486_PC98_MAP_PARAMS
   ) cpu (
       .clk(clk),
@@ -262,8 +269,8 @@ module tb_pc9821_grcg_cpu;
       .a20_enable(1'b1),
       .fast_off_req(1'b0), .cache_off_req(1'b0), .x87_off_req(1'b0),
       .single_step(1'b0),
-      .dbg_CS(),
-      .dbg_EIP(),
+      .dbg_CS(cpu_dbg_cs),
+      .dbg_EIP(cpu_dbg_eip),
       .dbg_CS_base(),
       .dbg_pe(),
       .dbg_vm(),
@@ -271,7 +278,7 @@ module tb_pc9821_grcg_cpu;
       .hw_dbg_sel(5'd0), .hw_dbg_data(),
       .hw_dbg_issue_valid(), .hw_dbg_issue_eip(), .hw_dbg_issue_cs(), .hw_dbg_uip(),
       .hw_dbg_event_valid(), .hw_dbg_event_vector(), .hw_dbg_exc_valid(), .hw_dbg_exc_vector(),
-      .hw_dbg_halted(), .hw_dbg_fetch_valid(), .hw_dbg_fetch_eip(),
+      .hw_dbg_halted(cpu_dbg_halted), .hw_dbg_fetch_valid(), .hw_dbg_fetch_eip(),
       .triple_fault_reset()
   );
 
@@ -432,23 +439,25 @@ module tb_pc9821_grcg_cpu;
   endtask
 
   task automatic run_to_hlt(input string name);
-    integer c;
+    integer c, quiet;
     begin
       c = 0;
-      while (c < 400000 && !cpu.halted) begin
+      while (c < 400000 && !cpu_dbg_halted) begin
         @(posedge clk);
         c = c + 1;
       end
       if (c >= 400000) begin
         $display("PC98 GRCG CPU FAIL: %0s timeout (halted=%b) cs=%04x eip=%08x",
-                 name, cpu.halted, cpu.CS, cpu.EIP);
+                 name, cpu_dbg_halted, cpu_dbg_cs, cpu_dbg_eip);
         $fatal(1);
       end
       $display("PHASE_CYCLES %0s: %0d", name, c);
-      c = 0;
-      while (c < 4000 && !cpu.dcache_stores_drained) begin
+      c = 0; quiet = 0;
+      while (c < 4000 && quiet < 64) begin
         @(posedge clk);
         c = c + 1;
+        if (!z_valid && !gv_dbg_gr_owned && !gv_dbg_walk_cycle) quiet = quiet + 1;
+        else quiet = 0;
       end
       repeat (40) @(posedge clk);
     end
@@ -557,8 +566,7 @@ module tb_pc9821_grcg_cpu;
     $display("== the CPU's I/O writes (the GRCG arming) ==");
     for (i = 0; i < (n_iow < MAX_IOW ? n_iow : MAX_IOW); i = i + 1)
       $display("   out 0x%02x, 0x%02x", iow_addr[i], iow_data[i]);
-    $display("   GRCG mode register now = 0x%02x, expand gate = %b",
-             dut.u_grcg.mode, dut.grcg_expand);
+    $display("   GRCG expand gate = %b", gv_grcg_expand);
     if (n_other != 0)
       fail("a `rep stosw` window store was not a whole column pair, so the GRCG's TDW burst cannot take it");
     if (n_stores == 0)

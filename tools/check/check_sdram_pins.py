@@ -104,7 +104,7 @@ def check(text: str) -> list[str]:
 
 def selftest() -> int:
     cols = ["Name", "Output Register", "Output Enable Register", "Output Enable Source"]
-    pre = "emu:emu|split_sdram_backend:de10_guest_memory|sdram_sync_bridge:memory|sdram:ctrl|"
+    pre = "emu:emu|sdram_backend:de10_guest_memory|sdram:ctrl|"
 
     def report(oe_src, out_reg="yes", drop=None, oe_reg="no"):
         lines = ["; Output Pins ;", "; " + " ; ".join(cols[:2]) + " ;"]

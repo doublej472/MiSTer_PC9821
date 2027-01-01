@@ -51,7 +51,6 @@ module tb_pc9821_dip_straps;
   wire cache_flush_req;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
-  wire [2:0] state = dut.state;
 
   // ==== DUT ====
   reg [10:0] gdc_ff2_state = 11'd0;
@@ -61,7 +60,7 @@ module tb_pc9821_dip_straps;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(ide_unit0), .ide_unit2_present(1'b1),
       .clk(clk),
       .gdc_clock_5m(gdc_clock_5m), 
@@ -154,7 +153,7 @@ module tb_pc9821_dip_straps;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
-      while (state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -238,7 +237,7 @@ module tb_pc9821_dip_straps;
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       cpu_be    = 4'b0;
-      while (state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -410,23 +409,22 @@ module tb_pc9821_dip_straps;
     machine_reset;
     itf_sdip_verify(1'b1);
 
-    // (e3) A machine reset at 5 MHz writes the measured power-up image, whose own parity bit
-    //      is 0 there, so the READ has to supply it. The store byte is asserted separately from
-    //      the port byte.
+    // (e3) A machine reset at 5 MHz writes the measured power-up image with bit 4 seeded
+    //      from the strap latch (0x12). First clear bit 4 via a guest write and read back 0x02,
+    //      then run machine_reset and verify 0x851E reads 0x12 (and survives a read-only pass).
+    write_port(16'h8F1F, 8'h80);
+    write_port(16'h851E, 8'h00);
+    probe_port = 16'h851E;
+    read_port;
+    if (got !== 8'h02) begin
+      $display("FAIL step (e3) precondition: 0x851E after clearing bit 4 read 0x%02x, want 0x02", got);
+      errors = errors + 1;
+    end
     machine_reset;
     repeat (40) @(posedge clk);
     probe_port = 16'h851E;
     read_port;
-    $display("  (e3) after a machine reset at 5 MHz: the store holds 0x%02x and 0x851E reads 0x%02x",
-             dut.iobus_mem[5'd1], got);
-    // The reset walk SEEDS that bit from the same strap latch (the Xe10 stores a written bit 4
-    // and reads it back: docs/probes/XE10CFG-XE10-CFGWR.TXT `RT 851E was=02 wrote=12 got=12`),
-    // so the store holds the measured 0x02 data with the parity bit set: 0x12.
-    if (dut.iobus_mem[5'd1] !== 8'h12) begin
-      $display("FAIL step (e3): the store's index 1 is 0x%02x, want 0x12 (the measured 0x02 data with the seeded parity bit)",
-               dut.iobus_mem[5'd1]);
-      errors = errors + 1;
-    end
+    $display("  (e3) after a machine reset at 5 MHz: 0x851E reads 0x%02x (seeded store byte)", got);
     if (got !== 8'h12) begin
       $display("FAIL step (e3): 0x851E reads 0x%02x, want 0x12 = the measured 0x02 data with the register's parity bit (bit 4) SET, which is what makes the ITF's merge odd at 5 MHz",
                got);

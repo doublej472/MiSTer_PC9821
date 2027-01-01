@@ -15,6 +15,7 @@ module tb_pc9821_8251;
   reg [7:0] din = 0;
   wire [7:0] dout;
   wire irq;
+  wire dbg_rts, dbg_rx_en;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
@@ -33,7 +34,9 @@ module tb_pc9821_8251;
       .din(din),
       .dout(dout),
       .irq(irq),
-      .ps2_key(ps2_key)
+      .ps2_key(ps2_key),
+      .dbg_rts(dbg_rts),
+      .dbg_rx_en(dbg_rx_en)
   );
 
   integer errors = 0;
@@ -184,14 +187,17 @@ module tb_pc9821_8251;
     data_read(value);
     if (value !== 8'hFF) fail("reset data latch is not FF (NP2kai keyboard_reset data=0xff)");
     expect_status85("reset status");
-    if (dut.rx_enabled || dut.tx_enabled || !dut.rts)
-      fail("reset command state is not RxEN=0/TxEN=0/RTS=1 (NP2kai keyboard_reset cmd=0)");
+    if (dbg_rx_en || !dbg_rts)
+      fail("reset command state is not RxEN=0/RTS=1 (NP2kai keyboard_reset cmd=0)");
+    // TxEN=0 at reset: a 0x41 command write must produce no reply.
+    write_port(1'b0, 8'h9F);
+    expect_no_byte("reset TxEN=0: 0x41 write answered before TX enabled");
 
     // NP2kai keyboard_i41 returns keybrd.data after `status &= ~2`; QEMU
     // pc98_kbd_data_read returns rx_latch; the datasheet's only rule is that a
     // fetch resets RxRDY.
-    @(negedge clk);
-    if (dut.status_reg[1]) fail("RXRDY set with no delivery");
+    status_read(value);
+    if (value[1]) fail("RXRDY set with no delivery");
     data_read(value);
     if (value !== 8'hFF) fail("read with RXRDY=0 did not return the last latch (NP2kai i41 returns keybrd.data)");
     expect_status85("read with RXRDY=0");
@@ -215,24 +221,32 @@ module tb_pc9821_8251;
     wait_irq();
     send_key(1'b1, 1'b0, 8'h1D);
     repeat (TICK + 2) @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd1) fail("the concurrent-read setup did not queue exactly one byte");
+    // Hold a0=0, cs=1, rd=1 across posedge 1 (consumes A, clears RXRDY) and posedge 2
+    // (same-clk delivery of W wins over read).
     @(negedge clk);
     a0 = 0; cs = 1; rd = 1;
     #1;
     if (dout !== 8'h1D) fail("concurrent-read: the first read is not A (0x1D)");
     @(posedge clk);
     #1;
-    if (dut.status_reg[1]) fail("concurrent-read: RXRDY did not clear on the read");
+    if (irq) fail("concurrent-read: IRQ did not clear on the read");
     if (dout !== 8'h1D) fail("concurrent-read: the read in the delivery clk did not return the previous latch");
     @(posedge clk);
     #1;
-    if (!dut.status_reg[1]) fail("concurrent-read: the same-clk delivery was lost (RXRDY clear)");
     if (dout !== 8'h11) fail("concurrent-read: the delivered W byte (0x11) was not loaded");
+    // Switch a0=1 before posedge 3 to read public status (RXRDY must be 1, proving same-clk delivery was not lost),
+    // then read W out via data_read and verify RXRDY and IRQ clear.
+    @(negedge clk);
+    a0 = 1;
+    #1;
+    if (!dout[1]) fail("concurrent-read: the same-clk delivery was lost (RXRDY clear)");
+    a0 = 0;
     @(posedge clk);
     @(negedge clk);
     cs = 0; rd = 0;
     #1;
-    if (irq) fail("concurrent-read: IRQ survived the read that consumed W");
+    status_read(value);
+    if (value[1] || irq) fail("concurrent-read: RXRDY/IRQ survived the read that consumed W");
     send_key(1'b0, 1'b0, 8'h1D);
     read_byte(8'h91);
     send_key(1'b0, 1'b0, 8'h1C);
@@ -336,10 +350,13 @@ module tb_pc9821_8251;
     //    CFG_AWAIT_MODE). NP2kai keyboard_o43 stores the byte as the command and
     //    ignores bit 6.
     config_tx_rx();
-    if (!dut.rx_enabled || !dut.tx_enabled) fail("setup did not enable RX/TX before IR");
+    if (!dbg_rx_en) fail("setup did not enable RX before IR");
     write_port(1'b1, 8'h40);
-    if (dut.rx_enabled || dut.tx_enabled || !dut.rts)
-      fail("IR (command bit 6) did not clear RxEN/TxEN and set RTS (datasheet, QEMU CFG_AWAIT_MODE)");
+    if (dbg_rx_en || !dbg_rts)
+      fail("IR (command bit 6) did not clear RxEN and set RTS (datasheet, QEMU CFG_AWAIT_MODE)");
+    // Verify TxEN was also cleared by IR: a 0x41 write must not reply.
+    write_port(1'b0, 8'h9F);
+    expect_no_byte("IR (command bit 6) did not clear TxEN");
     expect_status85("status after IR");
     $display("WAIVED: after IR the die and QEMU pc98-kbd.c require the next 0x43 write to be a MODE word; NP2kai and this model keep treating every 0x43 write as a command. Every async mode word has bit 6 set, so the model's IR branch swallows the mode and the following command works - the standard `IR, 0x5E, 0x05` sequence is equivalent, and changing the phase would risk every guest (owner review).");
     config_tx_rx();
@@ -354,11 +371,15 @@ module tb_pc9821_8251;
     send_key(1'b1, 1'b0, 8'h1D);
     wait_irq();
     write_port(1'b1, 8'h3A);
-    if (!dut.status_reg[1]) fail("a bit-3 write without the 1->0 transition cleared RXRDY");
+    status_read(value);
+    if (!value[1]) fail("a bit-3 write without the 1->0 transition cleared RXRDY");
     write_port(1'b1, 8'h32);
-    if (dut.status_reg[1]) fail("bit-3 reset left RXRDY set (NP2kai keyboard_resetsignal status=0)");
+    status_read(value);
+    if (value[1]) fail("bit-3 reset left RXRDY set (NP2kai keyboard_resetsignal status=0)");
     if (irq) fail("bit-3 reset left the receive IRQ asserted");
-    if (dut.fifo_cnt !== 5'd0) fail("bit-3 reset did not discard the queued W byte (NP2kai buffers=0)");
+    repeat (TICK + 8) @(posedge clk);
+    status_read(value);
+    if (value[1] || irq) fail("bit-3 reset did not discard the queued W byte (NP2kai buffers=0)");
     config_tx_rx();
     send_key(1'b0, 1'b0, 8'h1C);
     read_byte(8'h9D);
@@ -403,13 +424,13 @@ module tb_pc9821_8251;
     repeat (430) @(posedge clk);
     read_byte(8'h9D);
     read_byte(8'h1D);
-    $display("INFO: 0x9C repeat pair seen at %0t (rep_pend=%0d fifo=%0d)", $time, dut.rep_pend, dut.fifo_cnt);
+    $display("INFO: 0x9C repeat pair seen at %0t", $time);
     send_key(1'b0, 1'b0, 8'h1C);
     read_byte(8'h9D);
     repeat (600) @(posedge clk);
     if (irq) begin
-      $display("INFO: quiet check irq=1 rx_latch=%02x fifo=%0d rep_key=%02x rep_pend=%0d timer=%0d",
-               dut.rx_latch, dut.fifo_cnt, dut.rep_key, dut.rep_pend, dut.rep_timer);
+      status_read(value);
+      $display("INFO: quiet check irq=1 status=%02x", value);
       fail("typematic kept repeating after the key's break");
     end
 
@@ -430,17 +451,36 @@ module tb_pc9821_8251;
     send_key(1'b0, 1'b0, 8'h76);
     send_key(1'b1, 1'b0, 8'h58);
     repeat (4) @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd16) fail("FIFO did not reach capacity 16 (NP2kai KB_BUF is 128; this is the model's depth)");
+    status_read(value);
+    if (value & 8'h10) fail("OE set prematurely before FIFO exceeded capacity 16");
     send_key(1'b1, 1'b0, 8'h0B);
     repeat (4) @(posedge clk); #1;
     status_read(value);
     if (!(value & 8'h10)) fail("a byte arriving with the receive side full did not set OE (NP2kai keyboard_send status|=0x10)");
-    if (dut.fifo_cnt !== 5'd16) fail("the full FIFO changed depth on an overrun");
     // The error clear (bit 4) clears OE without touching RXRDY (NP2kai o43).
     write_port(1'b1, 8'h11);
     status_read(value);
     if (value & 8'h10) fail("command bit 4 (ER) did not clear OE (NP2kai keyboard_o43)");
     if (!(value & 8'h02)) fail("ER cleared RXRDY: the unread byte is still there");
+    // Drain all queued bytes: 1 in rx_latch + 16 in FIFO = 17 bytes total; the overrun byte (0x0B -> 0x67) was dropped.
+    begin : drain_fifo
+      integer drained;
+      drained = 0;
+      for (i = 0; i < 20; i = i + 1) begin
+        timeout_count = 0;
+        while (!irq && timeout_count < TICK + 10) begin
+          @(posedge clk);
+          timeout_count = timeout_count + 1;
+        end
+        if (irq) begin
+          data_read(value);
+          drained = drained + 1;
+          if (value === 8'h67) fail("overrun byte (0x67) entered the full FIFO");
+        end
+      end
+      if (drained != 17)
+        fail("FIFO did not hold exactly 16 entries (+1 rx_latch = 17 drained bytes)");
+    end
     $display("WAIVED: the die's 1-byte receiver OVERWRITES the previously received character on overrun (uPD8251A datasheet, OE); NP2kai (KB_BUF=128) and QEMU (256) drop the NEW byte, and this model follows them. Only a guest 17 bytes behind ever sees this, so changing the direction is a maintainer decision; a BREAK is never the byte dropped either way (each owed break keeps a queue slot, tb_pc9821_kbd_overrun_break).");
 
     // ==== VERDICT ====

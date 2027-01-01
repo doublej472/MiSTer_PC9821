@@ -118,14 +118,14 @@ module tb_pc9821_snd86_lineout;
   end
 
   // ==== DUT ====
-  wire signed [17:0] a_l, a_r, b_l, b_r;
+  wire signed [17:0] prev_l, prev_r, curr_l, curr_r;
   pc9821_pcm86_dac u_dac (
-      .clk(clk_sys), .x_l(pcm), .x_r(-pcm), .phase(phase[31:29]),
-      .a_l(a_l), .a_r(a_r), .b_l(b_l), .b_r(b_r));
+      .clk(clk_sys), .pcm_in_l(pcm), .pcm_in_r(-pcm), .sub_phase(phase[31:29]),
+      .prev_l(prev_l), .prev_r(prev_r), .curr_l(curr_l), .curr_r(curr_r));
   wire signed [19:0] s86_l, s86_r;
   wire signed [19:0] opna_n = -opna;
   pc9821_snd86_analog u_analog (
-      .clk(clk_sys), .cen(acen_sum[32]), .pcm_a_l(a_l), .pcm_a_r(a_r), .pcm_b_l(b_l), .pcm_b_r(b_r), .pcm_phase(phase[28:17]),
+      .clk(clk_sys), .cen(acen_sum[32]), .pcm_a_l(prev_l), .pcm_a_r(prev_r), .pcm_b_l(curr_l), .pcm_b_r(curr_r), .pcm_phase(phase[28:17]),
       .opna_l(opna), .opna_r(opna_n), .opna_att(4'd0), .pcm_att(4'd0), .out_l(s86_l), .out_r(s86_r));
 
   wire [19:0] h86_l, h86_r;

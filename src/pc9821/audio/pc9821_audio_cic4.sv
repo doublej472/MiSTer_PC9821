@@ -1,3 +1,25 @@
+// Stereo 5th-order CIC (16-tap boxcar^5) decimate-by-4 audio filter with unity DC gain.
+//
+// Port-group contract:
+//   1. Clock / reset / parameters: single `clk` domain; resetless — internal pointers, counters,
+//      `coef_q`, and delay RAM power up to `0` (first 16 input samples ramp from zero history).
+//      No parameters.
+//   2. Handshake: `valid` is a 1-cycle input sample strobe (no backpressure). `out_valid` is a
+//      1-cycle output strobe emitted once every 4 `valid` pulses. Because the internal FIR runs
+//      with `HOLD_OUT = 0`, `out_l` and `out_r` are valid ONLY on the single `clk` cycle where
+//      `out_valid == 1` (they are NOT held between pulses).
+//   3. Latency / mode asymmetry: decimate-by-4 with unity DC gain (sum of the 16 non-negative
+//      coefficients = `131072 = 2^17`, rounded and shifted right by 17). Caller must provide
+//      `>= 20` `clk` cycles per 4 `valid` pulses (`u_fir_a` with `TAPS=16, SERIAL=0` has sustained
+//      start spacing `TAPS + 4 = 20` cycles — `16 + 3 = 19` active cycles plus 1 idle launch
+//      cycle; faster sustained bursts drift and overrun the 1-deep start queue, triggering
+//      sim-only `$fatal`). Latency from the 4th `valid` strobe to `out_valid` is `21` `clk`
+//      cycles (`1` registered-start cycle + `TAPS + 4 = 20` cycles in `u_fir_a`).
+//   4. Packing / valid ranges: `in_l`, `in_r`, `out_l`, `out_r` are signed 20-bit two's-complement
+//      stereo samples. Non-saturating (`SAT = 0`); because all coefficients are positive and sum
+//      to `2^17`, any input within `[-524287, +524287]` stays inside signed 20-bit without overflow.
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_audio_cic4 (
@@ -39,10 +61,9 @@ module pc9821_audio_cic4 (
   end
 
   reg signed [17:0] coeff [0:15];
-  /* verilator lint_off PROCASSINIT */
   reg signed [17:0] coef_q;
-  /* verilator lint_on PROCASSINIT */
   initial begin
+    coef_q    = 18'sd0;
     coeff[0]  = 18'sd128;
     coeff[1]  = 18'sd640;
     coeff[2]  = 18'sd1920;

@@ -1,11 +1,83 @@
-// The stall watchdog's record, one line. LF only: a tty turns CR LF into two newlines.
+// Stall-watchdog telemetry formatter: one 351-byte LF-only ASCII line (no CR; a tty turns
+// CR LF into two newlines).
+//
+// Port-group contract:
+// 1. Clock & Reset:
+//    - Single synchronous clock `clk`; no reset port and no power-up initializers on `*_q`
+//      snapshot registers. Snap-before-read precondition: caller must pulse `snap` on at least
+//      one `posedge clk` before reading `ch`. Static literal table `msg[0:511]` is populated
+//      via `initial`.
+// 2. Handshake Type:
+//    - `snap`: 1-cycle synchronous capture strobe on `posedge clk` that latches all 50
+//      diagnostic input ports into `*_q` and holds them unchanged until the next `snap`.
+//    - `idx` -> `ch`: unbuffered combinational byte lookup (no valid/ready handshake).
+// 3. Latency / Mode Asymmetry:
+//    - 0-cycle combinational `idx` -> `ch` lookup.
+//    - 1-cycle synchronous `snap` -> `ch` capture latency (inputs sampled on `posedge clk`
+//      when `snap == 1` become visible on `ch` after that edge).
+// 4. Packing / Valid Ranges:
+//    - Valid `idx` range `0..350` (9-bit); `idx > 9'd350` returns `8'h00`.
+//    - All 51 record slots (49 uppercase hex fields from 50 data ports + placeholder slot
+//      `msg[349] = "?"` for external trigger-path substitution + `msg[350] = 8'h0A` LF):
+//      0..8    `W CS=` + `cpu_cs[15:0]` (4 hex)
+//      9..21   ` EIP=` + `cpu_eip[31:0]` (8 hex)
+//      22..27  ` ST=`  + `io_debug_status[7:0]` (2 hex)
+//      28..32  ` TF=`  + `triple_fault_reset` (1 hex)
+//      33..36  ` D=`   + `hdd_mounted` (1 hex)
+//      37..47  ` C=`   + `hdd_capacity[31:0]` (8 hex)
+//      48..51  ` V=`   + `gdc_disp` (1 hex)
+//      52..56  ` F=`   + `vid_frame_cnt[7:0]` (2 hex)
+//      57..61  ` R=`   + `hdd_req_cnt[7:0]` (2 hex)
+//      62..66  ` E=`   + `hdd_err_cnt[7:0]` (2 hex)
+//      67..70  ` B=`   + `hdd_busy` (1 hex)
+//      71..74  ` P=`   + `vid_lit_seen` (1 hex)
+//      75..79  ` N=`   + `vid_lit_cnt[7:0]` (2 hex)
+//      80..84  ` A=`   + `ata_dbg_state[7:0]` (2 hex)
+//      85..97  ` ATA=` + `ata_dbg_cmd[31:0]` (8 hex)
+//      98..101 ` G=`   + `io_dbg_gate[3:0]` (1 hex)
+//      102..105 ` M=`  + `mounted_at_run` (1 hex)
+//      106..114 ` SAD=` + `gdc_dbg_sad[15:0]` (4 hex)
+//      115..121 ` PIT=` + `gdc_dbg_pitch[7:0]` (2 hex)
+//      122..127 ` C40=` + `gdc_dbg_col40` (1 hex)
+//      128..133 ` DSP=` + `gdc_dbg_disp` (1 hex)
+//      134..140 ` PS2=` + `kbd_dbg_events[7:0]` (2 hex)
+//      141..147 ` DLV=` + `kbd_dbg_delivered[7:0]` (2 hex)
+//      148..155 ` RD41=` + `kbd_dbg_rd_data[7:0]` (2 hex)
+//      156..163 ` WR43=` + `kbd_dbg_wr_ctrl[7:0]` (2 hex)
+//      164..169 ` RTS=` + `kbd_dbg_rts` (1 hex)
+//      170..175 ` RXE=` + `kbd_dbg_rx_en` (1 hex)
+//      176..181 ` IRQ=` + `kbd_irq` (1 hex)
+//      182..188 ` LSC=` + `kbd_dbg_last_del[7:0]` (2 hex)
+//      189..194 ` C0=`  + `kbd_dbg_ctrl0[7:0]` (2 hex)
+//      195..200 ` C1=`  + `kbd_dbg_ctrl1[7:0]` (2 hex)
+//      201..207 ` IMR=` + `irq_dbg_imr[7:0]` (2 hex)
+//      208..214 ` IRR=` + `irq_dbg_irr[7:0]` (2 hex)
+//      215..221 ` ISR=` + `irq_dbg_isr[7:0]` (2 hex)
+//      222..228 ` VEC=` + `inta_din[7:0]` (2 hex)
+//      229..235 ` CPU=` + `cpu_irq_state[7:0]` (2 hex)
+//      236..243 ` INTA=` + `inta_count[7:0]` (2 hex)
+//      244..250 ` U=`   + `artic_hi[15:0]` (4 hex)
+//      251..258 ` IO=`  + `last_io_addr[15:0]` (4 hex)
+//      259..263 ` DR=`  + direction (`2` if `last_io_wr_q`, else `1` if `last_io_rd_q`, else `0`)
+//      264..269 ` IV=`  + `last_io_data[7:0]` (2 hex)
+//      270..281 ` HP=`  + `hdd_hps_cycles[31:0]` (8 hex)
+//      282..288 ` FST=` + `fdc_dbg_state[7:0]` (2 hex)
+//      289..295 ` FCM=` + `fdc_dbg_cmd[7:0]` (2 hex)
+//      296..308 ` FRS=` + `fdc_dbg_result[31:0]` (8 hex)
+//      309..321 ` FCH=` + `fdc_dbg_chrn[31:0]` (8 hex)
+//      322..334 ` ALB=` + `ata_dbg_lba[31:0]` (8 hex)
+//      335..343 ` ASE=` + `ata_dbg_sec[15:0]` (4 hex)
+//      344..348 ` T=`   + `io_itf_stage[7:0]` (2 hex)
+//      349      `?`     placeholder overwrite slot (external trigger path byte)
+//      350      0x0A    LF terminator
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_watchdog_msg (
     input         clk,
     input         snap,
-    input  [ 8:0] idx,
+    input  [pc9821_dbg_pkg::WDG_IW-1:0] idx,
     input  [15:0] cpu_cs,
     input  [31:0] cpu_eip,
     input  [7:0] io_debug_status,
@@ -58,6 +130,8 @@ module pc9821_watchdog_msg (
     input         last_io_wr,
     output reg [7:0] ch
 );
+
+  import pc9821_dbg_pkg::*;
 
   /* verilator lint_off WIDTHEXPAND */
   function [7:0] wdg_hc(input [3:0] n);
@@ -204,8 +278,8 @@ module pc9821_watchdog_msg (
 
   reg [7:0] lit;
   always @* begin
-    if (idx > 16'd350) lit = 8'h00;
-    else               lit = msg[idx[8:0]];
+    if (idx > WDG_MSG_LAST) lit = 8'h00;
+    else                    lit = msg[idx];
   end
 
   reg [3:0] nib;
@@ -353,9 +427,9 @@ module pc9821_watchdog_msg (
   end
 
   always @* begin
-    if (idx > 16'd350)     ch = 8'h00;
-    else if (lit != 8'h00) ch = lit;
-    else                   ch = wdg_hc(nib);
+    if (idx > WDG_MSG_LAST) ch = 8'h00;
+    else if (lit != 8'h00)  ch = lit;
+    else                    ch = wdg_hc(nib);
   end
 
 endmodule

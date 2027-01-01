@@ -1,6 +1,7 @@
 // tb_pc9821_ata_advertised - the mechanical "advertised => executable" cross-check.
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_ADVERTISED:
@@ -31,13 +32,14 @@ module tb_pc9821_ata_advertised;
   wire [31:0] dbg_cmd;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -123,22 +125,22 @@ module tb_pc9821_ata_advertised;
   task wait_drq;
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 20000) begin
+      while (!dbg_state[0] && n < 20000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail("ATA DRQ timeout");
+      if (!dbg_state[0]) fail("ATA DRQ timeout");
     end
   endtask
 
   task wait_idle;
     begin
       n = 0;
-      while (dut.xfer_state !== 3'd0 && n < 20000) begin
+      while (dbg_state[4:2] !== 3'd0 && n < 20000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (dut.xfer_state !== 3'd0) fail("ATA transfer did not complete");
+      if (dbg_state[4:2] !== 3'd0) fail("ATA transfer did not complete");
     end
   endtask
 
@@ -247,9 +249,10 @@ module tb_pc9821_ata_advertised;
     read_byte(16'h064E, value);
 
     write_byte(16'h064E, 8'hEC);
-    if (!dut.status_reg[3]) fail("IDENTIFY did not raise DRQ");
+    if (!dbg_state[0]) fail("IDENTIFY did not raise DRQ");
     for (n = 0; n < 256; n = n + 1) read_word(idw[n]);
-    if (dut.status_reg !== 8'h50) fail("IDENTIFY did not finish");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("IDENTIFY did not finish");
     $display("  ADVERTISED word 47=0x%04x 49=0x%04x 53=0x%04x 59=0x%04x 63=0x%04x 64=0x%04x 80=0x%04x 82=0x%04x",
              idw[47], idw[49], idw[53], idw[59], idw[63], idw[64], idw[80], idw[82]);
 
@@ -271,7 +274,7 @@ module tb_pc9821_ata_advertised;
         issue(8'hC4);
         if (cmd_st[0]) fail("word 47 advertises multiple mode but READ MULTIPLE aborted");
         drain_read_sector(LBA_BASE);
-        while (dut.status_reg[7]) @(negedge clk);
+        while (dbg_state[1]) @(negedge clk);
         $display("  ok word 47 multiple mode: READ MULTIPLE completed");
       end
 
@@ -280,7 +283,7 @@ module tb_pc9821_ata_advertised;
       issue(8'hC5);
       if (cmd_st[0]) fail("word 47 advertises multiple mode but WRITE MULTIPLE aborted");
       feed_write_sector(LBA_BASE + 32'd1);
-      while (dut.status_reg[7]) @(negedge clk);
+      while (dbg_state[1]) @(negedge clk);
       $display("  ok word 47 multiple mode: WRITE MULTIPLE completed");
     end
     // The model withdraws the multiple-mode advertisement outright (one-sector buffer, and
@@ -298,7 +301,7 @@ module tb_pc9821_ata_advertised;
       issue(8'h20);
       if (cmd_st[0]) fail("word 49 advertises LBA but an LBA READ SECTORS aborted");
       drain_read_sector(LBA_BASE + 32'd2);
-      while (dut.status_reg[7]) @(negedge clk);
+      while (dbg_state[1]) @(negedge clk);
       $display("  ok word 49 LBA: LBA-mode READ SECTORS completed");
     end else begin
       $display("  - word 49 does not advertise LBA; no LBA command owed");

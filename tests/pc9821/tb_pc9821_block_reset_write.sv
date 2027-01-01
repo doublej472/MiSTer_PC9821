@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_BLOCK_RESET_WRITE: a block write-back that hps_io has taken, or that is still queued for it, reaches the image as the bytes the guest wrote whatever reset lands during it: through the real pc9821_ata, pc9821_hdd_image and pc9821_block_share (with its pc9821_block_io engine) under a host model that, as Main_MiSTer does, keeps reading a write it has latched with the 'h16 poll through its 'h18 words whatever sd_wr does afterwards (sys/hps_io.sv: 'h18 serves sd_buff_din[sdn_ack] at sd_buff_addr), a floppy write-back cut by a platform reset (block_share, hdd_image and the ATA reset together, as the OSD Reset or a disk-change reset does) at word 100 lands as the floppy buffer's 256 words, never the disk buffer's; a hard-disk WRITE SECTORS cut by a one-cycle ATA-only reset (0x0534 soft reboot, the CPU stopping) at word 64 of its 'h18 transfer, between the host's latch and its acknowledge, while queued in block_share behind a floppy transfer, or by a platform reset at word 64 or between the host's latch and its read of the LBA, lands as the 256 words the guest wrote at the LBA the guest named, LBA 0 untouched, and each sector then reads back through READ SECTORS as written - FAIL-FIRST, the floppy block's tail came from the ATA's buffer, the disk sector's tail (or, for a queued write, the whole sector) repeated buffer word 0, and the sector whose LBA the reset cleared landed on LBA 0.
@@ -58,7 +59,7 @@ module tb_pc9821_block_reset_write;
   wire        hdd_sd_rd, hdd_sd_wr;
   wire [15:0] hdd_sd_din;
   wire        fdd_sd_rd, fdd_sd_wr;
-  wire        fdd_req_done, fdd_busy;
+  wire        fdd_req_done, fdd_busy, share_a_busy;
   wire [7:0]  fdd_rd_addr;
   reg  [15:0] fdd_rd_data = 16'd0;
 
@@ -70,9 +71,10 @@ module tb_pc9821_block_reset_write;
   reg        fdd_req_read = 0, fdd_req_write = 0;
   reg [15:0] fdd_req_lba = 0;
 
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata ata (
       .clk(clk), .rst_n(ata_rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din), .io_dout(io_dout),
       .mounted(hdd_mounted), .readonly(hdd_readonly), .capacity(hdd_capacity),
       .mounted1(1'b0), .readonly1(1'b1), .capacity1(32'd0),
       .block_read(ata_block_read), .block_write(ata_block_write),
@@ -101,8 +103,9 @@ module tb_pc9821_block_reset_write;
       .clk(clk), .rst_n(!plat_rst),
       .a_img_mounted(img_mounted), .a_img_readonly(1'b0), .a_img_size(img_size),
       /* verilator lint_off PINCONNECTEMPTY */
-      .a_mounted(), .a_readonly(), .a_capacity(), .a_busy(),
+      .a_mounted(), .a_readonly(), .a_capacity(),
       /* verilator lint_on PINCONNECTEMPTY */
+      .a_busy(share_a_busy),
       .a_req_read(h_req_read), .a_req_write(h_req_write), .a_req_lba(h_req_lba),
       .a_req_window(h_req_window), .a_req_unit(h_req_unit),
       .a_req_done(h_req_done), .a_req_error(h_req_error),
@@ -260,7 +263,7 @@ module tb_pc9821_block_reset_write;
   initial begin
     for (wd = 0; wd < 3000000; wd = wd + 1) @(posedge clk);
     $fatal(1, "TB_PC9821_BLOCK_RESET_WRITE: FAIL - watchdog timeout (host state %0d, ATA state %0d)",
-           hs, ata.xfer_state);
+           hs, dbg_state[4:2]);
   end
 
   task automatic fail(input string msg);
@@ -368,7 +371,7 @@ module tb_pc9821_block_reset_write;
       quiet = 0;
       for (n = 0; n < 400000 && quiet < 200; n = n + 1) begin
         @(negedge clk);
-        if (hs != HS_IDLE || req_h || req_f || ata.xfer_state != 3'd0) quiet = 0;
+        if (hs != HS_IDLE || req_h || req_f || dbg_state[4:2] != 3'd0) quiet = 0;
         else quiet = quiet + 1;
       end
       if (quiet < 200) fail("the host or the drive never went quiet");
@@ -446,8 +449,8 @@ module tb_pc9821_block_reset_write;
     for (int n = 0; n < 200 && !fdd_sd_rd; n++) @(negedge clk);
     if (!fdd_sd_rd) fail("W4 the floppy read never reached its slot");
     guest_write(32'd7);
-    for (int n = 0; n < 200 && !share.a_pend; n++) @(negedge clk);
-    if (!share.a_pend) fail("W4 the disk write is not queued behind the floppy read");
+    for (int n = 0; n < 200 && !share_a_busy; n++) @(negedge clk);
+    if (!share_a_busy) fail("W4 the disk write is not queued behind the floppy read");
     settle(10);
     ata_only_rst = 1;
     @(negedge clk);

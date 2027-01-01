@@ -16,7 +16,7 @@ module pc9821_gdc_text_dut (
     input  wire        tram_cpu_we,
     output wire [ 7:0] tram_cpu_dout,
 
-    input wire [2:0] cfg_fdd_mode,
+    input wire [2:0] boot_order_sel,
 
 
     input wire [17:0] font_ld_addr,
@@ -76,9 +76,24 @@ module pc9821_gdc_text_dut (
     output wire [1:0]  pal_wr_chan,
     output wire [3:0]  pal_wr_data,
 
-    output wire       hs_out,
-    output wire       vs_out,
-    output wire       de_out
+    output wire        hs_out,
+    output wire        vs_out,
+    output wire        de_out,
+
+    output wire [9:0]  o_hdot,
+    output wire [9:0]  o_vline,
+    output wire [9:0]  o_htotal,
+    output wire [9:0]  o_vtotal,
+    output wire [5:0]  o_vbp,
+    output wire        o_frame_end,
+    output wire        o_cfg_pending,
+    output wire [15:0] o_v_sad,
+    output wire        o_wk_go,
+    output wire [9:0]  o_wk_k,
+    output wire [1:0]  o_wk_bank,
+    output wire [1:0]  jc_rd_bank,
+    output wire [10:0] gdc_ff2_state,
+    output wire        gfx_pegc_256
 );
 
   wire [10:0] crtc_ank_rd_addr;
@@ -106,19 +121,31 @@ module pc9821_gdc_text_dut (
   wire [5:0]  crtc_o_vbp;
   wire        gfx_grph_on;
   wire        gfx_win_off;
-  wire        crtc_o_frame_end, crtc_o_cfg_snap, crtc_o_cfg_pending, crtc_o_display_page;
+  wire        crtc_o_display_page;
   wire        crtc_o_stat_blank, crtc_o_stat_vsync;
   wire [7:0]  crtc_io_dout, cg_io_dout, gdc2_io_dout;
   wire        pal256_wr_en;
   wire  [7:0] pal256_wr_idx, pal256_wr_data;
   wire  [1:0] pal256_wr_chan;
-  wire        gfx_pegc_256;
-  wire [10:0] gdc_ff2_state;
+  wire        crtc_o_frame_end, crtc_o_cfg_pending;
+
+  assign o_hdot        = crtc_o_hdot;
+  assign o_vline       = crtc_o_vline;
+  assign o_htotal      = crtc_o_htotal;
+  assign o_vtotal      = crtc_o_vtotal;
+  assign o_vbp         = crtc_o_vbp;
+  assign o_frame_end   = crtc_o_frame_end;
+  assign o_cfg_pending = crtc_o_cfg_pending;
+  assign o_v_sad       = crtc_o_v_sad;
+  assign o_wk_go       = crtc_o_wk_go;
+  assign o_wk_k        = crtc_o_wk_k;
+  assign o_wk_bank     = crtc_o_wk_bank;
+  assign jc_rd_bank    = crtc_jc_rd_bank;
 
   pc9821_crtc u_crtc (
       .crt31k(1'b0),
       .gfx_win_on(gfx_grph_on),
-      .cfg_fdd_mode(cfg_fdd_mode),
+      .boot_order_sel(boot_order_sel),
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .rst_n_vid(rst_n_sys), .pixel_ce(pixel_ce),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(crtc_io_dout),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
@@ -135,8 +162,10 @@ module pc9821_gdc_text_dut (
       .o_wk_k(crtc_o_wk_k), .o_wk_bank(crtc_o_wk_bank),
       .o_vline(crtc_o_vline), .o_hdot(crtc_o_hdot),
       .o_htotal(crtc_o_htotal), .o_vtotal(crtc_o_vtotal), .o_vbp(crtc_o_vbp),
-      .o_frame_end(crtc_o_frame_end), .o_cfg_snap(crtc_o_cfg_snap),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .o_frame_end(crtc_o_frame_end), .o_cfg_snap(),
       .o_cfg_pending(crtc_o_cfg_pending),
+      /* verilator lint_on PINCONNECTEMPTY */
       .o_display_page(crtc_o_display_page), .o_stat_blank(crtc_o_stat_blank),
       .o_stat_vsync(crtc_o_stat_vsync),
       .vsync_active(vsync_active), .vsync_edge(vsync_edge),
@@ -178,8 +207,6 @@ module pc9821_gdc_text_dut (
       .mem_valid(gdc2_mem_valid), .mem_ready(gdc2_mem_valid && gdc2_mem_ack_en),
       .mem_resp(1'b0), .mem_rdata(32'd0),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(gdc2_io_dout),
-      .frame_end(crtc_o_frame_end), .cfg_snap(crtc_o_cfg_snap),
-      .cfg_pending(crtc_o_cfg_pending),
       .vline(crtc_o_vline), .vtotal(crtc_o_vtotal), .m_vbp(crtc_o_vbp),
       .display_page(crtc_o_display_page),
       .stat_blank(crtc_o_stat_blank), .stat_vsync(crtc_o_stat_vsync),

@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_TAKEOVER_IDLE: a NON-DATA command (RECALIBRATE 0x10, SET FEATURES 0xEF) written to 0x064E in the same clk as a block_done completion that would enter a DRQ phase - a READ's sector fetch (X_WAIT_BLOCK), its read-ahead while the guest drains (X_PIO_READ), and a non-final WRITE sector (X_WAIT_WRITE) - takes over the drive the way NP2kai's serialized model does (cbus/ideio.c ideio_o64e dispatches the command against the drive whatever transfer it was in, and RECALIBRATE/SET FEATURES end with `drv->status = IDESTAT_DRDY | IDESTAT_DSC` and no data phase): status reads 0x50 with DRQ clear AND the drive accepts the next command (an IDENTIFY presents word 0 = 0x044A), instead of the retiring transfer's DRQ state standing under a non-DRQ status so every later command is ignored until SRST.
@@ -23,6 +24,7 @@ module tb_pc9821_ata_takeover_idle;
   reg  [ 7:0] block_rd_addr = 0;
   wire [15:0] block_rd_data;
   wire        irq;
+  wire        xfer;
   wire [ 7:0] dbg_state;
   wire [31:0] dbg_cmd;
 
@@ -31,13 +33,14 @@ module tb_pc9821_ata_takeover_idle;
   reg [7:0] value;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -54,6 +57,7 @@ module tb_pc9821_ata_takeover_idle;
       .block_rd_addr(block_rd_addr),
       .block_rd_data(block_rd_data),
       .irq(irq),
+      .xfer(xfer),
       .dbg_state(dbg_state),
       .dbg_cmd(dbg_cmd)
   );
@@ -146,7 +150,8 @@ module tb_pc9821_ata_takeover_idle;
       ad_busy = 0;
       ad_reqs = 0;
       write_byte(16'h0432, 8'h00);
-      if (dut.status_reg !== 8'h50) fail("reset_drive: not READY at scenario start");
+      read_byte(16'h074C, value);
+      if (value !== 8'h50) fail("reset_drive: not READY at scenario start");
     end
   endtask
 
@@ -166,9 +171,18 @@ module tb_pc9821_ata_takeover_idle;
       repeat (2) @(negedge clk);
       read_byte(16'h064E, value);
       if (value !== 8'h50) begin $display("%0s: status 0x%02x after the takeover", tag, value); fail("takeover status is not 0x50"); end
-      if (dut.xfer_state !== 3'd0) begin $display("%0s: xfer_state %0d", tag, dut.xfer_state); fail("takeover left the drive in a transfer state"); end
+      if (dbg_state[4:2] !== 3'd0) begin $display("%0s: xfer_state %0d", tag, dbg_state[4:2]); fail("takeover left the drive in a transfer state"); end
       write_byte(16'h064E, 8'hEC);
-      repeat (2) @(negedge clk);
+      begin : wait_ident_bsy
+        integer g;
+        reg [7:0] st;
+        g = 0;
+        read_byte(16'h074C, st);
+        while (st[7] && g < 100) begin
+          read_byte(16'h074C, st);
+          g = g + 1;
+        end
+      end
       // word 0 = 0x044A, the Xe10's (docs/probes/IDE.TXT:74): both bytes of the word
       read_byte(16'h0640, value);
       read_byte(16'h0641, value_hi);
@@ -205,13 +219,12 @@ module tb_pc9821_ata_takeover_idle;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
-    repeat (4) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     read_sectors_lba(8'h02, 8'h10);
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd1) fail("T1 setup: expected X_WAIT_BLOCK");
+    if (dbg_state[4:2] !== 3'd1) fail("T1 setup: expected X_WAIT_BLOCK");
     cmd_write_with_done(8'h10);
     expect_idle_then_identify("T1 wait_block+0x10");
 
@@ -227,7 +240,7 @@ module tb_pc9821_ata_takeover_idle;
     repeat (3) @(negedge clk);
     fire_done;
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd3 || !dut.prefetch_busy) fail("T3 setup: expected X_PIO_READ with a read-ahead");
+    if (dbg_state[4:2] !== 3'd3 || !xfer) fail("T3 setup: expected X_PIO_READ with a read-ahead");
     cmd_write_with_done(8'h10);
     expect_idle_then_identify("T3 pio_read+0x10");
 
@@ -236,7 +249,7 @@ module tb_pc9821_ata_takeover_idle;
     repeat (3) @(negedge clk);
     fill_sector;
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd5) fail("T4 setup: expected X_WAIT_WRITE (a non-final sector committing)");
+    if (dbg_state[4:2] !== 3'd5) fail("T4 setup: expected X_WAIT_WRITE (a non-final sector committing)");
     cmd_write_with_done(8'h10);
     expect_idle_then_identify("T4 wait_write+0x10");
 

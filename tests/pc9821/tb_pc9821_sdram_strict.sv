@@ -20,7 +20,7 @@ module tb_pc9821_sdram_strict_rig #(
   reg clk = 1'b0;
   always #(TCK_NS / 2.0) clk = ~clk;
 
-  // Pin clock and read return: SDRAM_CLK is a forwarded, phase-shifted copy (Genesis_MiSTer rtl/sdram.sv:248-249), read data returns through dq_r (sys/sys.tcl:97 `FAST_INPUT_REGISTER ON -to SDRAM_DQ[*]`); PIN_LEAD and DQ_RETURN from tools/fit/profile_gen.py IO_MODEL.
+  // Pin clock and read return: SDRAM_CLK is a forwarded, phase-shifted copy (Genesis_MiSTer rtl/sdram.sv:248-249), read data returns through dq_r (sys/sys.tcl:97 `FAST_INPUT_REGISTER ON -to SDRAM_DQ[*]`); PIN_LEAD and DQ_RETURN from tools/profile/profile_gen.py IO_MODEL.
   parameter  integer PIN_LEAD_PS  = -1;
   parameter  integer DQ_RETURN_PS = 4704;
   localparam real    PIN_LEAD_NS  = (PIN_LEAD_PS >= 0)      ? PIN_LEAD_PS / 1000.0
@@ -61,7 +61,7 @@ module tb_pc9821_sdram_strict_rig #(
   reg  [31:0] din0   = 32'd0;
   reg  [31:0] din0_hi = 32'd0;
   reg         gath0  = 1'b0;
-  reg [440:0] gath0_extra = 441'd0;
+  reg [sdram_pkg::GATH_EXTRA_W-1:0] gath0_extra = {sdram_pkg::GATH_EXTRA_W{1'b0}};
   wire [31:0] dout0;
   wire        resp_valid0, burst_done0;
   reg   [3:0] be0 = 4'hF;
@@ -77,10 +77,6 @@ module tb_pc9821_sdram_strict_rig #(
   wire        resp_valid1, resp_valid2, resp_valid3;
   reg   [3:0] burst_cnt1 = 4'd1, burst_cnt2 = 4'd1, burst_cnt3 = 4'd1;
   wire        burst_done1, burst_done2, burst_done3;
-  /* verilator lint_off UNUSEDSIGNAL */
-  wire [15:0] dq_cap_seen = dut.g_dq_ddio.dq_cap_h;
-  wire  [2:0] cmd_cell_seen = dut.g_out_ddio.cmd_cell;
-  /* verilator lint_on UNUSEDSIGNAL */
 
   sdram #(
       .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0),
@@ -93,7 +89,7 @@ module tb_pc9821_sdram_strict_rig #(
       .SDRAM_DQ(SDRAM_DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQM(SDRAM_DQM), .SDRAM_BA(SDRAM_BA),
       .SDRAM_nWE(SDRAM_nWE), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS),
       .SDRAM_nCS(SDRAM_nCS), .SDRAM_CKE(SDRAM_CKE),
-      .clk(clk), .resetn(resetn), .nce(nce), .refresh_allowed(refresh_allowed), .busy(busy),
+      .clk(clk), .resetn(resetn), .warm_reset(1'b0), .nce(nce), .refresh_allowed(refresh_allowed), .busy(busy),
       .sdram_size(sdram_size),
       .valid0(valid0), .ready0(ready0), .wr0(wr0), .addr0(addr0), .din0(din0),
       .din0_hi(din0_hi), .gath0(gath0), .gath0_extra(gath0_extra),
@@ -137,11 +133,10 @@ module tb_pc9821_sdram_strict_rig #(
         dqm_low_nops <= dqm_low_nops + 1;
     end
   end
-  // WRITE_BURST must release DQ immediately after its last write half, not hold it through tDAL or
-  // across WRITE_BURST_ACT.
+  // Controller must release DQ (Hi-Z) on every non-WRITE pin cycle (no late OE during tDAL or ACT).
+  wire        ctl_wr_pin = ({SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} == 3'b100);
   always @(posedge clk) begin
-    if (resetn && (((dut.state == 4'd10) && !dut.dq_oen) ||
-        ((dut.state == 4'd9) && (dut.cycle > ({1'b0, dut.T_RCD} + {2'b0, dut.wr_seg_h})) && !dut.dq_oen)))
+    if (resetn && !ctl_wr_pin && !ret_oe && (SDRAM_DQ !== 16'hzzzz))
       wb_late_oe <= wb_late_oe + 1;
   end
 
@@ -154,7 +149,7 @@ module tb_pc9821_sdram_strict_rig #(
       .Ba(SDRAM_BA), .Addr(SDRAM_A), .Dq(MODULE_DQ)
   );
 
-  assign MODULE_DQ = dut.dq_oen ? 16'hzzzz : dut.dq_out;
+  assign MODULE_DQ = ctl_wr_pin ? SDRAM_DQ : 16'hzzzz;
   wire        module_oe = model.u_chip0.dq_oe | model.u_chip1.dq_oe;
   reg  [15:0] ret_dq = 16'h0000;
   reg         ret_oe = 1'b0;
@@ -168,7 +163,7 @@ module tb_pc9821_sdram_strict_rig #(
     ret_oe = dq_line[0].oe;
     void'(dq_line.pop_front());
   end
-  assign SDRAM_DQ = (ret_oe && dut.dq_oen) ? ret_dq : 16'hzzzz;
+  assign SDRAM_DQ = (ret_oe && !ctl_wr_pin) ? ret_dq : 16'hzzzz;
 
   // ==== STIMULUS ====
   task automatic settle(input integer n);
@@ -258,15 +253,14 @@ module tb_pc9821_sdram_strict_rig #(
     end
   endtask
 
-  localparam integer GENT_W = 27 + 32 + 4;
   task automatic gather_write(input [26:0] a, input [31:0] d0, input [3:0] be_a,
                               input [31:0] d1, input [3:0] be_b);
     integer g;
     begin
       @(negedge clk);
       addr0 = a; din0 = d0; be0 = be_a;
-      gath0_extra = 441'd0;
-      gath0_extra[0 +: GENT_W] = {a + 27'd4, d1, be_b};
+      gath0_extra = {sdram_pkg::GATH_EXTRA_W{1'b0}};
+      gath0_extra[0 +: sdram_pkg::GENT_W] = {a + 27'd4, d1, be_b};
       wr0 = 1'b1; burst_cnt0 = 4'd2; gath0 = 1'b1;
       valid0 = 1'b1;
       g = 0;
@@ -369,8 +363,8 @@ module tb_pc9821_sdram_strict_rig #(
       din1 = 32'hC0DE_0000 + i; be1 = 4'b0101; burst_cnt1 = 4'd1;
       valid2 = 1'b1; wr2 = 1'b1; addr2 = 27'(27'h000_E000 + (i & 27'h1F) * 27'h40);
       din2 = 32'h0000_5A00; be2 = 4'b0010; burst_cnt2 = 4'd1; gath0 = 1'b0;
-      gath0_extra = 441'd0;
-      gath0_extra[0 +: GENT_W] = {27'(27'h000_E000 + (i & 27'h1F) * 27'h40 + 27'h4), 32'h0000_00A5, 4'b1000};
+      gath0_extra = {sdram_pkg::GATH_EXTRA_W{1'b0}};
+      gath0_extra[0 +: sdram_pkg::GENT_W] = {27'(27'h000_E000 + (i & 27'h1F) * 27'h40 + 27'h4), 32'h0000_00A5, 4'b1000};
       valid3 = 1'b1; wr3 = 1'b0; addr3 = 27'(27'h400_3000 + (i & 27'h3F) * 27'h20);
       burst_cnt3 = 4'd2; be3 = 4'hF;
       for (g = 0; g < 400; g = g + 1) begin

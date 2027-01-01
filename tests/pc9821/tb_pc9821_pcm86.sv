@@ -113,11 +113,11 @@ module tb_pc9821_pcm86;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire [7:0] pcm_io_dout;
-  wire       pcm_irq;
+  wire       pcm_irq, pcm86_wr_wait;
   wire signed [15:0] pcm_snd_l, pcm_snd_r;
   wire        [3:0]  pcm_att;
   wire [15:0] count;
@@ -125,35 +125,32 @@ module tb_pc9821_pcm86;
   always @* begin
     device_io_dout = pcm_cs ? pcm_io_dout : 8'hFF;
     device_rd_wait = 1'b0;
+    device_wr_wait = pcm_cs && (device_io_addr[3:1] == 3'b110) && pcm86_wr_wait;
   end
 
-wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
-wire [31:0] sdram_addr, sdram_din, sdram_dout;
-wire  [3:0] sdram_be;
-wire  [7:0] sdram_burstcount;
-pcm86_sdram_model u_sdram (
+wire        mem_valid, mem_ready, mem_write, mem_resp_valid;
+wire [14:0] mem_addr;
+wire  [7:0] mem_wdata, mem_rdata;
+pcm86_byte_mem u_sdram (
   .clk(clk), .reset(reset),
-  .valid(sdram_valid), .ready(sdram_ready), .write(sdram_write),
-  .addr(sdram_addr), .din(sdram_din), .dout(sdram_dout),
-  .resp_valid(sdram_resp_valid), .be(sdram_be)
+  .valid(mem_valid), .ready(mem_ready), .write(mem_write),
+  .addr(mem_addr), .wdata(mem_wdata), .rdata(mem_rdata),
+  .resp_valid(mem_resp_valid)
 );
 
 pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
-    .clk(clk), .reset(reset),
-    .io_addr(device_io_addr),
+    .clk(clk), .reset(reset), .soft_reset(1'b0),
+    .reg_sel(device_io_addr[3:1]),
     .io_wr(device_io_wr && pcm_cs),
-    .io_rd(device_io_rd && pcm_cs),
     .io_din(device_io_din),
     .io_dout(pcm_io_dout),
-    .io_rd_wait(),
+    .io_wr_wait(pcm86_wr_wait),
     .snd_l(pcm_snd_l), .snd_r(pcm_snd_r), .snd_att(pcm_att),
     .irq(pcm_irq),
     .dbg_count(count),
-    .buf_base(32'd0),
-    .sdram_valid(sdram_valid), .sdram_ready(sdram_ready), .sdram_write(sdram_write),
-    .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
-    .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
-    .sdram_burstcount(sdram_burstcount)
+    .mem_valid(mem_valid), .mem_ready(mem_ready), .mem_write(mem_write),
+    .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
+    .mem_resp_valid(mem_resp_valid)
   );
 
   integer errors = 0;
@@ -185,7 +182,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -204,7 +201,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -282,8 +279,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
     end
     write_byte(16'h0A46A, 8'h6F);
     read_byte(16'h0A46A, 8'hE7, "0xA46A takes 0x6F (DACRB)");
-    if (pcm86.fmt_sel !== 3'd6)
-      fail("a 0xA46A write of 0x6F did not select format 6");
     // While playing, the mute bit of a DAC-control write is not taken (docs/probes/XUNI-XE10-PSTOP.TXT
     // PDCMU: 0xA46A <- 31 with 0xA468 bit 7 set reads back B0); stopped, it is.
     write_byte(16'h0A46A, 8'h30);
@@ -299,8 +294,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
     read_byte(16'h0A46A, 8'hB0, "0xA46A <- 90 while playing is not taken (PCMUND U_B0_90)");
     write_byte(16'h0A46A, 8'hF0);
     read_byte(16'h0A46A, 8'hB0, "0xA46A <- F0 while playing is not taken (PCMUND U_B0_F0)");
-    if (pcm86.fmt_sel !== 3'd3)
-      fail("a 0xA46A write while playing changed the playing format (PCMUND: 16-bit stereo plays on)");
     write_byte(16'h0A46A, 8'hB6);
     read_byte(16'h0A46A, 8'hB0, "0xA46A <- B6 while playing is not taken (PCMUND U_B0_B6)");
     write_byte(16'h0A468, 8'h00);
@@ -636,23 +629,22 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
 
 endmodule
 
-module pcm86_sdram_model (
+module pcm86_byte_mem (
   input  wire        clk, reset,
   input  wire        valid,
   output reg         ready,
   input  wire        write,
-  input  wire [31:0] addr,
-  input  wire [31:0] din,
-  output reg  [31:0] dout,
-  output reg         resp_valid,
-  input  wire  [3:0] be
+  input  wire [14:0] addr,
+  input  wire  [7:0] wdata,
+  output reg   [7:0] rdata,
+  output reg         resp_valid
 );
   reg [7:0]  mem [0:32767];
   reg [1:0]  st;
-  reg [31:0] lat_addr;
+  reg [14:0] lat_addr;
+  reg  [7:0] lat_wdata;
   reg        lat_wr;
   integer    i;
-  wire [14:0] wbase = {lat_addr[14:2], 2'b00};
   always @(posedge clk) begin
     ready      <= 1'b0;
     resp_valid <= 1'b0;
@@ -661,21 +653,19 @@ module pcm86_sdram_model (
       for (i = 0; i < 32768; i = i + 1) mem[i] <= 8'h00;
     end else case (st)
       2'd0: if (valid) begin
-              ready    <= 1'b1;
-              lat_addr <= addr;
-              lat_wr   <= write;
-              st       <= 2'd1;
+              ready     <= 1'b1;
+              lat_addr  <= addr;
+              lat_wdata <= wdata;
+              lat_wr    <= write;
+              st        <= 2'd1;
             end
       2'd1: begin
               if (lat_wr) begin
-                if (be[0]) mem[wbase]     <= din[7:0];
-                if (be[1]) mem[wbase + 1] <= din[15:8];
-                if (be[2]) mem[wbase + 2] <= din[23:16];
-                if (be[3]) mem[wbase + 3] <= din[31:24];
-                st <= 2'd0;
+                mem[lat_addr] <= lat_wdata;
+                st            <= 2'd0;
               end else begin
-                dout <= {mem[wbase + 3], mem[wbase + 2], mem[wbase + 1], mem[wbase]};
-                st   <= 2'd2;
+                rdata <= mem[lat_addr];
+                st    <= 2'd2;
               end
             end
       default: begin

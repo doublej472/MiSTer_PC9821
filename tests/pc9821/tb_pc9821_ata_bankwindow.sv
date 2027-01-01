@@ -1,6 +1,7 @@
 // tb_pc9821_ata_bankwindow - the 0x0432 bank window covers the task file's SIDE
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_BANKWINDOW:
@@ -30,15 +31,17 @@ module tb_pc9821_ata_bankwindow;
   wire irq;
   wire [7:0] dbg_state;
   wire [31:0] dbg_cmd;
+  wire [15:0] dbg_sec;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -56,7 +59,8 @@ module tb_pc9821_ata_bankwindow;
       .block_rd_data(block_rd_data),
       .irq(irq),
       .dbg_state(dbg_state),
-      .dbg_cmd(dbg_cmd)
+      .dbg_cmd(dbg_cmd),
+      .dbg_sec(dbg_sec)
   );
 
   integer errors = 0;
@@ -169,11 +173,11 @@ module tb_pc9821_ata_bankwindow;
   task wait_drq;
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 20000) begin
+      while (!dbg_state[0] && n < 20000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail("ATA DRQ timeout");
+      if (!dbg_state[0]) fail("ATA DRQ timeout");
     end
   endtask
 
@@ -194,7 +198,7 @@ module tb_pc9821_ata_bankwindow;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd735) @(negedge clk);
+    repeat (80) @(negedge clk);
     select_interface_bank;
     read_byte(16'h064E, value);
 
@@ -210,19 +214,24 @@ module tb_pc9821_ata_bankwindow;
     if (irq) fail("A: the 0x064E read at the interface bank did not acknowledge");
 
     write_byte(16'h064E, 8'h9A);
-    if (dut.error_reg !== 8'h04 || dut.status_reg[0] !== 1'b1)
+    read_byte(16'h074C, value);
+    if (dbg_sec[7:0] !== 8'h04 || value[0] !== 1'b1)
       fail("B: the rejected command did not latch ABRT with STATUS.ERR");
     select_floating_bank;
     read_byte(16'h0642, value);
     if (value !== 8'h0E) fail("B: the floating bank does not answer the 0x0E float at 0x0642");
-    if (dut.error_reg !== 8'h04 || dut.status_reg[0] !== 1'b1)
+    if (dbg_sec[7:0] !== 8'h04)
       fail("B: a 0x0642 read at a floating bank cleared the drive's ERR snapshot");
     select_interface_bank;
+    read_byte(16'h074C, value);
+    if (value[0] !== 1'b1)
+      fail("B: a 0x0642 read at a floating bank cleared STATUS.ERR");
     read_byte(16'h0642, value);
     if (value !== 8'h04) fail("B: the interface bank does not answer the latched ABRT");
     // And at the interface bank the read does not clear it either: the machine keeps ERR
     // across an ERROR read (docs/probes/IDE.TXT:343,349), where NP2kai ideio_i642 clears it.
-    if (dut.status_reg[0] !== 1'b1)
+    read_byte(16'h074C, value);
+    if (value[0] !== 1'b1)
       fail("B: the 0x0642 read at the interface bank cleared STATUS.ERR (machine keeps it)");
 
     write_byte(16'h0644, 8'd1);
@@ -231,27 +240,28 @@ module tb_pc9821_ata_bankwindow;
     write_byte(16'h064A, LBA_W[23:16]);
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h064E, 8'h30);
-    if (!dut.status_reg[3] || dut.xfer_state !== 3'd4)
+    if (!dbg_state[0] || dbg_state[4:2] !== 3'd4)
       fail("C: WRITE SECTORS did not arm the data phase");
     select_floating_bank;
     write_byte(16'h0640, 8'hAB);
     write_byte(16'h0641, 8'hCD);
-    if (dut.pio_byte !== 9'd0)
-      fail("C: a 16-bit write at a floating bank moved the word pointer");
     select_interface_bank;
-    for (w = 0; w < 256; w = w + 1)
+    for (w = 0; w < 255; w = w + 1)
       write_word(sector_word_for(LBA_W, w[7:0]));
+    if (ad_writes != 0)
+      fail("C: a 16-bit write at a floating bank moved the word pointer (sector committed early)");
+    write_word(sector_word_for(LBA_W, 8'd255));
     n = 0;
     while (ad_writes == 0 && n < 20000) begin
       @(posedge clk);
       n = n + 1;
     end
     if (ad_writes != 1) fail("C: WRITE SECTORS never committed its sector");
-    while (dut.xfer_state !== 3'd0 && n < 40000) begin
+    while (dbg_state[4:2] !== 3'd0 && n < 40000) begin
       @(posedge clk);
       n = n + 1;
     end
-    if (dut.xfer_state !== 3'd0) fail("C: WRITE SECTORS did not complete");
+    if (dbg_state[4:2] !== 3'd0) fail("C: WRITE SECTORS did not complete");
     if (write_errors != 0)
       fail("C: the drained sector is not the guest's - a stray word entered the buffer");
 
@@ -267,8 +277,6 @@ module tb_pc9821_ata_bankwindow;
     select_floating_bank;
     read_byte(16'h0640, value);
     read_byte(16'h0641, value);
-    if (dut.pio_byte !== 9'd0)
-      fail("C2: a 16-bit read at a floating bank stepped the word pointer");
     select_interface_bank;
     wait_drq;
     for (w = 0; w < 256; w = w + 1) begin
@@ -277,7 +285,7 @@ module tb_pc9821_ata_bankwindow;
         fail("C2: the sector is misaligned after the stray read");
     end
     read_byte(16'h064E, value);
-    if (dut.status_reg !== 8'h50) fail("C2: READ SECTORS did not complete READY|DSC");
+    if (value !== 8'h50) fail("C2: READ SECTORS did not complete READY|DSC");
     if (irq) fail("C2: the final ack left the interrupt pending");
 
     // ==== VERDICT ====

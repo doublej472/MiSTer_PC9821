@@ -69,11 +69,70 @@ module tb_pc9821_gdc2_scroll_fifo;
   wire         gfx_disp;
 
   // ==== DUT ====
-  wire cg_rd_hold, cg_win_byte_hold;
-  wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
+  wire        crtc_o_display_page, crtc_o_stat_blank, crtc_o_stat_vsync;
+  wire        gfx_win_off, gfx_grph_on;
+  wire [7:0]  crtc_io_dout, gdc2_io_dout;
+  reg         gdc2_mem_ack_en = 1'b0;
+  wire        gdc2_mem_valid;
 
-  pc9821_gdc_text_dut dut (.*);
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_crtc u_crtc (
+      .crt31k(1'b0), .gfx_win_on(gfx_grph_on), .boot_order_sel(3'd0),
+      .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .rst_n_vid(rst_n_vid), .pixel_ce(pixel_ce),
+      .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(crtc_io_dout),
+      .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
+      .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
+      .wk_tr_read(1'b0), .wk_tr_addr(14'd0), .o_tram_vid_q(),
+      .ank_rd_addr(), .ank_word(16'd0),
+      .jc_rd_bank(), .jc_rd_cell(), .jc_rd_word(), .jc_rd_q(32'd0),
+      .cg_ram_vid_addr(), .cg_ram_vid_q(8'd0),
+      .o_v_pitch(), .o_v_col40(), .o_v_font8(), .o_font8(),
+      .o_v_sad(), .o_v_row0_stale(), .o_wk_go(), .o_wk_k(), .o_wk_bank(),
+      .o_vline(o_vline), .o_hdot(o_hdot), .o_htotal(o_htotal), .o_htot_m1(),
+      .o_vtotal(o_vtotal), .o_vbp(o_vbp),
+      .o_frame_end(o_frame_end), .o_cfg_snap(), .o_cfg_pending(o_cfg_pending),
+      .o_display_page(crtc_o_display_page), .o_stat_blank(crtc_o_stat_blank),
+      .o_stat_vsync(crtc_o_stat_vsync),
+      .vsync_active(vsync_active), .vsync_edge(vsync_edge),
+      .vsync_irq_arm(vsync_irq_arm), .vsync_irq(vsync_irq),
+      .disp_on(disp_on), .gfx_access_page(gfx_access_page),
+      .gfx_egc_gate(gfx_egc_gate), .gfx_egc_gate_nx(),
+      .dbg_sad(dbg_sad), .dbg_pitch(dbg_pitch), .dbg_col40(dbg_col40), .dbg_disp(dbg_disp),
+      .text_opaque(text_opaque), .text_cell(text_cell), .text_colour(text_colour),
+      .pix_dot(pix_dot), .pix_h_active(pix_h_active), .pix_v_active(pix_v_active),
+      .gfx_odd_line(), .gfx_200(),
+      .gfx_mode16(gfx_mode16), .gfx_dig(gfx_dig),
+      .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx),
+      .pal_wr_chan(pal_wr_chan), .pal_wr_data(pal_wr_data),
+      .pal256_wr_en(), .pal256_wr_idx(), .pal256_wr_chan(), .pal256_wr_data(),
+      .pal256_rd_q(24'd0),
+      .gfx_pegc_256(gfx_pegc_256), .gfx_pegc_256e(), .gdc_ff2_state(gdc_ff2_state),
+      .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
+  );
+
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(100_000_000)) u_gdc2 (
+      .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
+      .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(gdc2_io_dout),
+      .vline(o_vline), .vtotal(o_vtotal), .m_vbp(o_vbp),
+      .display_page(crtc_o_display_page), .pegc_256(gfx_pegc_256),
+      .gdc_5m(gdc_ff2_state[7] && gdc_ff2_state[8]),
+      .stat_blank(crtc_o_stat_blank), .stat_vsync(crtc_o_stat_vsync),
+      .gfx_line_addr(gfx_line_addr), .gfx_walk_page(gfx_walk_page),
+      .gfx_disp(gfx_disp), .gfx_win_off(gfx_win_off), .gfx_grph_on(gfx_grph_on),
+      .egc_mem_gate(1'b0), .grcg_cg_gate(1'b0), .access_page(1'b0),
+      .mem_valid(gdc2_mem_valid), .mem_ready(gdc2_mem_valid && gdc2_mem_ack_en),
+      .mem_write(), .mem_route_egc(), .mem_route_grcg(),
+      .mem_page(), .mem_plane(), .mem_offset(), .mem_din(), .mem_be(),
+      .mem_resp(1'b0), .mem_rdata(32'd0)
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  assign io_dout = ((io_addr == 8'hA0) || (io_addr == 8'hA2)) ? gdc2_io_dout : crtc_io_dout;
 
   integer i, errors = 0;
   reg [7:0] value;
@@ -110,10 +169,10 @@ module tb_pc9821_gdc2_scroll_fifo;
     begin
       @(posedge clk_sys);
       case (offs)
-        -1:      wait (dut.u_crtc.vline == 9'd439 && dut.u_crtc.hdot == 10'd846);
-        0:       wait (dut.u_crtc.vline == 9'd439 && dut.u_crtc.hdot == 10'd847);
-        1:       wait (dut.u_crtc.vline == 9'd0   && dut.u_crtc.hdot == 10'd0);
-        default: wait (dut.u_crtc.vline == 9'd0   && dut.u_crtc.hdot == 10'd1);
+        -1:      wait (o_vline == 9'd439 && o_hdot == 10'd846);
+        0:       wait (o_vline == 9'd439 && o_hdot == 10'd847);
+        1:       wait (o_vline == 9'd0   && o_hdot == 10'd0);
+        default: wait (o_vline == 9'd0   && o_hdot == 10'd1);
       endcase
       @(negedge clk_sys);
       io_addr = 8'h60; io_din = data; io_wr = 1'b1;
@@ -124,9 +183,9 @@ module tb_pc9821_gdc2_scroll_fifo;
 
   task automatic next_frame();
     begin
-      while (dut.u_crtc.frame_end) @(negedge clk_sys);
-      while (!dut.u_crtc.frame_end) @(negedge clk_sys);
-      wait (dut.u_crtc.vline == 0);
+      while (o_frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
+      wait (o_vline == 0);
     end
   endtask
 
@@ -135,7 +194,7 @@ module tb_pc9821_gdc2_scroll_fifo;
     reg [9:0] r;
     begin
       r = (ln >= 9'd2) ? ({1'b0, ln} - 10'd2) : ({1'b0, ln} + 10'd438);
-      wait (dut.u_crtc.vline == r[8:0]);
+      wait (o_vline == r[8:0]);
       @(negedge clk_sys);
       if (gfx_line_addr !== exp) begin
         $display("FAIL: %0s: decode line %0d address %04x, expected %04x",
@@ -147,12 +206,12 @@ module tb_pc9821_gdc2_scroll_fifo;
 
   task automatic wait_parsed();
     integer n;
+    reg [7:0] st;
     begin
       n = 0;
-      @(negedge clk_sys);
-      while (((dut.u_gdc2.d_state !== 3'd0) || (dut.u_gdc2.pend_valid !== 1'b0) ||
-              (dut.u_gdc2.cf_cnt !== 5'd0) || (dut.u_gdc2.cf_pop_v !== 1'b0)) && (n < 100000)) begin
-        @(negedge clk_sys);
+      read_io(8'hA0, st);
+      while (((st[3] !== 1'b0) || (st[2] !== 1'b1)) && (n < 100000)) begin
+        read_io(8'hA0, st);
         n = n + 1;
       end
       if (n >= 100000) fail("the held draw and its queued SCROLL never drained");
@@ -184,25 +243,27 @@ module tb_pc9821_gdc2_scroll_fifo;
     write_io(8'hA2, 8'h70);
     write_io(8'hA0, 8'h28); write_io(8'hA0, 8'h00); write_io(8'hA0, 8'hF0); write_io(8'hA0, 8'h18);
     write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h10); write_io(8'hA0, 8'h00);
-    if (dut.u_gdc2.cf_cnt !== 5'd9) fail("the SCROLL block is not queued behind the draw");
+    read_io(8'hA0, value);
+    if (!gdc2_mem_valid || !value[3] || value[2])
+      fail("the SCROLL block is not queued behind the held draw");
 
     next_frame();
     next_frame();
-    if (dut.u_crtc.cfg_dirty !== 1'b0) fail("the CRTC's configuration-dirty flag was not acked (vacuous case)");
-    if (dut.u_gdc2.gdc2_scr[0] !== 8'h00) fail("the SCROLL was parsed before the draw ended (vacuous case)");
+    if (o_cfg_pending !== 1'b0) fail("the CRTC's configuration-dirty flag was not acked (vacuous case)");
+    read_io(8'hA0, value);
+    if (!value[3] || value[2]) fail("the draw/FIFO drained before ack was enabled (vacuous case)");
+    check_at_line(9'd0, 16'h0000, "before draw ends: SCROLL must not have taken effect (vacuous case)");
 
-    dut.gdc2_mem_ack_en = 1'b1;
+    gdc2_mem_ack_en = 1'b1;
     wait_parsed();
-    if (dut.u_gdc2.gdc2_scr[0] !== 8'h28 || dut.u_gdc2.gdc2_scr[3] !== 8'h18)
-      fail("the queued SCROLL block did not land in the parameter RAM");
 
     next_frame();
     next_frame();
     // 1*40 words is byte 0x50, and (400-1)<<4 is 399 lines (makegrph.c:145-148).
-    if (dut.u_gdc2.v_gstart1 !== 16'h0050) fail("partition 1 start of the deferred SCROLL did not reach the display");
-    if (dut.u_gdc2.v_glines1 !== 10'd399)  fail("partition 1 line count of the deferred SCROLL did not reach the display");
-    check_at_line(9'd0, 16'h0050, "deferred SCROLL: line 0");
-    check_at_line(9'd1, 16'h00A0, "deferred SCROLL: line 1");
+    check_at_line(9'd0,   16'h0050, "deferred SCROLL: line 0");
+    check_at_line(9'd1,   16'h00A0, "deferred SCROLL: line 1");
+    check_at_line(9'd398, 16'h7CB0, "deferred SCROLL: last line of 399-line partition 1");
+    check_at_line(9'd399, 16'h0000, "deferred SCROLL: partition 2 wraps at line 399");
 
     // ==== VERDICT ====
     if (errors == 0) begin

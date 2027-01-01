@@ -73,10 +73,19 @@ module tb_pc9821_scanout_pipeline;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire        hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
@@ -143,7 +152,7 @@ module tb_pc9821_scanout_pipeline;
       .pal_mode16(gfx_mode16), .pal_dig(gfx_dig),
       .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx), .pal_wr_chan(pal_wr_chan),
       .pal_wr_data(pal_wr_data),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),
@@ -270,19 +279,19 @@ module tb_pc9821_scanout_pipeline;
   reg        cap_seen [0:79];
   always @(posedge clk) begin
     if (armed && pixel_ce && pix_h_active && pix_v_active &&
-        (u_gdc.u_crtc.vline == 9'd0) && (u_gdc.u_crtc.hdot[2:0] == 3'd0)) begin
-      cap_r[u_gdc.u_crtc.hdot[9:3]] <= r_out;
-      cap_g[u_gdc.u_crtc.hdot[9:3]] <= g_out;
-      cap_b[u_gdc.u_crtc.hdot[9:3]] <= b_out;
-      cap_word[u_gdc.u_crtc.hdot[9:3]] <= line_data;
-      cap_seen[u_gdc.u_crtc.hdot[9:3]] <= 1'b1;
+        (o_vline == 9'd0) && (o_hdot[2:0] == 3'd0)) begin
+      cap_r[o_hdot[9:3]] <= r_out;
+      cap_g[o_hdot[9:3]] <= g_out;
+      cap_b[o_hdot[9:3]] <= b_out;
+      cap_word[o_hdot[9:3]] <= line_data;
+      cap_seen[o_hdot[9:3]] <= 1'b1;
     end
   end
 
   task automatic next_frame;
     begin
-      while (u_gdc.u_crtc.frame_end) @(negedge clk);
-      while (!u_gdc.u_crtc.frame_end) @(negedge clk);
+      while (o_frame_end) @(negedge clk);
+      while (!o_frame_end) @(negedge clk);
     end
   endtask
 
@@ -293,7 +302,7 @@ module tb_pc9821_scanout_pipeline;
       next_frame();
       next_frame();
       armed = 1'b1;
-      wait (u_gdc.u_crtc.vline == 9'd1);
+      wait (o_vline == 9'd1);
       armed = 1'b0;
       repeat (2) @(posedge clk);
     end
@@ -302,8 +311,8 @@ module tb_pc9821_scanout_pipeline;
   task automatic sample_rgb(input [8:0] L, input [9:0] D,
                             output [7:0] cr, output [7:0] cg, output [7:0] cb);
     begin
-      wait (u_gdc.u_crtc.vline == L);
-      wait (u_gdc.u_crtc.hdot == D);
+      wait (o_vline == L);
+      wait (o_hdot == D);
       @(negedge clk);
       cr = r_out; cg = g_out; cb = b_out;
     end
@@ -311,8 +320,8 @@ module tb_pc9821_scanout_pipeline;
 
   task automatic sample_linecol0(input [8:0] L, output [31:0] v);
     begin
-      wait (u_gdc.u_crtc.vline == L);
-      wait (u_gdc.u_crtc.hdot == 10'd0);
+      wait (o_vline == L);
+      wait (o_hdot == 10'd0);
       @(negedge clk);
       v = line_data;
     end
@@ -349,12 +358,17 @@ module tb_pc9821_scanout_pipeline;
     repeat (12) @(posedge clk);
     next_frame();
     next_frame();
+    // Power-on analogue table is verified directly through the scanned-out RGB pins for all 16 entries below,
+    // and through the public 0xA8/AA/AC/AE palette readback ports here.
     bad = 0;
     for (i = 0; i < 16; i = i + 1) begin
-      got12 = {u_mixer.u_palette.lane_r[i[3:0]], u_mixer.u_palette.lane_g[i[3:0]], u_mixer.u_palette.lane_b[i[3:0]]};
+      write_io(8'hA8, i[7:0]);
+      @(negedge clk); io_addr = 8'hAC; #1; got12[11:8] = io_dout[3:0];
+      @(negedge clk); io_addr = 8'hAA; #1; got12[7:4]  = io_dout[3:0];
+      @(negedge clk); io_addr = 8'hAE; #1; got12[3:0]  = io_dout[3:0];
       want12 = itf_entry(i[3:0]);
       if (got12 !== want12) begin
-        $display("FAIL power-on analogue entry %0d: core {R,G,B}=%03x, ITF ROM (itf.rom 0x042F, entry 2 red / entry 4 green) = %03x",
+        $display("FAIL power-on analogue readback entry %0d: core {R,G,B}=%03x, ITF ROM (itf.rom 0x042F, entry 2 red / entry 4 green) = %03x",
                  i, got12, want12);
         errors = errors + 1;
         bad = bad + 1;

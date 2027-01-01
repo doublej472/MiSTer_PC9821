@@ -129,7 +129,7 @@ module tb_pc9821_egc_regs;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) io (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) io (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
 
@@ -144,6 +144,7 @@ module tb_pc9821_egc_regs;
   wire [31:0] gv_dout;
   wire [127:0] gv_line_dout;
   wire gv_ready, gv_resp_valid, gv_line_resp_valid;
+  wire gv_eg_owned;
 
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(100_000_000)) gv (
       .clk(clk), .reset(reset),
@@ -160,7 +161,8 @@ module tb_pc9821_egc_regs;
       .egc_sft(egc_sft), .egc_leng(egc_leng), .egc_shift_we(egc_shift_we),
       .scan_enable(1'b0), .scan_line_tick(1'b0), .scan_page(1'b0),
       .scan_line_base(15'd0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
-      .line_data(), .line_sel(), .line_ready());
+      .line_data(), .line_sel(), .line_ready(),
+      .dbg_eg_owned(gv_eg_owned));
 
   // ==== STIMULUS ====
 
@@ -187,7 +189,7 @@ module tb_pc9821_egc_regs;
       #1; data = cpu_dout[{lane, 3'b000} +: 8];
       @(negedge clk);
       cpu_valid = 0; cpu_be = 0;
-      while (io.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -203,7 +205,7 @@ module tb_pc9821_egc_regs;
       while (!cpu_ready) @(negedge clk);
       @(negedge clk);
       cpu_valid = 0; cpu_write = 0; cpu_be = 0;
-      while (io.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -218,7 +220,7 @@ module tb_pc9821_egc_regs;
       while (!cpu_ready) @(negedge clk);
       @(negedge clk);
       cpu_valid = 0; cpu_write = 0; cpu_be = 0;
-      while (io.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -559,7 +561,7 @@ module tb_pc9821_egc_regs;
 
       gv_store(2'd0, 15'h0900, 32'hFFFF_FFFF, 4'hF);
       io_write_word(16'h04A6, 16'h0002);
-      while (gv.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(posedge clk);
+      while (gv_eg_owned) @(posedge clk);
       repeat (4) @(posedge clk);
       egc_gate = 1'b0;
       @(negedge clk);
@@ -574,7 +576,7 @@ module tb_pc9821_egc_regs;
       egc_gate = 1'b1;
       grcg_port(8'h7C, 8'h80);
       gv_store(2'd0, 15'h0A00, 32'hFFFF_FFFF, 4'hF);
-      while (gv.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(posedge clk);
+      while (gv_eg_owned) @(posedge clk);
       repeat (4) @(posedge clk);
       egc_gate = 1'b0;
       grcg_port(8'h7C, 8'h00);
@@ -1138,6 +1140,97 @@ module tb_pc9821_egc_regs;
           $display("FAIL LENGB plane %0d 0x0F00-0x0F13 = %040x, Xe10 %040x", gp, line, want);
           errors = errors + 1;
         end
+      end
+    end
+
+    // ==== L. MID-WORD egc_gate DROP BETWEEN 0x4AE AND 0x4AF (FAIL-FIRST) ====
+    // NP2kai io/egc.c gates every port write on egc_gate; Xe10 arms on 0x4AE only.
+    // Dropping egc_gate between the 0x4AE and 0x4AF lanes of a 16-bit write must:
+    //  1) commit the 0x4AE low byte and fire exactly one arm pulse (no R7 $fatal on access_done),
+    //  2) ignore the gated 0x4AF high byte, and
+    //  3) NOT leak a stale arm_wait_q to a subsequent standalone 0x4AF byte write.
+    begin : mid_word_gate_drop
+      integer wait_g;
+      egc_gate = 1'b1;
+      @(negedge clk);
+      io_write_word(16'h04AE, 16'h1122);
+      if (egc_leng !== 16'h1122) begin
+        $display("FAIL section L setup: egc_leng=%04x want 1122", egc_leng);
+        errors = errors + 1;
+      end
+      egc_shift_pulses = 0;
+
+      // Start 16-bit write to 0x04AE with 0xAA55; drop egc_gate as soon as low byte 0x55 commits.
+      @(negedge clk);
+      cpu_addr  = 32'h0000_04AC;
+      cpu_be    = 4'b1100;
+      cpu_din   = 32'hAA55_0000;
+      cpu_write = 1'b1;
+      cpu_valid = 1'b1;
+      wait_g = 0;
+      while ((egc_leng[7:0] !== 8'h55) && !cpu_ready && wait_g < 200) begin
+        @(negedge clk);
+        wait_g = wait_g + 1;
+      end
+      if (egc_leng[7:0] !== 8'h55) begin
+        $display("FAIL section L: 0x4AE low lane did not commit before cpu_ready (leng=%04x)", egc_leng);
+        errors = errors + 1;
+      end
+      egc_gate = 1'b0; // drop gate BEFORE the 0x4AF lane commits!
+      while (!cpu_ready) @(negedge clk);
+      @(negedge clk);
+      cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0000;
+      repeat (2) @(posedge clk);
+
+      if (egc_leng !== 16'h1155) begin
+        $display("FAIL section L: gated 0x4AF lane modified high byte: leng=%04x want 1155", egc_leng);
+        errors = errors + 1;
+      end
+      if (egc_shift_pulses != 1) begin
+        $display("FAIL section L: expected 1 shift_we pulse for committed 0x4AE, got %0d", egc_shift_pulses);
+        errors = errors + 1;
+      end
+
+      // Subsequent standalone byte write to 0x4AF with egc_gate=1 must NOT spuriously re-arm!
+      egc_gate = 1'b1;
+      @(negedge clk);
+      io_write_byte(16'h04AF, 8'h77);
+      if (egc_leng !== 16'h7755) begin
+        $display("FAIL section L: standalone 0x4AF byte write failed: leng=%04x want 7755", egc_leng);
+        errors = errors + 1;
+      end
+      if (egc_shift_pulses != 1) begin
+        $display("FAIL section L: stale arm_wait_q leaked to standalone 0x4AF (pulses=%0d, want 1)",
+                 egc_shift_pulses);
+        errors = errors + 1;
+      end
+
+      // Reset while arm_wait_q is pending between 0x4AE and 0x4AF must clear arm_wait_q cleanly.
+      egc_shift_pulses = 0;
+      @(negedge clk);
+      cpu_addr  = 32'h0000_04AC;
+      cpu_be    = 4'b1100;
+      cpu_din   = 32'hBB99_0000;
+      cpu_write = 1'b1;
+      cpu_valid = 1'b1;
+      wait_g = 0;
+      while ((egc_leng[7:0] !== 8'h99) && !cpu_ready && wait_g < 200) begin
+        @(negedge clk);
+        wait_g = wait_g + 1;
+      end
+      reset = 1'b1;
+      @(posedge clk);
+      @(negedge clk);
+      cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0000;
+      repeat (2) @(posedge clk);
+      @(negedge clk);
+      reset = 1'b0;
+      repeat (2) @(posedge clk);
+      egc_shift_pulses = 0;
+      io_write_byte(16'h04AF, 8'h88);
+      if (egc_shift_pulses != 0) begin
+        $display("FAIL section L: reset did not clear arm_wait_q (pulses=%0d, want 0)", egc_shift_pulses);
+        errors = errors + 1;
       end
     end
 

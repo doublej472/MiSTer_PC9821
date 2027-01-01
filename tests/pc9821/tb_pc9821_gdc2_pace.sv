@@ -39,16 +39,17 @@ module gdc2_pace_rig #(
   wire [31:0] mem_din;
   wire [3:0]  mem_be;
   reg         mem_ready = 0, mem_resp = 0;
+  integer mem_writes = 0;
   always @(posedge clk_sys) begin
     mem_ready <= mem_valid && !mem_ready;
     mem_resp  <= mem_ready && !mem_write;
+    if (mem_valid && mem_ready && mem_write) mem_writes <= mem_writes + 1;
   end
 
   // ==== DUT ====
   pc9821_gdc2 #(.SYS_CLOCK_HZ(SYS_HZ), .WRITE_PACE_NS(PACE_NS), .FIG_PACE_NS(PACE_NS)) dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
-      .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),
       .vline(10'd0), .vtotal(10'd0), .m_vbp(6'd25), .display_page(1'b0),
       .pegc_256(1'b0), .gdc_5m(1'b0), .stat_blank(1'b0), .stat_vsync(1'b0),
       /* verilator lint_off PINCONNECTEMPTY */
@@ -73,7 +74,7 @@ module gdc2_pace_rig #(
   endtask
 
   function automatic [7:0] status;
-    status = dut.io_dout;
+    status = io_dout;
   endfunction
 
   task automatic io_w(input [7:0] a, input [7:0] b);
@@ -197,7 +198,24 @@ module gdc2_pace_rig #(
       while (status()[3] || !status()[2]) @(negedge clk_sys);
       repeat (16) @(negedge clk_sys);
       check(!status()[1] && status()[2], "the FIFO drains after the draw (FULL clear, EMPTY set)");
-      check(dut.gdc2_zoom == 4'd7, "the queued ZOOMs replay in order (the last one's 7 lands)");
+      // Verify the last queued ZOOM (7) landed by drawing a 1x1 GCHRD: (zoom+1)^2 = 64 dots.
+      begin : zoom_chk
+        integer w0, w1, g;
+        w0 = mem_writes;
+        io_w(8'hA2, 8'h23);
+        io_w(8'hA2, 8'h78);
+        repeat (8) io_w(8'hA0, 8'hFF);
+        io_w(8'hA2, 8'h49); io_w(8'hA0, 8'h00); io_w(8'hA0, 8'h40); io_w(8'hA0, 8'h00);
+        io_w(8'hA2, 8'h4C); io_w(8'hA0, 8'h10); io_w(8'hA0, 8'h00); io_w(8'hA0, 8'h00);
+        io_w(8'hA0, 8'h01); io_w(8'hA0, 8'h00); io_w(8'hA0, 8'h01); io_w(8'hA0, 8'h00);
+        io_w(8'hA0, 8'hFF); io_w(8'hA0, 8'h3F); io_w(8'hA0, 8'hFF); io_w(8'hA0, 8'h3F);
+        io_w(8'hA2, 8'h68);
+        g = 0; while (!status()[3] && g < 1000) begin @(negedge clk_sys); g = g + 1; end
+        while (status()[3] || !status()[2]) @(negedge clk_sys);
+        repeat (8) @(negedge clk_sys);
+        w1 = mem_writes;
+        check((w1 - w0) == 64, "the queued ZOOMs replay in order (the last one's 7 lands -> 8x8 dots)");
+      end
     end
 
     done = 1;

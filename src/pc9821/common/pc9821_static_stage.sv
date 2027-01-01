@@ -1,7 +1,18 @@
+`timescale 1ns / 1ps
 `default_nettype none
 
-// DEPTH free-running registers on an input that is static at its consumer. In simulation, d must have held for the
-// DEPTH cycles before each chk_en strobe.
+// DEPTH free-running registers on an input that is static at its consumer.
+//
+// Port-group contract:
+//   1. Clock / reset: single clock `clk`; resetless — all `DEPTH` internal pipeline registers power
+//      up to `0`.
+//   2. Handshake: free-running pipeline (`d -> q`) with no backpressure. Active-high `chk_en` is a
+//      simulation-only consumption strobe: `d` must hold steady for `DEPTH` cycles before AND
+//      including the active-high `chk_en` cycle (and at least `DEPTH` cycles after power-up).
+//   3. Latency / mode asymmetry: fixed `DEPTH`-cycle pipeline latency from `d` to `q`; `chk_en` has
+//      zero synthesis effect.
+//   4. Packing / valid ranges: `W >= 1` and `DEPTH >= 1` (enforced by elaboration guard); `d`/`q`
+//      are opaque `W`-bit vectors.
 module pc9821_static_stage #(
     parameter integer W     = 1,
     parameter integer DEPTH = 1
@@ -13,6 +24,12 @@ module pc9821_static_stage #(
     input  wire         chk_en
   /* verilator lint_on UNUSEDSIGNAL */
 );
+
+  generate
+    if ((W < 1) || (DEPTH < 1)) begin : g_bad_params
+      pc9821_static_stage_requires_w_and_depth_ge_1 bad_params ();
+    end
+  endgenerate
 
   wire [W-1:0] tap [0:DEPTH];
   assign tap[0] = d;

@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // The IRQ line is level-until-ack exactly as NP2kai's ideio.c holds it: setintr raises and only ideio_i64e's pic_resetirq on a 0x064E status read lowers, so a deferred ISR's 0x0433 source-identification read must still see bank 0's pending bit (0x01, the Xe10's 0x0433, docs/probes/KIT1-XE10-IDE1.TXT IRQ433 row) after a sector's last word parks the FSM in the read-ahead wait arm - dropping the level there loses the interrupt source and deadlocks READ MULTIPLE at the next block boundary. Pinned for the READ MULTIPLE (M=2) wait arm, the WRITE SECTORS per-sector commit, and command issue (NP2kai's command dispatch never lowers it): the level must never fall between a raise and its 0x064E ack.
@@ -31,13 +32,14 @@ module tb_pc9821_ata_irq_hold;
   wire [31:0] dbg_cmd;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -176,22 +178,22 @@ module tb_pc9821_ata_irq_hold;
   task wait_drq;
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 200000) begin
+      while (!dbg_state[0] && n < 200000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail("ATA DRQ timeout");
+      if (!dbg_state[0]) fail("ATA DRQ timeout");
     end
   endtask
 
   task wait_complete;
     begin
       n = 0;
-      while (dut.status_reg[7] && n < 200000) begin
+      while (dbg_state[1] && n < 200000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (dut.status_reg[7]) fail("ATA BSY timeout");
+      if (dbg_state[1]) fail("ATA BSY timeout");
     end
   endtask
 
@@ -211,7 +213,7 @@ module tb_pc9821_ata_irq_hold;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd735) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     // Idle 0x0433 reads 00: docs/probes/KIT1-XE10-IDE1.TXT:18 pre433.
@@ -264,7 +266,8 @@ module tb_pc9821_ata_irq_hold;
     if (irq) fail("A: a mid-block sector raised an interrupt (READ MULTIPLE is one per block)");
     drain_sector(LBA_BASE + 32'd3);
     if (fell_before_ack) fail("A: irq fell between a raise and its 0x064E ack");
-    if (dut.status_reg !== 8'h50 || dut.xfer_state !== 3'd0)
+    read_byte(16'h074C, value);
+    if (value !== 8'h50 || dbg_state[4:2] !== 3'd0)
       fail("A: READ MULTIPLE did not complete READY in X_IDLE");
     if (ad_reqs != 4) fail("A: expected one fetch per sector");
 
@@ -291,7 +294,8 @@ module tb_pc9821_ata_irq_hold;
     if (fell_before_ack) fail("B: irq fell between the write raise and its 0x064E ack");
     if (irq) fail("B: the 0x064E status read did not acknowledge the write interrupt");
     wait_complete;
-    if (dut.status_reg !== 8'h50) fail("B: WRITE SECTORS did not complete READY|DSC");
+    read_byte(16'h074C, value);
+    if (value !== 8'h50) fail("B: WRITE SECTORS did not complete READY|DSC");
     if (ad_writes != 2) fail("B: the adapter did not drain both write sectors");
     if (write_errors != 0) fail("B: write drain pattern mismatch");
     read_byte(16'h064E, value);
@@ -318,7 +322,7 @@ module tb_pc9821_ata_irq_hold;
     wait_drq;
     drain_sector(32'h70);
     read_byte(16'h064E, value);
-    if (dut.status_reg !== 8'h50) fail("C: the trailing READ SECTORS did not complete");
+    if (value !== 8'h50) fail("C: the trailing READ SECTORS did not complete");
     if (irq) fail("C: the trailing ack left the level pending");
 
     // ==== VERDICT ====

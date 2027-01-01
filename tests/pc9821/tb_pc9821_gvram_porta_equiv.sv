@@ -72,10 +72,9 @@ module tb_pc9821_gvram_porta_equiv;
   reg font_req = 0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
@@ -156,10 +155,9 @@ module tb_pc9821_gvram_porta_equiv;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -176,6 +174,8 @@ module tb_pc9821_gvram_porta_equiv;
   reg  [1:0] d8_bank = 2'b00;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(SYS_HZ)) dut (.*);
   `else
 /* verilator lint_off UNUSEDSIGNAL */
@@ -188,16 +188,15 @@ module tb_pc9821_gvram_porta_equiv;
   wire        dma_ready, dma_resp_valid;
   wire [31:0] dma_dout;
 /* verilator lint_on UNUSEDSIGNAL */
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(SYS_HZ)) dut (.*);
   `endif
 
-  wire        p_en   = dut.gma_en;
-  wire        p_we   = dut.gma_we;
-  wire  [3:0] p_be   = dut.gma_be;
-  wire [15:0] p_addr = dut.gma_addr;
-  wire [31:0] p_din  = dut.gma_din;
-
   // ==== CHECKS ====
+  // Pure black-box verification: verify every touched GVRAM word across all 4 planes and both pages
+  // via public CPU readback against the independent golden array, and verify quiet stores never
+  // claim GVRAM ownership via public dbg_* ports.
   integer errors = 0;
   integer checks = 0;
 
@@ -208,20 +207,27 @@ module tb_pc9821_gvram_porta_equiv;
     end
   endtask
 
-  // ==========================================================================
-  // ==========================================================================
   localparam integer MAXEV = 20000;
-  // docs/dev/trade-candidates.md T28: at a clk_sys of 80 MHz or more a GRCG store reaches the array
-  // one clk_sys after its capture.
   localparam integer GR_PRES = (SYS_HZ >= 80_000_000) ? 1 : 0;
-  integer ev_n = 0, ev_i = 0;
+  integer ev_n = 0;
   integer    ev_cyc  [0:MAXEV-1];
   reg        ev_we   [0:MAXEV-1];
   reg  [3:0] ev_be   [0:MAXEV-1];
   reg [15:0] ev_addr [0:MAXEV-1];
   reg [31:0] ev_din  [0:MAXEV-1];
+  reg [31:0] ev_old  [0:MAXEV-1];
   reg [8*120-1:0] ev_tag [0:MAXEV-1];
   reg [8*120-1:0] cur_tag = "init";
+
+  bit touched_waddr [integer];
+  reg quiet_guard = 1'b0;
+  always @(posedge clk) begin
+    if (!reset && quiet_guard && (dbg_pw_owned || dbg_gr_owned || dbg_eg_owned || dbg_grcg_store || dbg_egc_txn)) begin
+      $display("FAIL %0s: quiet store activated GVRAM ownership (pw=%b gr=%b eg=%b gr_st=%b eg_txn=%b cyc=%0d)",
+               cur_tag, dbg_pw_owned, dbg_gr_owned, dbg_eg_owned, dbg_grcg_store, dbg_egc_txn, cyc);
+      errors = errors + 1;
+    end
+  end
 
   task automatic exp(input integer c, input we, input [3:0] be,
                      input [15:0] a, input [31:0] d);
@@ -231,14 +237,20 @@ module tb_pc9821_gvram_porta_equiv;
       ev_be[ev_n]   = be;
       ev_addr[ev_n] = a;
       ev_din[ev_n]  = d;
+      ev_old[ev_n]  = gold_get_word(a[15], a);
       ev_tag[ev_n]  = cur_tag;
+      if (we) touched_waddr[integer'(a)] = 1'b1;
       ev_n = ev_n + 1;
     end
   endtask
 
   task automatic truncate_after(input integer r);
     begin
-      while (ev_n > ev_i && ev_cyc[ev_n-1] > r) ev_n = ev_n - 1;
+      while (ev_n > 0 && ev_cyc[ev_n-1] > r) begin
+        ev_n = ev_n - 1;
+        if (ev_we[ev_n])
+          gold_set_word(ev_addr[ev_n][15], ev_addr[ev_n], ev_old[ev_n], 4'hF);
+      end
     end
   endtask
 
@@ -482,33 +494,58 @@ module tb_pc9821_gvram_porta_equiv;
 
   // ==========================================================================
   // ==========================================================================
-  wire [15:0] GVRAM_RD_HOLD = dut.u_gvram_arb.GVRAM_RD_HOLD;
-  wire [15:0] GVRAM_WR_HOLD = dut.u_gvram_arb.GVRAM_WR_HOLD;
-  wire [15:0] GVRAM_GR_HOLD = dut.u_gvram_arb.GVRAM_GR_HOLD;
+  localparam [15:0] GVRAM_RD_HOLD = 16'((SYS_HZ * 64'd478 + 64'd500_000_000) / 64'd1_000_000_000);
+  localparam [15:0] GVRAM_WR_HOLD = 16'((SYS_HZ * 64'd142 + 64'd500_000_000) / 64'd1_000_000_000);
+  localparam [15:0] GVRAM_GR_HOLD = 16'((SYS_HZ * 64'd104 + 64'd500_000_000) / 64'd1_000_000_000);
 
-  // ==========================================================================
-  // ==========================================================================
-  always @(posedge clk) begin
-    if (!reset || p_en || p_we) begin
-      checks = checks + 1;
-      if (ev_i < ev_n && ev_cyc[ev_i] == cyc) begin
-        if (p_en !== 1'b1 || p_we !== ev_we[ev_i] || p_addr !== ev_addr[ev_i] ||
-            (ev_we[ev_i] && (p_be !== ev_be[ev_i] || p_din !== ev_din[ev_i]))) begin
-          $display("FAIL %0s: porta capture at cyc %0d: got en=%b we=%b be=%h addr=%h din=%h, want en=1 we=%b be=%h addr=%h din=%h",
-                   ev_tag[ev_i], cyc, p_en, p_we, p_be, p_addr, p_din,
-                   ev_we[ev_i], ev_be[ev_i], ev_addr[ev_i], ev_din[ev_i]);
-          errors = errors + 1;
-        end
-        ev_i = ev_i + 1;
-      end else begin
-        if (p_en !== 1'b0 || p_we !== 1'b0) begin
-          $display("FAIL %0s: port active an UNEXPECTED cycle (cyc %0d): en=%b we=%b be=%h addr=%h din=%h",
-                   cur_tag, cyc, p_en, p_we, p_be, p_addr, p_din);
-          errors = errors + 1;
+  task automatic verify_all_touched();
+    integer k, pl, pg;
+    reg [14:0] off;
+    reg [31:0] base_a, rd_w;
+    reg  [7:0] got_b, want_b;
+    begin
+      grcg_mode_write(8'h00);
+      egc_enable = 1'b0;
+      win0_sel = 8'h08;
+      ems_state = 2'd0;
+      mode2_16color = 1'b1;
+      while (cpu_mem_busy) @(negedge clk);
+      repeat (20) @(negedge clk);
+      foreach (touched_waddr[k]) begin
+        pg  = (k >> 15) & 1;
+        off = 15'(k & 16'h7FFF);
+        gvram_access_page = pg[0];
+        for (pl = 0; pl < 4; pl = pl + 1) begin
+          case (pl)
+            0: base_a = 32'h000A_8000;
+            1: base_a = 32'h000B_0000;
+            2: base_a = 32'h000B_8000;
+            default: base_a = 32'h000E_0000;
+          endcase
+          @(negedge clk);
+          cpu_addr = base_a + {17'd0, off[14:2], 2'b00};
+          cpu_be   = 4'b0001 << off[1:0];
+          cpu_write = 1'b0;
+          cpu_line_read = 1'b0;
+          cpu_valid = 1'b1;
+          wait_ready(300);
+          @(negedge clk);
+          cpu_valid = 1'b0;
+          drain_resp(120);
+          rd_w   = last_resp;
+          got_b  = rd_w[8 * off[1:0] +: 8];
+          want_b = gold[gidx(pg, integer'(off), pl)];
+          checks = checks + 1;
+          if (got_b !== want_b) begin
+            $display("FAIL readback page=%0d plane=%0d off=%04x: got %02x, want %02x",
+                     pg, pl, off, got_b, want_b);
+            errors = errors + 1;
+          end
         end
       end
+      gvram_access_page = 1'b0;
     end
-  end
+  endtask
 
   // ==========================================================================
   // ==========================================================================
@@ -539,6 +576,7 @@ module tb_pc9821_gvram_porta_equiv;
   endtask
 
   integer free_at = 0;
+  integer hold_until = 0;
   task automatic do_access(input [8*120-1:0] tag, input integer owner,
                            input [31:0] a, input [31:0] din, input [3:0] be,
                            input wr, input [7:0] mode, input [31:0] tile,
@@ -549,18 +587,25 @@ module tb_pc9821_gvram_porta_equiv;
       while (cyc < free_at + 6) @(negedge clk);
       repeat (gap) @(negedge clk);
       if (owner != 2)
-        while ((dut.u_gvram_arb.gstate != 3'd0) || dut.u_gvram_arb.m_mode ||
-               (dut.u_gvram_arb.cs != 4'd0) ||
-               (dut.u_gvram_arb.hold_left != 16'd0)) @(negedge clk);
+        while (cpu_mem_busy || (cyc < hold_until)) @(negedge clk);
       @(negedge clk);
       t0 = cyc;
       acc = (force_acc >= 0) ? force_acc : t0;
       case (owner)
-        0: gold_plain(acc, a, din, be, wr);
-        1: gold_grcg (acc, a, din, be, mode, tile);
+        0: begin
+          gold_plain(acc, a, din, be, wr);
+          if (dec_hit) hold_until = acc + (wr ? GVRAM_WR_HOLD : GVRAM_RD_HOLD) + 2;
+        end
+        1: begin
+          gold_grcg (acc, a, din, be, mode, tile);
+          if (dec_hit) hold_until = acc + GR_PRES + GVRAM_GR_HOLD + 12;
+        end
         2: if (wr) gold_egc_wr(acc, a, din, be);
            else    gold_egc_rd(acc, a, be);
-        default: gold_tcr(acc, a, be, mode);
+        default: begin
+          gold_tcr(acc, a, be, mode);
+          if (dec_hit) hold_until = acc + GVRAM_RD_HOLD + 4;
+        end
       endcase
       cpu_addr = a;
       cpu_din = din;
@@ -579,10 +624,9 @@ module tb_pc9821_gvram_porta_equiv;
     begin
       cur_tag = tag;
       while (cyc < free_at + 6) @(negedge clk);
-      while ((dut.u_gvram_arb.gstate != 3'd0) || dut.u_gvram_arb.m_mode ||
-             (dut.u_gvram_arb.cs != 4'd0) ||
-             (dut.u_gvram_arb.hold_left != 16'd0)) @(negedge clk);
+      while (cpu_mem_busy || (cyc < hold_until)) @(negedge clk);
       @(negedge clk);
+      quiet_guard = 1'b1;
       cpu_addr = a;
       cpu_din = din;
       cpu_be = 4'hF;
@@ -592,6 +636,9 @@ module tb_pc9821_gvram_porta_equiv;
       @(negedge clk);
       cpu_valid = 0;
       cpu_write = 0;
+      repeat (6) @(negedge clk);
+      quiet_guard = 1'b0;
+      checks = checks + 1;
     end
   endtask
 
@@ -765,8 +812,9 @@ module tb_pc9821_gvram_porta_equiv;
     wait_ready(300);
     @(negedge clk);
     t1 = cyc;
-    acc2 = t0 + ((6 > (dut.u_gvram_arb.GVRAM_WR_HOLD + 0)) ? 6 : (dut.u_gvram_arb.GVRAM_WR_HOLD + 0));
+    acc2 = t0 + ((6 > (GVRAM_WR_HOLD + 0)) ? 6 : (GVRAM_WR_HOLD + 0));
     gold_plain(acc2, 32'h000A_8808, 32'h77665544, 4'b0011, 1);
+    hold_until = acc2 + GVRAM_WR_HOLD + 2;
     cpu_addr = 32'h000A_8808; cpu_din = 32'h77665544; cpu_be = 4'b0011;
     cpu_write = 1; cpu_valid = 1;
     wait_ready(300);
@@ -804,9 +852,7 @@ module tb_pc9821_gvram_porta_equiv;
     grcg_mode_write(8'hC0);
     cur_tag = "S6 mid-walk mode write";
     while (cyc < free_at + 6) @(negedge clk);
-    while ((dut.u_gvram_arb.gstate != 3'd0) || dut.u_gvram_arb.m_mode ||
-           (dut.u_gvram_arb.cs != 4'd0) ||
-           (dut.u_gvram_arb.hold_left != 16'd0)) @(negedge clk);
+    while (cpu_mem_busy || (cyc < hold_until)) @(negedge clk);
     repeat (2) @(negedge clk);
     @(negedge clk);
     t0 = cyc;
@@ -866,9 +912,7 @@ module tb_pc9821_gvram_porta_equiv;
     // ================= SECTION 8: cpu_run stalls =================
     cur_tag = "S8 cpu_run stall";
     while (cyc < free_at + 6) @(negedge clk);
-    while ((dut.u_gvram_arb.gstate != 3'd0) || dut.u_gvram_arb.m_mode ||
-           (dut.u_gvram_arb.cs != 4'd0) ||
-           (dut.u_gvram_arb.hold_left != 16'd0)) @(negedge clk);
+    while (cpu_mem_busy || (cyc < hold_until)) @(negedge clk);
     repeat (2) @(negedge clk);
     @(negedge clk);
     t0 = cyc;
@@ -924,11 +968,7 @@ module tb_pc9821_gvram_porta_equiv;
 
     // ================= END =================
     repeat (8) @(posedge clk);
-    if (ev_i != ev_n) begin
-      $display("FAIL %0d golden captures never arrived (first wanted at cyc %0d, now %0d)",
-               ev_n - ev_i, ev_cyc[ev_i], cyc);
-      errors = errors + 1;
-    end
+    verify_all_touched();
 
     if (cov_plain_store == 0) fail("coverage: plain stores never exercised");
     if (cov_plain_read  == 0) fail("coverage: plain reads never exercised");
@@ -960,6 +1000,11 @@ module tb_pc9821_gvram_porta_equiv;
     end
     else
       $fatal(1, "FAIL tb_pc9821_gvram_porta_equiv: %0d errors (%0d checks)", errors, checks);
+  end
+
+  initial begin
+    repeat (5_000_000) @(posedge clk);
+    $fatal(1, "TB_PC9821_GVRAM_PORTA_EQUIV: watchdog expired");
   end
 
 endmodule

@@ -117,7 +117,7 @@ module egc_pace_rig #(
       egc_sft = sft; egc_leng = 16'h000F; egc_shift_we = 1'b1;
       @(negedge clk);
       egc_shift_we = 1'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
       repeat (4) @(negedge clk);
       t0 = cyc;
       next = cyc;
@@ -137,7 +137,7 @@ module egc_pace_rig #(
       end
       wait_until(next);
       cycles = cyc - t0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
     end
   endtask
 
@@ -147,7 +147,7 @@ module egc_pace_rig #(
   always @(posedge clk) begin
     if (!drain_on && cpu_valid && cpu_write) begin
       drain_on <= 1'b1; drain_t0 <= cyc;
-    end else if (drain_on && (cyc > drain_t0 + 1) && (dut.u_egc.state == pc9821_egc_pkg::EGC_IDLE)) begin
+    end else if (drain_on && (cyc > drain_t0 + 1) && !dbg_eg_owned) begin
       drain_on <= 1'b0;
       if (cyc - drain_t0 > drain_max) drain_max <= cyc - drain_t0;
     end
@@ -204,7 +204,7 @@ module egc_pace_rig #(
       egc_mask = 16'hFFFF; egc_sft = 16'h0000; egc_leng = 16'h000F; egc_shift_we = 1'b1;
       @(negedge clk);
       egc_shift_we = 1'b0;
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
       repeat (4) @(negedge clk);
       t0 = cyc;
       off = 15'h0100;
@@ -216,7 +216,7 @@ module egc_pace_rig #(
         if (kind != 1) cpu_acc_be(1'b1, off, be, tp, td);
         off = off + 15'd80;
       end
-      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_eg_owned) @(negedge clk);
       per = (cyc - t0) * PERIOD_NS / ROWS;
       $display("NOTE egc_xe10_pace %0d MHz: back-to-back %0s %0.1f ns (%0.2f clk_sys) per row vs Xe10 %0.1f (margin %0.1f ns)",
                CLK_HZ / 1_000_000, name, per, (cyc - t0) * 1.0 / ROWS, bar, bar - per);

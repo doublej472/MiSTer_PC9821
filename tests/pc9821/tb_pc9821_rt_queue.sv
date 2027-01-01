@@ -65,10 +65,9 @@ module tb_pc9821_rt_queue;
   reg font_req = 0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
@@ -149,10 +148,9 @@ module tb_pc9821_rt_queue;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -172,6 +170,8 @@ module tb_pc9821_rt_queue;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
 
@@ -184,11 +184,17 @@ module tb_pc9821_rt_queue;
   end
 
   // ==== ROUTE-OWNERSHIP MONITORS ====
+  integer    acc_n = 0;
+  reg [7:0]  acc_burst [0:15];
   always @(posedge clk) begin
     if (!reset) begin
-      if (dut.map_ready && dut.loader_owns) begin
-        $display("FAIL route-ownership: the mapper was accepted while the loader owned the backend");
+      if (!rom_ready && cpu_ready && cpu_valid) begin
+        $display("FAIL route-ownership: CPU request accepted while loader owned the backend");
         errors = errors + 1;
+      end
+      if (mem_valid && mem_ready && !mem_write && rom_ready) begin
+        if (acc_n < 16) acc_burst[acc_n] = mem_burstcount;
+        acc_n = acc_n + 1;
       end
     end
   end
@@ -347,11 +353,11 @@ module tb_pc9821_rt_queue;
     issue_read(32'h0002_0000, 8'd2, 20, 1, acc);
     issue_read(32'h0002_0010, 8'd3, 20, 1, acc);
     issue_read(32'h0002_0020, 8'd1, 20, 1, acc);
-    if (exp_n != 3) failq("flood phase accepted the wrong number of reads");
-    if ((dut.rt_beats[0] !== 8'd2) || (dut.rt_beats[1] !== 8'd3) || (dut.rt_beats[2] !== 8'd1))
-      failq("rt_beats does not hold the accepted mem_burstcount sequence");
-    if ((dut.rt_wr - dut.rt_rd) !== 3'd3)
-      failq("the queue does not hold exactly 3 outstanding after 3 accepts");
+    if (exp_n != 3 || acc_n != 3) failq("flood phase accepted the wrong number of reads");
+    if ((acc_burst[0] !== 8'd2) || (acc_burst[1] !== 8'd3) || (acc_burst[2] !== 8'd1))
+      failq("backend did not receive the accepted mem_burstcount sequence");
+    if (!cpu_mem_busy)
+      failq("cpu_mem_busy is low with 3 outstanding reads in the response queue");
     expect_refused(32'h0002_0030, 8'd2, 10);
     expect_refused(32'h0002_0040, 8'd1, 5);
 
@@ -380,10 +386,15 @@ module tb_pc9821_rt_queue;
         (got_tags[8] !== 32'hD400_0000))
       failq("the delivered beats are not the accepted reads' beats in accept order");
     repeat (4) @(negedge clk);
-    if ((dut.rt_wr !== dut.rt_rd) || (dut.rt_left !== 8'd0))
+    if (cpu_mem_busy !== 1'b0)
       failq("the queue did not drain to empty after every owed beat was delivered");
-    if (dut.map_accepted !== 1'b0)
-      failq("map_accepted is still gating a response with an empty queue");
+    mem_dout = 32'hBAAD_F00D;
+    mem_resp_valid = 1'b1;
+    #1;
+    if (cpu_resp_valid !== 1'b0)
+      failq("cpu_resp_valid still gated a response with an empty queue");
+    @(negedge clk);
+    mem_resp_valid = 1'b0;
 
     // ==== VERDICT ====
     if (errors == 0) begin

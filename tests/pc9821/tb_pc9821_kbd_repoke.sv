@@ -46,6 +46,7 @@ module tb_pc9821_kbd_repoke;
   integer i;
   integer low_clks;
   reg [7:0] value;
+  reg [7:0] st;
   reg toggle = 0;
   reg [7:0] fill_set2 [0:15];
   initial begin
@@ -97,6 +98,21 @@ module tb_pc9821_kbd_repoke;
     end
   endtask
 
+  task read_status(output [7:0] s);
+    begin
+      @(negedge clk);
+      a0 = 1;
+      cs = 1;
+      rd = 1;
+      #1 s = dout;
+      @(posedge clk);
+      @(negedge clk);
+      cs = 0;
+      rd = 0;
+      #1;
+    end
+  endtask
+
   task read_byte(input [7:0] expected);
     begin
       timeout_count = 0;
@@ -138,11 +154,12 @@ module tb_pc9821_kbd_repoke;
 
     send_key(1'b1, 1'b0, 8'h1C);
     timeout_count = 0;
-    while (!dut.status_reg[1] && timeout_count < 20) begin
-      @(posedge clk);
+    st = 8'd0;
+    while (!st[1] && timeout_count < 20) begin
+      read_status(st);
       timeout_count = timeout_count + 1;
     end
-    if (!dut.status_reg[1]) fail("the delivered byte did not set RXRDY (NP2kai serial.c status |= 2)");
+    if (!st[1]) fail("the delivered byte did not set RXRDY (NP2kai serial.c status |= 2)");
     low_clks = 0;
     for (i = 0; i < 20; i = i + 1) begin
       @(posedge clk);
@@ -161,8 +178,9 @@ module tb_pc9821_kbd_repoke;
     if (!pic_latch) fail("no re-fire: an acknowledged-but-unread byte left IRQ1 dead forever (the EMM386 wedge)");
 
     read_byte(8'h1D);
-    if (dut.status_reg[1]) fail("RXRDY survived the 0x41 read (NP2kai serial.c status &= ~2)");
-    if (irq)                fail("the IRQ line is still asserted after the read");
+    read_status(st);
+    if (st[1]) fail("RXRDY survived the 0x41 read (NP2kai serial.c status &= ~2)");
+    if (irq)   fail("the IRQ line is still asserted after the read");
     pic_dispatch();
     repeat (3 * XFER + 4) @(posedge clk);
     if (pic_latch) fail("a read byte still re-fires IRQ1: the re-strokes did not stop");
@@ -170,18 +188,20 @@ module tb_pc9821_kbd_repoke;
 
     send_key(1'b0, 1'b0, 8'h1C);
     timeout_count = 0;
-    while (!dut.status_reg[1] && timeout_count < 20) begin
-      @(posedge clk);
+    st = 8'd0;
+    while (!st[1] && timeout_count < 20) begin
+      read_status(st);
       timeout_count = timeout_count + 1;
     end
-    if (!dut.status_reg[1]) fail("the second delivery did not re-arm RXRDY");
-    if (!irq)               fail("the second delivery did not re-arm the IRQ level");
+    if (!st[1]) fail("the second delivery did not re-arm RXRDY");
+    if (!irq)   fail("the second delivery did not re-arm the IRQ level");
     read_byte(8'h9D);
 
     repeat (XFER + 4) @(posedge clk);
     send_key(1'b1, 1'b0, 8'h15);
     repeat (4) @(posedge clk);
-    if (!dut.status_reg[1]) fail("the in-flight byte for the overflow collision never set RXRDY");
+    read_status(st);
+    if (!st[1]) fail("the in-flight byte for the overflow collision never set RXRDY");
     for (i = 0; i < 7; i = i + 1) begin
       send_key(1'b1, 1'b0, fill_set2[i]);
       repeat (2) @(posedge clk);
@@ -192,21 +212,27 @@ module tb_pc9821_kbd_repoke;
     repeat (2) @(posedge clk);
     send_key(1'b1, 1'b0, 8'h58);
     repeat (2) @(posedge clk);
-    #1;
-    if (dut.fifo_cnt !== 5'd16) begin
-      $display("FAIL: expected 16 queued bytes before the overflow, found %0d", dut.fifo_cnt);
-      errors = errors + 1;
-    end
+    read_status(st);
+    if (st[4]) fail("FIFO overflowed prematurely before reaching 16 queued bytes");
     send_key(1'b1, 1'b0, 8'h31);
     @(negedge clk);
     a0 = 0; cs = 1; rd = 1;
     @(posedge clk);
     @(negedge clk);
+    // Sample 0x43 status immediately after the collision posedge (before next posedge delivers 0x01).
+    a0 = 1; cs = 1; rd = 1;
+    #1 st = dout;
+    @(posedge clk);
+    @(negedge clk);
     cs = 0; rd = 0;
     #1;
-    if (dut.status_reg[1]) fail("same-clk read + overflow resurrected RXRDY: the guest would re-read its stale byte");
-    if (!dut.status_reg[4]) fail("the overflow flag did not land alongside the read's clear");
+    if (st[1])  fail("same-clk read + overflow resurrected RXRDY: the guest would re-read its stale byte");
+    if (!st[4]) fail("the overflow flag did not land alongside the read's clear");
     read_byte(8'h01);
+    // Drain the remaining 15 queued bytes to confirm capacity 16 was reached before overflow.
+    read_byte(8'h81); read_byte(8'h02); read_byte(8'h82); read_byte(8'h03); read_byte(8'h83);
+    read_byte(8'h04); read_byte(8'h84); read_byte(8'h05); read_byte(8'h85); read_byte(8'h06);
+    read_byte(8'h86); read_byte(8'h07); read_byte(8'h87); read_byte(8'h90); read_byte(8'h71);
 
     // ==== VERDICT ====
     if (errors == 0) begin

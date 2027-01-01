@@ -48,6 +48,7 @@ module tb_pc9821_egc_resp_owner;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_eg_owned, dbg_gr_owned, dbg_walk_cycle;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -72,7 +73,9 @@ module tb_pc9821_egc_resp_owner;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_eg_owned(dbg_eg_owned), .dbg_gr_owned(dbg_gr_owned),
+      .dbg_walk_cycle(dbg_walk_cycle));
 
   integer errors = 0;
   task automatic fail(input [8*160-1:0] what);
@@ -93,10 +96,8 @@ module tb_pc9821_egc_resp_owner;
 
   task automatic drain;
     begin
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0) ||
-             dut.u_gvr_share.gdc_own_q) @(posedge clk);
-      repeat (3) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      repeat (8) @(posedge clk);
     end
   endtask
 
@@ -140,8 +141,7 @@ module tb_pc9821_egc_resp_owner;
         if (cpu_drop) begin cpu_valid = 0; cpu_drop = 0; end
         if (cpu_resp_valid && !got) begin
           got = 1; lat = n; dat = cpu_dout;
-
-          if (dut.u_gvr_share.gdc_own_q) fail("a GDC visit owned the port in the EGC strobe's cycle");
+          if (gdc_mem_resp) fail("a GDC read response collided with the EGC CPU strobe cycle");
         end
 
         if (drop_next) begin

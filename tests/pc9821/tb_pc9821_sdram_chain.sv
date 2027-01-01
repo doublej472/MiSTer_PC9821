@@ -33,16 +33,16 @@ module tb_pc9821_sdram_chain_rig #(
   wire [31:0] do0, do1, do3;
   wire busy;
   wire [15:0] dq; wire [12:0] sa; wire [1:0] sba, sdqm; wire nwe, nras, ncas, ncs, cke;
-  split_sdram_backend #(.SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be_i (
-    .clk(clk), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(busy),
-    .mem0_valid(v0), .mem0_ready(r0), .mem0_write(w0), .mem0_addr(a0), .mem0_din(d0), .mem0_din_hi(h0),
-    .mem0_gath(1'b0), .mem0_gath_extra(441'd0), .mem0_dout(do0), .mem0_resp_valid(rs0), .mem0_be(be0), .mem0_burstcount(bc0),
-    .mem1_valid(v1), .mem1_ready(r1), .mem1_write(1'b0), .mem1_addr(a1), .mem1_din(32'd0), .mem1_dout(do1),
-    .mem1_resp_valid(rs1), .mem1_be(4'hF), .mem1_burstcount(bc1),
-    .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(32'd0), .mem2_din(32'd0), .mem2_dout(),
-    .mem2_resp_valid(), .mem2_be(4'hF), .mem2_burstcount(8'd1),
-    .mem3_valid(v3), .mem3_ready(r3), .mem3_write(1'b0), .mem3_addr(a3), .mem3_din(32'd0), .mem3_dout(do3),
-    .mem3_resp_valid(rs3), .mem3_be(4'hF), .mem3_burstcount(bc3),
+  sdram_backend #(.SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be_i (
+    .clk(clk), .reset(reset), .warm_reset(1'b0), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(busy),
+    .mem0_valid(v0), .mem0_ready(r0), .mem0_write(w0), .mem0_addr(a0[26:0]), .mem0_din(d0), .mem0_din_hi(h0),
+    .mem0_gath(1'b0), .mem0_gath_extra(441'd0), .mem0_dout(do0), .mem0_resp_valid(rs0), .mem0_be(be0), .mem0_burst(bc0[3:0]),
+    .mem1_valid(v1), .mem1_ready(r1), .mem1_addr(a1[26:0]), .mem1_dout(do1),
+    .mem1_resp_valid(rs1), .mem1_burst(bc1[3:0]),
+    .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(27'd0), .mem2_din(32'd0), .mem2_dout(),
+    .mem2_resp_valid(), .mem2_be(4'hF),
+    .mem3_valid(v3), .mem3_ready(r3), .mem3_addr(a3[26:0]), .mem3_dout(do3),
+    .mem3_resp_valid(rs3), .mem3_burst(bc3[3:0]),
     .sdram_dq(dq), .sdram_a(sa), .sdram_ba(sba), .sdram_dqm(sdqm), .sdram_nwe(nwe), .sdram_nras(nras),
     .sdram_ncas(ncas), .sdram_ncs(ncs), .sdram_cke(cke));
   sdram_chip_model #(.CAS(CAS), .FREQ_HZ(FREQ), .GRADE(7), .REFRESH_INTERVAL(FREQ / 128_000)) chip (

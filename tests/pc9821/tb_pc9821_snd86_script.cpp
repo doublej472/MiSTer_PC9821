@@ -67,7 +67,7 @@ uint64_t sim_now_ns(void)
 } // namespace
 
 #define SND86_SIM 1
-#include "../../tools/xe10/snd86/snd86.c"
+#include "snd86.c"
 
 namespace {
 

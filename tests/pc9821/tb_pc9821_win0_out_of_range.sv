@@ -113,7 +113,7 @@ module tb_pc9821_win0_out_of_range;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
-      .clk(clk), .reset(reset),
+      .clk(clk), .reset(reset), .cpu_reset_n(1'b1), .cpu_mem_busy(),
       .top_bank(top_bank), .ems_state(ems_state),
       .ide_rom_enable(ide_rom_enable), .d8_bank(2'b00), .ide_ram_gate(1'b1), .bios_ram_gate(bios_ram_gate),
       .top_shadow_en(top_shadow_en), .soft_reboot(soft_reboot), .win0_sel(win0_sel), .win0_sel_moved(win0_sel != 8'h08), .sys16m_en(sys16m_en),
@@ -137,9 +137,8 @@ module tb_pc9821_win0_out_of_range;
       .font_addr(font_addr), .font_data(font_data), .font_we(font_we),
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
-      .fmem_addr(fmem_addr), .fmem_din(fmem_din), .fmem_valid(fmem_valid),
-      .fmem_write(fmem_write), .fmem_be(fmem_be),
-      .fmem_burstcount(fmem_burstcount), .fmem_ready(fmem_ready),
+      .fmem_addr(fmem_addr), .fmem_valid(fmem_valid),
+      .fmem_burst(fmem_burstcount), .fmem_ready(fmem_ready),
       .fmem_dout(fmem_dout), .fmem_resp_valid(fmem_resp_valid),
       .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_dout(cpu_dout),
       .cpu_be(cpu_be),
@@ -292,9 +291,19 @@ module tb_pc9821_win0_out_of_range;
     win0_sel = 8'h04;
     req(32'h0009_FFFC, 1'b0, 32'h0, rd);
     chk({rd[31:16], 16'hFFFF}, 32'hFFFF_FFFF, "R461 04: the window word at 0x9FFFE reads FFFF");
+    // Extended pages 03, 05, 07 are holes too (docs/probes/RISKY-XE10-461X.TXT:6-11).
+    win0_sel = 8'h03;
+    req(32'h0008_0000, 1'b0, 32'h0, rd);
+    chk(rd, 32'hFFFF_FFFF, "R461X 03: the window at 0x80000 reads FFFF FFFF");
+    win0_sel = 8'h05;
+    req(32'h0008_0000, 1'b0, 32'h0, rd);
+    chk(rd, 32'hFFFF_FFFF, "R461X 05: the window at 0x80000 reads FFFF FFFF");
     win0_sel = 8'h06;
     req(32'h0009_FFFC, 1'b0, 32'h0, rd);
     chk({rd[31:16], 16'hFFFF}, 32'hFFFF_FFFF, "R461 06: the window word at 0x9FFFE reads FFFF");
+    win0_sel = 8'h07;
+    req(32'h0009_FFFC, 1'b0, 32'h0, rd);
+    chk({rd[31:16], 16'hFFFF}, 32'hFFFF_FFFF, "R461X 07: the window word at 0x9FFFE reads FFFF");
     win0_sel = 8'h08;
     req(32'h0000_0000, 1'b0, 32'h0, rd);
     chk(rd, 32'h7002_B625, "R461 00: the page's own memory kept its word (dir)");
@@ -303,12 +312,27 @@ module tb_pc9821_win0_out_of_range;
     req(32'h0008_0000, 1'b0, 32'h0, rd);
     chk(rd, 32'h3A41_0808, "R461 08: page 08 is the identity");
 
+    // Pages 10, 20 and 7E are bidirectional aliases of (page & FE) << 16 (docs/probes/RISKY-XE10-461X.TXT:20-25).
+    win0_sel = 8'h10;
+    req(32'h0009_0400, 1'b1, 32'h5AA5_5AA5, rd);
+    req(32'h0011_0400, 1'b0, 32'h0, rd2);
+    chk(rd2, 32'h5AA5_5AA5, "R461X 10: window store lands at 0x110400");
+    req(32'h0011_0400, 1'b1, 32'hA55A_A55A, rd);
+    req(32'h0009_0400, 1'b0, 32'h0, rd);
+    chk(rd, 32'hA55A_A55A, "R461X 10: direct 0x110400 store reads back through window");
     win0_sel = 8'h20;
     req(32'h0008_0000, 1'b1, 32'h0BAD_C0DE, rd);
     req(32'h0008_0000, 1'b0, 32'h0, rd);
     req(32'h0020_0000, 1'b0, 32'h0, rd2);
     chk(rd, 32'h0BAD_C0DE, "control: win0=0x20 at 32 MiB reads back through the overlay");
     chk(rd2, 32'h0BAD_C0DE, "control: direct 0x200000 sees the same RAM");
+    win0_sel = 8'h7E;
+    req(32'h0009_0400, 1'b1, 32'h5AA5_1234, rd);
+    req(32'h007F_0400, 1'b0, 32'h0, rd2);
+    chk(rd2, 32'h5AA5_1234, "R461X 7E: window store lands at 0x7F0400");
+    req(32'h007F_0400, 1'b1, 32'hA55A_4321, rd);
+    req(32'h0009_0400, 1'b0, 32'h0, rd);
+    chk(rd, 32'hA55A_4321, "R461X 7E: direct 0x7F0400 store reads back through window");
 
     // ==== VERDICT ====
     if (errors == 0) begin

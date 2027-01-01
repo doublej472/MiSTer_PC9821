@@ -30,18 +30,19 @@ module tb_pc9821_opna_ssg_law;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, irq;
+  wire       io_rd_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   reg  [5:0] joystick = 6'b111111;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(1'b0),
     .joystick(joystick),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
@@ -71,7 +72,7 @@ module tb_pc9821_opna_ssg_law;
       n = 0;
       while (n < ncens) begin
         @(posedge clk);
-        if (dut.cen) n = n + 1;
+        if (cen_out) n = n + 1;
       end
     end
   endtask
@@ -84,7 +85,7 @@ module tb_pc9821_opna_ssg_law;
       sumsq = 0.0; cnt = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) begin
+        if (cen_out) begin
           cnt   = cnt + 1;
           sq    = snd_l * snd_l;
           sumsq = sumsq + sq;
@@ -99,7 +100,7 @@ module tb_pc9821_opna_ssg_law;
       cnt = 0; vabsmax = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) begin
+        if (cen_out) begin
           cnt = cnt + 1;
           if (snd_l > vabsmax) vabsmax = snd_l;
           if (-snd_l > vabsmax) vabsmax = -snd_l;
@@ -188,16 +189,17 @@ module tb_pc9821_opna_ssg_law;
   end
 
   localparam integer ENV_STEP_CEN = 65_536;   // EP 0800: 8.205 ms per step (the ssgsteps header)
-  wire [4:0] env_now = dut.u_opna.u_jt08.u_jt12.gen_ssg.u_psg.envelope;
   localparam integer HALF_PERIOD_CEN = 4_000; // TP 125: 7987200 / (64 * 125) = 998.4 Hz
   real    env_sum [0:31];
   integer env_seen [0:31];
   integer dly [0:HALF_PERIOD_CEN-1];
-  integer k, in_step, cur, steps_done, dptr, dif;
-  real    env_got;
+  integer k, in_step, cur, dptr, dif, adif, drop_run, l31_wait;
+  real    env_got, l31_ref;
 
-  // One shape-9 decay (31 -> 0, then 0 held), bucketed by step; within each step only the
-  // middle half (the capture's own window) counts. The amplitude is the mean of
+  // One shape-9 decay (31 -> 0, then 0 held), bucketed by step from the public audio output:
+  // after priming the half-period delay line at L31, detect the L31->L30 drop (-1.19 dB) to
+  // align the step clock, then step every ENV_STEP_CEN (65536 cen) through L30..L0, sampling
+  // each step's middle half (the capture's own window). The amplitude is the mean of
   // |x[n] - x[n - half period]|, the square's peak-to-peak whatever the coupling's drift.
   task automatic envelope_segment;
     begin
@@ -213,23 +215,67 @@ module tb_pc9821_opna_ssg_law;
       sound_o(8'h0B, 8'h00);
       sound_o(8'h0C, 8'h08);
       sound_o(8'h0D, 8'h09);
-      cur = env_now; in_step = 0; steps_done = 0;
-      while (steps_done < 34) begin
+      // Prime the half-period delay line at L31.
+      in_step = 0;
+      while (in_step < HALF_PERIOD_CEN) begin
         @(posedge clk);
-        if (dut.cen) begin
+        if (cen_out) begin
+          dly[dptr] = snd_l;
+          dptr = (dptr == HALF_PERIOD_CEN - 1) ? 0 : dptr + 1;
+          in_step = in_step + 1;
+        end
+      end
+      // Sample L31 reference over 1024 cen and keep accumulating L31 until the L31->L30 drop.
+      l31_ref = 0.0;
+      in_step = 0;
+      while (in_step < 1024) begin
+        @(posedge clk);
+        if (cen_out) begin
           dif = snd_l - dly[dptr];
           dly[dptr] = snd_l;
           dptr = (dptr == HALF_PERIOD_CEN - 1) ? 0 : dptr + 1;
-          if (env_now != cur) begin
-            cur = env_now; in_step = 0; steps_done = steps_done + 1;
+          adif = (dif < 0) ? -dif : dif;
+          l31_ref = l31_ref + adif;
+          env_seen[31] = env_seen[31] + 1;
+          env_sum[31]  = env_sum[31] + adif;
+          in_step = in_step + 1;
+        end
+      end
+      l31_ref = l31_ref / 1024.0;
+      drop_run = 0;
+      l31_wait = 0;
+      while (drop_run < 64 && l31_wait < 2 * ENV_STEP_CEN) begin
+        @(posedge clk);
+        if (cen_out) begin
+          dif = snd_l - dly[dptr];
+          dly[dptr] = snd_l;
+          dptr = (dptr == HALF_PERIOD_CEN - 1) ? 0 : dptr + 1;
+          adif = (dif < 0) ? -dif : dif;
+          l31_wait = l31_wait + 1;
+          if (adif * 100.0 < l31_ref * 93.0) begin
+            drop_run = drop_run + 1;
+          end else begin
+            drop_run = 0;
+            env_seen[31] = env_seen[31] + 1;
+            env_sum[31]  = env_sum[31] + adif;
           end
-          else if (cur == 0 && in_step == ENV_STEP_CEN) begin
-            in_step = 0; steps_done = steps_done + 1;
-          end
-          else in_step = in_step + 1;
-          if (in_step >= ENV_STEP_CEN / 4 && in_step < 3 * ENV_STEP_CEN / 4) begin
-            env_seen[cur] = env_seen[cur] + 1;
-            env_sum[cur]  = env_sum[cur] + ((dif < 0) ? -dif : dif);
+        end
+      end
+      // Step through L30..L0 at the exact EP=0x0800 cadence (65536 cen per step).
+      for (cur = 30; cur >= 0; cur = cur - 1) begin
+        in_step = (cur == 30) ? drop_run : 0;
+        while (in_step < ENV_STEP_CEN) begin
+          @(posedge clk);
+          if (cen_out) begin
+            dif = snd_l - dly[dptr];
+            dly[dptr] = snd_l;
+            dptr = (dptr == HALF_PERIOD_CEN - 1) ? 0 : dptr + 1;
+            adif = (dif < 0) ? -dif : dif;
+            if (in_step >= ENV_STEP_CEN / 4 && in_step < 3 * ENV_STEP_CEN / 4) begin
+              env_seen[cur] = env_seen[cur] + 1;
+              env_sum[cur]  = env_sum[cur] + adif;
+            end
+            in_step = in_step + 1;
           end
         end
       end

@@ -2,7 +2,7 @@
 """Build the PC-9821 RBF, in the Quartus container, with one reliable success signal.
 
 Prints one verdict line (`BUILD: PASS` or `BUILD: FAIL <why>`), exits 0/1 and records it in
-.build/quartus.status.json, which tools/fit/wait_build.py reads. Every long-running child runs in
+.build/quartus.status.json. Every long-running child runs in
 its own session; `--detach` re-execs the program in one.
 
 Usage:
@@ -10,17 +10,16 @@ Usage:
   tools/build.py --seed 7             # pin the fitter seed
   tools/build.py --fit-settings s.qsf # append a qsf snippet of fitter settings
   tools/build.py --detach             # start it in its own session, return at once
-  tools/fit/wait_build.py                 # then block for the verdict (exit 0/1)
   tools/build.py --dry-run            # print every command, run none
   tools/build.py --selftest           # the refusal, detach and copy-back plants
   tools/build.py --profile mediumoc --trace          # apply a configuration, then build
   tools/build.py --profile-file sweep.toml           # (any build_profile.py override)
 
 Environment: QUARTUS_IMAGE, CONTAINER_RUNTIME, QUARTUS_NICE (the fit's CPU niceness, default 19
-with idle I/O; 0 = normal priority), QUARTUS_SCRATCH, QUARTUS_SEED, QUARTUS_AGGRESSIVE,
+with idle I/O; 0 = normal priority), QUARTUS_SCRATCH, QUARTUS_SEED,
 QUARTUS_FIT_SETTINGS, and QUARTUS_POST_STA_TCL: a quartus_sta Tcl script run against the fitted
 database after a successful flow, its output saved as output_files/post_sta.txt
-(tools/timing/sdram_io.tcl runs after EVERY successful flow into output_files/sdram_io.txt).
+(tools/profile/sdram_io.tcl runs after EVERY successful flow into output_files/sdram_io.txt).
 
 --fit-settings FILE (or QUARTUS_FIT_SETTINGS=FILE) appends the file's `set_*_assignment` lines
 after the profile block, so the last assignment wins; the snippet is validated before the fit.
@@ -249,12 +248,6 @@ class Build:
         if refusal:
             self.fail(f"refusing to wipe the scratch: {refusal} (QUARTUS_SCRATCH)")
 
-        tree_before = self.capture(
-            [sys.executable, str(TOOLS_DIR / "fit" / "check_fit.py"), "--rtl-hash-of", str(REPO_ROOT)],
-            "the pre-fit rtl tree hash",
-        ).strip()
-        print(f"==> rtl tree hash: {tree_before}")
-
         if not DRY:
             shutil.rmtree(self.scratch, ignore_errors=True)
             self.scratch.mkdir(parents=True, exist_ok=True)
@@ -285,14 +278,6 @@ class Build:
             if not DRY:
                 with qsf.open("a") as handle:
                     handle.write(f"\nset_global_assignment -name SEED {self.seed}\n")
-        if self.env.get("QUARTUS_AGGRESSIVE", "0") == "1":
-            print("==> aggressive routability optimization: on")
-            if not DRY:
-                with qsf.open("a") as handle:
-                    handle.write(
-                        "set_global_assignment -name "
-                        "FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS\n"
-                    )
         self.apply_fit_settings(qsf)
         npp = self.env.get("QUARTUS_NUM_PARALLEL_PROCESSORS", "").strip()
         if npp and not DRY:
@@ -305,15 +290,6 @@ class Build:
                 self.fail("the scratch qsf has no single NUM_PARALLEL_PROCESSORS line to set")
             qsf.write_text(text)
             print(f"==> NUM_PARALLEL_PROCESSORS {npp}")
-
-        self.step(
-            [
-                sys.executable, str(TOOLS_DIR / "fit" / "check_fit.py"), "--write-attribution",
-                str(self.scratch / "output_files"), "--tree", str(REPO_ROOT),
-                "--rtl-hash", tree_before,
-            ],
-            "write the fit attribution",
-        )
 
         container = f"pc9821-{self.seed}-{tree_tag(REPO_ROOT)}" if self.seed is not None else f"pc9821-{tree_tag(REPO_ROOT)}"
         run([self.runtime, "rm", "-f", container])
@@ -355,20 +331,22 @@ class Build:
             if fit_code == 0:
                 print("==> DTM fallback: fit, assembler and STA completed")
 
+        sdram_io_code = 0
         if fit_code == 0 and not DRY:
-            shutil.copy2(TOOLS_DIR / "timing" / "sdram_io.tcl", self.scratch / "sdram_io.tcl")
+            shutil.copy2(TOOLS_DIR / "profile" / "sdram_io.tcl", self.scratch / "sdram_io.tcl")
             run([self.runtime, "rm", "-f", container])
-            code = in_container("bash", "-lc",
-                                "/opt/intelFPGA/quartus/bin/quartus_sta -t sdram_io.tcl "
-                                "> output_files/sdram_io.log 2>&1")
-            print(f"==> SDRAM I/O corner STA: exit {code} (output_files/sdram_io.txt)")
-            if code != 0:
+            sdram_io_code = in_container("bash", "-lc",
+                                         "/opt/intelFPGA/quartus/bin/quartus_sta -t sdram_io.tcl "
+                                         "> output_files/sdram_io.log 2>&1")
+            print(f"==> multi-corner SDRAM I/O + hold/MPW STA: exit {sdram_io_code} "
+                  "(output_files/sdram_io.txt, output_files/multicorner_sta.txt)")
+            if sdram_io_code != 0:
                 (self.scratch / "output_files" / "sdram_io.txt").unlink(missing_ok=True)
-                eprint("WARNING: the SDRAM I/O corner STA failed; this fit carries no "
-                       "sdram_io.txt (see output_files/sdram_io.log)")
+                (self.scratch / "output_files" / "multicorner_sta.txt").unlink(missing_ok=True)
+                eprint("ERROR: multi-corner STA (sdram_io.tcl) failed (see output_files/sdram_io.log)")
 
         post_tcl = self.env.get("QUARTUS_POST_STA_TCL", "").strip()
-        if fit_code == 0 and post_tcl and not DRY:
+        if fit_code == 0 and sdram_io_code == 0 and post_tcl and not DRY:
             shutil.copy2(post_tcl, self.scratch / "post_sta.tcl")
             run([self.runtime, "rm", "-f", container])
             code = in_container("bash", "-lc",
@@ -383,6 +361,12 @@ class Build:
 
         if fit_code != 0:
             self.fail(f"the Quartus fit failed (exit {fit_code})")
+        if sdram_io_code != 0:
+            self.fail(f"multi-corner STA (sdram_io.tcl) failed (exit {sdram_io_code}; see output_files/sdram_io.log)")
+        if not DRY:
+            for req_name in ("sdram_io.txt", "multicorner_sta.txt"):
+                if not (out / req_name).is_file():
+                    self.fail(f"multi-corner STA did not produce {out / req_name}")
 
         self.rbf = out / f"{self.project}.rbf"
         if not DRY:
@@ -395,23 +379,10 @@ class Build:
                 "check the SDRAM pins' output and output-enable registers",
             )
             self.step(
-                [sys.executable, str(TOOLS_DIR / "fit" / "fit_metrics.py"), "--write-artifact", str(out),
+                [sys.executable, str(TOOLS_DIR / "profile" / "fit_metrics.py"), "--write-artifact", str(out),
                  *(["--seed", str(self.seed)] if self.seed is not None else [])],
                 "write the artifact timing record",
             )
-
-        tree_after = self.capture(
-            [sys.executable, str(TOOLS_DIR / "fit" / "check_fit.py"), "--rtl-hash-of", str(REPO_ROOT)],
-            "the post-fit rtl tree hash",
-        ).strip()
-        if not DRY and tree_after != tree_before:
-            eprint(
-                f"WARNING: the RTL tree changed during the build "
-                f"({tree_before} -> {tree_after}). The build used a frozen copy, so this "
-                f"RBF is already stale."
-            )
-        elif not DRY:
-            print(f"==> rtl tree unchanged ({tree_after}): this RBF matches the tree")
 
         return self.ok()
 
@@ -435,7 +406,7 @@ def parse_fit_settings(path: Path) -> list[str]:
 
 def copy_back_argv(src: Path, dst: Path) -> list[str]:
     """The copy of a fit's output_files over the tree's: --delete, so no file of an earlier fit
-    (its RBF, artifact record, sdram_io.txt or census) survives beside this one's attribution."""
+    (its RBF, artifact record, sdram_io.txt or census) survives beside this one's reports."""
     return ["rsync", "-a", "--delete", f"{src}/", f"{dst}/"]
 
 
@@ -524,7 +495,6 @@ def launch_detached(opts) -> int:
     print(f"BUILD: launched pid {proc.pid} (own session; a SIGHUP to this shell cannot kill it)")
     print(f"  log    : {log}")
     print(f"  status : {STATUS_JSON}")
-    print(f"  wait   : tools/fit/wait_build.py   (exit 0 = pass, 1 = fail)")
     return 0
 
 
@@ -539,7 +509,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--project", default="z486_mister", help="Quartus revision to compile")
     parser.add_argument("--detach", action="store_true",
                         help="start the build in its own session and return immediately; "
-                             "the verdict is then read with tools/fit/wait_build.py")
+                             "the verdict is recorded in .build/quartus.status.json")
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--log", type=Path, help="where the build's output is logged")
     parser.add_argument("--status-file", type=Path,
@@ -561,13 +531,13 @@ def main(argv: list[str]) -> int:
         if other:
             eprint(f"BUILD: FAIL - a build of this tree is already running (pid {other}, "
                    f"{STATUS_JSON}); it owns {REPO_ROOT / '.build' / 'quartus'}. Wait for it "
-                   f"(tools/fit/wait_build.py) or fit from another tree (tools/fit/seed_sweep.py).")
+                   f"to finish or build from another worktree.")
             return 1
     if not opts.child:
         apply_profile_args(opts)
     if opts.detach and not opts.child and not DRY:
         return launch_detached(opts)
-    TEE_LOG = opts.log if (opts.log and not opts.child) else None
+    TEE_LOG = (opts.log or DEFAULT_LOG) if not opts.child else None
     if TEE_LOG is not None and not DRY:
         Path(TEE_LOG).parent.mkdir(parents=True, exist_ok=True)
         Path(TEE_LOG).write_text("")
@@ -634,6 +604,11 @@ def selftest() -> int:
         left = sorted(str(q.relative_to(dst)) for q in dst.rglob("*"))
         if left != ["z486_mister.sta.summary"]:
             fails.append(f"copy back kept an earlier fit's files: {left}")
+
+        # sdram_io.tcl non-zero exit must fail the build, never silently succeed without sdram_io.txt.
+        src_text = Path(__file__).read_text()
+        if 'self.fail(f"multi-corner STA (sdram_io.tcl) failed' not in src_text:
+            fails.append("tools/build.py does not fail the build when sdram_io.tcl exits non-zero")
     for f in fails:
         print("SELFTEST FAIL:", f)
     print("build selftest:", "PASS" if not fails else f"FAIL ({len(fails)})")

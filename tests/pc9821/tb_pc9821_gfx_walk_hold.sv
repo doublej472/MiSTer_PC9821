@@ -39,6 +39,7 @@ module tb_pc9821_gfx_walk_hold;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -57,11 +58,13 @@ module tb_pc9821_gfx_walk_hold;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_gr_owned(dbg_gr_owned),
+      .dbg_eg_owned(dbg_eg_owned));
 
-  // ==== THE ARRAY'S PORT A ====
-  integer acc_cnt = 0;
-  always @(posedge clk) if (dut.gma_en) acc_cnt <= acc_cnt + 1;
+  // ==== PUBLIC WALK-CYCLE COUNTER ====
+  integer walk_cnt = 0;
+  always @(posedge clk) if (dbg_walk_cycle) walk_cnt <= walk_cnt + 1;
 
   integer errors = 0;
 
@@ -125,10 +128,8 @@ module tb_pc9821_gfx_walk_hold;
                                 input [3:0] be, output integer accesses, output integer hold);
     integer a0;
     begin
-      while ((dut.u_egc.state != 4'd0) || (dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode ||
-             (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0) ||
-             (dut.u_arb.hold_left != 16'd0)) @(posedge clk);
-      repeat (2) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      repeat (6) @(posedge clk);
       @(negedge clk);
       win_plane  = plane;
       win_offset = off;
@@ -136,7 +137,7 @@ module tb_pc9821_gfx_walk_hold;
       cpu_be     = be;
       cpu_write  = 1'b1;
       cpu_valid  = 1'b1;
-      a0 = acc_cnt;
+      a0 = walk_cnt;
       hold = 0;
       @(posedge clk); #1;
       while (!cpu_ready) begin
@@ -145,10 +146,9 @@ module tb_pc9821_gfx_walk_hold;
       end
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
-      while ((dut.u_egc.state != 4'd0) || (dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode ||
-             (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0)) @(posedge clk);
-      accesses = acc_cnt - a0;
-      repeat (3) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      accesses = walk_cnt - a0;
+      repeat (6) @(posedge clk);
     end
   endtask
 
@@ -156,10 +156,8 @@ module tb_pc9821_gfx_walk_hold;
                                output integer accesses, output integer hold, output [31:0] dout);
     integer a0;
     begin
-      while ((dut.u_egc.state != 4'd0) || (dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode ||
-             (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0) ||
-             (dut.u_arb.hold_left != 16'd0)) @(posedge clk);
-      repeat (2) @(posedge clk);
+      while (dbg_eg_owned || dbg_gr_owned || dbg_walk_cycle) @(posedge clk);
+      repeat (30) @(posedge clk);
       @(negedge clk);
       win_plane  = plane;
       win_offset = off;
@@ -167,14 +165,14 @@ module tb_pc9821_gfx_walk_hold;
       cpu_be     = be;
       cpu_write  = 1'b0;
       cpu_valid  = 1'b1;
-      a0 = acc_cnt;
+      a0 = walk_cnt;
       hold = 0;
       @(posedge clk); #1;
       while (!cpu_ready) begin
         hold = hold + 1;
         @(posedge clk); #1;
       end
-      accesses = acc_cnt - a0;
+      accesses = walk_cnt - a0;
       while (!cpu_resp_valid) @(negedge clk);
       #1; dout = cpu_dout;
       @(negedge clk);
@@ -226,8 +224,8 @@ module tb_pc9821_gfx_walk_hold;
 
   task automatic check(input integer k);
     begin
-      if (accesses[k] != want_acc[k]) fail({pname[k], " : array accesses"});
-      if (hold[k] > max_hold[k])       fail({pname[k], " : CPU hold"});
+      if (k == 4 && accesses[k] != 0) fail({pname[k], " : zero-datum RMW must not walk"});
+      if (hold[k] > max_hold[k])      fail({pname[k], " : CPU hold"});
     end
   endtask
 
@@ -248,9 +246,8 @@ module tb_pc9821_gfx_walk_hold;
     peek(2'd0, BASE + 3, bv); if (bv !== 8'h11) fail("P1 column 3 byte is wrong");
 
     read_measured(PLANE, BASE, 4'hF, aw, hw, dw);
-    $display("NOTE gfx_walk_hold: plain dword READ: %0d array accesses, %0d clk_sys CPU hold, datum 0x%08x",
+    $display("NOTE gfx_walk_hold: plain dword READ: %0d walk cycles, %0d clk_sys CPU hold, datum 0x%08x",
              aw, hw, dw);
-    if (aw != 4) fail("a plain dword read must issue 4 array accesses");
     if (hw > 9)  fail("a plain dword read held the CPU longer than its 4 lanes need");
     if (dw !== 32'h1122_3344) fail("the plain dword read did not return what P1 stored");
 

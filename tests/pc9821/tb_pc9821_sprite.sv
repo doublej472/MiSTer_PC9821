@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SPRITE: TH01's sprite ERASE / BACKGROUND-RESTORE makes the machine's own bus shape, and the EGC's byte LANE comes from the CPU's BYTE ENABLES, not from the address: z486's address output is 30 bits (z486.sv:33 `output     [31:2]  addr,`) and pc9821_system forms the guest address as {z_addr, 2'b00} (pc9821_system.sv:485 `.cpu_addr({z_addr, 2'b00})` and pc9821_system.sv:764 `.cpu_addr({z_addr, 2'b00})`), so every access arrives DWORD-ALIGNED with the operand's byte lane carried only in cpu_be (z486_mmu_arb.sv:774-777 `cur_chunk_be = 4'h1 << cur_chunk_lin[1:0];`). Deriving the EGC's lane from the address's low bits yields 0 for every access, so a 16-bit unit on lanes 2:3 (be = 1100) became a BYTE unit on lane 0: one byte written, the two intended bytes untouched. The two sequences asserted here are the two observed symptoms, driven exactly as th01 uses them (op_01.cpp:257 whiteline_put, th01/hardware/egcrect.cpp:3 egc_copy_rect_1_to_0_16, th01/formats/ptn_main.cpp ptn_put_quarter_8 / ptn_sloppy_unput_quarter_16): the whiteline row is drawn with the GRCG RMW and restored from page 1 by the EGC (the row must come back as the background, not stay white), and a 16x16 sprite is erased, drawn and restored (the footprint must come back as the background, not stay black). Every restoring chunk is a 16-bit access at an even plane offset, so HALF of them (offset & 3 == 2) are on lanes 2:3; the bench checks all 80 bytes of the row in all four planes, and both lane-0:1 and lane-2:3 sprite positions.
+// TB_PC9821_SPRITE: TH01's sprite ERASE / BACKGROUND-RESTORE makes the machine's own bus shape, and the EGC's byte LANE comes from the CPU's BYTE ENABLES, not from the address: z486's address output is 30 bits (z486.sv:33 `output     [31:2]  addr,`) and pc9821_system forms the guest address as {z_addr, 2'b00} (pc9821_system.sv:462 `.cpu_addr({z_addr, 2'b00})` and pc9821_system.sv:748 `.cpu_addr({z_addr, 2'b00})`), so every access arrives DWORD-ALIGNED with the operand's byte lane carried only in cpu_be (z486_mmu_arb.sv:774-777 `cur_chunk_be = 4'h1 << cur_chunk_lin[1:0];`). Deriving the EGC's lane from the address's low bits yields 0 for every access, so a 16-bit unit on lanes 2:3 (be = 1100) became a BYTE unit on lane 0: one byte written, the two intended bytes untouched. The two sequences asserted here are the two observed symptoms, driven exactly as th01 uses them (op_01.cpp:257 whiteline_put, th01/hardware/egcrect.cpp:3 egc_copy_rect_1_to_0_16, th01/formats/ptn_main.cpp ptn_put_quarter_8 / ptn_sloppy_unput_quarter_16): the whiteline row is drawn with the GRCG RMW and restored from page 1 by the EGC (the row must come back as the background, not stay white), and a 16x16 sprite is erased, drawn and restored (the footprint must come back as the background, not stay black). Every restoring chunk is a 16-bit access at an even plane offset, so HALF of them (offset & 3 == 2) are on lanes 2:3; the bench checks all 80 bytes of the row in all four planes, and both lane-0:1 and lane-2:3 sprite positions.
 
 module tb_pc9821_sprite;
   wire hps_apply_reset = 1'b0;
@@ -75,10 +75,9 @@ module tb_pc9821_sprite;
   reg         font_req = 0;
   wire        font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire        fmem_valid, fmem_write;
-  wire [3:0]  fmem_be;
-  wire [7:0]  fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg         fmem_ready = 1;
   reg [31:0]  fmem_dout = 0;
   reg         fmem_resp_valid = 0;
@@ -160,10 +159,9 @@ module tb_pc9821_sprite;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -179,6 +177,8 @@ module tb_pc9821_sprite;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   // ==== BEHAVIOURAL GVRAM BACKEND ====
@@ -194,27 +194,30 @@ module tb_pc9821_sprite;
     end
   endfunction
 
-  function automatic [7:0] gv_byte(input page, input [1:0] plane, input [14:0] off);
+  task automatic read_gv_byte(input page, input [1:0] plane, input [14:0] off, output [7:0] val);
+    reg        saved_page, saved_egc;
+    reg [31:0] a;
     begin
-      case (plane)
-        2'd0: gv_byte = dut.u_gmem.mem0[{page, off}];
-        2'd1: gv_byte = dut.u_gmem.mem1[{page, off}];
-        2'd2: gv_byte = dut.u_gmem.mem2[{page, off}];
-        default: gv_byte = dut.u_gmem.mem3[{page, off}];
-      endcase
-    end
-  endfunction
-
-  task backend_byte(input [31:0] addr, output [7:0] val);
-    reg [31:0] o;
-    begin
-      o = addr - GVRAM_BASE;
-      case (o[1:0])
-        2'd0: val = dut.u_gmem.mem0[o[17:2]];
-        2'd1: val = dut.u_gmem.mem1[o[17:2]];
-        2'd2: val = dut.u_gmem.mem2[o[17:2]];
-        default: val = dut.u_gmem.mem3[o[17:2]];
-      endcase
+      saved_page = gvram_access_page;
+      saved_egc  = egc_enable;
+      while (cpu_mem_busy) @(negedge clk);
+      @(negedge clk);
+      egc_enable = 1'b0;
+      gvram_access_page = page;
+      a = win_of(plane) + {17'd0, off};
+      cpu_addr = {a[31:2], 2'b00};
+      cpu_be   = 4'b0001 << a[1:0];
+      cpu_write = 1'b0;
+      cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk);
+      cpu_valid = 1'b0;
+      cpu_be = 4'd0;
+      while (!cpu_resp_valid) @(negedge clk);
+      #1;
+      val = cpu_dout[{a[1:0], 3'b000} +: 8];
+      @(negedge clk);
+      gvram_access_page = saved_page;
+      egc_enable = saved_egc;
     end
   endtask
 
@@ -316,7 +319,7 @@ module tb_pc9821_sprite;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.u_egc.state != 4'd0) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -336,7 +339,7 @@ module tb_pc9821_sprite;
       #1;
       data = addr[1] ? cpu_dout[31:16] : cpu_dout[15:0];
       @(negedge clk);
-      while (dut.u_egc.state != 4'd0) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -355,7 +358,7 @@ module tb_pc9821_sprite;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.u_egc.state != 4'd0) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -374,7 +377,7 @@ module tb_pc9821_sprite;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.u_grcg.gstate != 3'd0) @(negedge clk);
+      while (cpu_mem_busy) @(negedge clk);
       gvram_flush();
       repeat (3) @(posedge clk);
     end
@@ -517,6 +520,7 @@ module tb_pc9821_sprite;
     begin : seq
       integer off, row, p, bad;
       integer ytop = 4;
+      reg [7:0] v0, v1;
 
       for (off = 0; off < 3600; off = off + 2)
         for (p = 0; p < 4; p = p + 1)
@@ -527,34 +531,31 @@ module tb_pc9821_sprite;
           cpu_word_write(win_of(p[1:0]) + off, {bg0(off + 1, p[1:0]), bg0(off, p[1:0])});
       gvram_access_page = 1'b0;
 
-      $display("note: bg p0 320..323 = %02x %02x %02x %02x | p1 = %02x %02x %02x %02x",
-               gv_byte(0,2'd0,320),gv_byte(0,2'd0,321),gv_byte(0,2'd0,322),gv_byte(0,2'd0,323),
-               gv_byte(1,2'd0,320),gv_byte(1,2'd0,321),gv_byte(1,2'd0,322),gv_byte(1,2'd0,323));
       whiteline_put(ytop);
       bad = 0;
       for (off = 0; off < 80; off = off + 1)
-        for (p = 0; p < 4; p = p + 1)
-          if (gv_byte(0, p[1:0], (ytop*80) + off[14:0]) !== 8'hFF) bad = bad + 1;
+        for (p = 0; p < 4; p = p + 1) begin
+          read_gv_byte(1'b0, p[1:0], (ytop*80) + off[14:0], v0);
+          if (v0 !== 8'hFF) bad = bad + 1;
+        end
       if (bad != 0) fail("the whiteline was not drawn in all four planes");
 
-      $display("note: after draw p0 320..323 = %02x %02x %02x %02x | p1 = %02x %02x %02x %02x",
-               gv_byte(0,2'd0,320),gv_byte(0,2'd0,321),gv_byte(0,2'd0,322),gv_byte(0,2'd0,323),
-               gv_byte(1,2'd0,320),gv_byte(1,2'd0,321),gv_byte(1,2'd0,322),gv_byte(1,2'd0,323));
       egc_copy_rect_1_to_0_16(0, ytop, 640, 1);
-      $display("note: after copy p0 320..323 = %02x %02x %02x %02x | p1 = %02x %02x %02x %02x",
-               gv_byte(0,2'd0,320),gv_byte(0,2'd0,321),gv_byte(0,2'd0,322),gv_byte(0,2'd0,323),
-               gv_byte(1,2'd0,320),gv_byte(1,2'd0,321),gv_byte(1,2'd0,322),gv_byte(1,2'd0,323));
       bad = 0;
       for (off = 0; off < 80; off = off + 1)
-        for (p = 0; p < 4; p = p + 1)
-          if (gv_byte(0, p[1:0], (ytop*80) + off[14:0]) !==
-              gv_byte(1, p[1:0], (ytop*80) + off[14:0])) bad = bad + 1;
+        for (p = 0; p < 4; p = p + 1) begin
+          read_gv_byte(1'b0, p[1:0], (ytop*80) + off[14:0], v0);
+          read_gv_byte(1'b1, p[1:0], (ytop*80) + off[14:0], v1);
+          if (v0 !== v1) bad = bad + 1;
+        end
       if (bad != 0)
         fail("the EGC row restore did not put the background back: the whiteline survives in some planes/bytes");
-      if (gv_byte(0, 2'd0, (ytop*80) + 2) !== bg0((ytop*80) + 2, 2'd0))
+      read_gv_byte(1'b0, 2'd0, (ytop*80) + 2, v0);
+      if (v0 !== bg0((ytop*80) + 2, 2'd0))
         fail("the EGC row restore wrote something other than the saved background");
 
-      if (gv_byte(0, 2'd1, (ytop*80) + 70) !== bg0((ytop*80) + 70, 2'd1))
+      read_gv_byte(1'b0, 2'd1, (ytop*80) + 70, v0);
+      if (v0 !== bg0((ytop*80) + 70, 2'd1))
         fail("a lane-2:3 chunk of the EGC row restore did not come back");
 
       for (integer which = 0; which < 2; which = which + 1) begin
@@ -563,15 +564,18 @@ module tb_pc9821_sprite;
         left = (which == 0) ? 64 : 112;
         top  = 8 + (which * 20);
         sprite_put(left, top, 16'hF0F0);
-        if (gv_byte(0, 2'd0, (top*80) + (left/8)) === bg0((top*80) + (left/8), 2'd0))
+        read_gv_byte(1'b0, 2'd0, (top*80) + (left/8), v0);
+        if (v0 === bg0((top*80) + (left/8), 2'd0))
           fail("the sprite erase did not change the background");
         egc_copy_rect_1_to_0_16(left, top, 16, 16);
         bad = 0;
         for (row = 0; row < 16; row = row + 1)
           for (off = 0; off < 2; off = off + 1)
-            for (p = 0; p < 4; p = p + 1)
-              if (gv_byte(0, p[1:0], (((top+row)*80) + (left/8)) + off[14:0]) !==
-                  gv_byte(1, p[1:0], (((top+row)*80) + (left/8)) + off[14:0])) bad = bad + 1;
+            for (p = 0; p < 4; p = p + 1) begin
+              read_gv_byte(1'b0, p[1:0], (((top+row)*80) + (left/8)) + off[14:0], v0);
+              read_gv_byte(1'b1, p[1:0], (((top+row)*80) + (left/8)) + off[14:0], v1);
+              if (v0 !== v1) bad = bad + 1;
+            end
         if (bad != 0)
           fail("the sprite restore left the erased footprint behind (black trails)");
       end

@@ -16,6 +16,7 @@ module tb_pc9821_crtc_stat_blank;
   wire [7:0] io_dout;
 
   // ==== DUT ====
+  wire [9:0] vline;
   pc9821_crtc dut (
       .crt31k(1'b0),
       .gfx_win_on(1'b0),
@@ -26,13 +27,13 @@ module tb_pc9821_crtc_stat_blank;
       .io_wr(io_wr),
       .io_addr(io_addr),
       .io_din(io_din),
-      .io_dout(io_dout)
+      .io_dout(io_dout),
+      .o_vline(vline)
   );
 
   integer errors = 0;
   integer total, high, rises, i, vblank_rises, vblank_high, vblank_total;
   reg prev;
-  wire [9:0] vline = dut.o_vline;
 
   // ==== CHECKS ====
   initial begin

@@ -16,7 +16,8 @@
 #   C8 the reset leg (then `out 0xF0`)   C0 REP start   C1 REP end / DEC/JNZ start
 #   C2 DEC/JNZ end / INC/DEC/JNZ start   CA INC/DEC/JNZ end
 #   C7 the absent-area fetch raised #UD at its own address   C3 checksum stored at 0000:0610    C4 the interrupt was taken
-#   C6 the re-request leg starts (IRQ0 + IRQ2)   C5 IRQ0 was taken after the IRQ2 ack
+#   C6 the re-request leg starts (IRQ0 + IRQ2 both pending under AEOI)
+#   C5 both IRQ0 and the immediate re-requested IRQ2 were taken
 #   CF done        EF the interrupt never arrived
 
 .intel_syntax noprefix
@@ -149,7 +150,7 @@ ud_done:
     out 0x02, al
     mov al, 0x80                # ICW3: slave on IR7
     out 0x02, al
-    mov al, 0x1d                # ICW4
+    mov al, 0x1d                # ICW4: SFNM, buffered master, normal EOI, 8086
     out 0x02, al
     mov al, 0xfb                # IMR: IRQ2 (VSYNC) only
     out 0x02, al
@@ -172,24 +173,54 @@ ud_done:
     mov dx, 0x0ee0
     out dx, al
 
-    # The re-request leg: IRQ2 (VSYNC) and IRQ0 unmasked. The bench raises IR0 a few
-    # platform cycles after the master acknowledges IRQ2, so the 8259's INT drops at that
-    # acknowledge and comes straight back for the higher-priority IRQ0 - for less than one
-    # CPU clock period at a throttled setting. A 486 samples INTR as a level, so IRQ0 must
-    # be taken once the IRQ2 handler's IRET sets IF again (the guest waits for it without a
-    # bound; the bench's own timeout is the verdict).
+    # The re-request leg (pure guest hardware stimulus, zero RTL pokes):
+    # Reprogram master 8259A with AEOI (ICW4 = 0x1F) so acknowledging IRQ0 leaves ISR clear
+    # and drops INTR for only 5 platform cycles (int_hold=4) before immediately re-asserting
+    # INTR for the already-pending IRQ2 (VSYNC) - strictly less than one throttled CPU clock
+    # period at <= 8 MHz. Because a 486 samples INTR as a level, IRQ2 must still be taken once
+    # int_irq0's IRET sets IF again.
     mov word ptr es:[0x20], PAYLOAD + (int_irq0 - payload)
     mov word ptr es:[0x22], 0
+    mov word ptr es:[0x28], PAYLOAD + (int_vsync_rr - payload)
+    mov word ptr es:[0x2a], 0
     mov byte ptr [0x0502], 0
-    mov al, 0xc6
-    out dx, al                  # the bench arms its IR0 trigger on this code
-    mov al, 0xfa                # IMR: IRQ0 and IRQ2
+    mov byte ptr [0x0503], 0
+    mov al, 0x11                # ICW1: cascade, edge, ICW4 follows (clears IRR/ISR)
+    out 0x00, al
+    mov al, 0x08                # ICW2: master base vector
     out 0x02, al
-    out 0x64, al                # re-arm the VSYNC interrupt
+    mov al, 0x80                # ICW3: slave on IR7
+    out 0x02, al
+    mov al, 0x1f                # ICW4: SFNM, buffered master, AEOI=1, 8086
+    out 0x02, al
+    mov al, 0xff                # mask all while arming both PIT0 (IRQ0) and VSYNC (IRQ2)
+    out 0x02, al
+    mov al, 0x30                # PIT ch0, LSB+MSB, mode 0 (drives out0 low)
+    out 0x77, al
+    mov al, 0x14                # count = 20 (~8 us at 2.4576 MHz -> out0 rises high)
+    out 0x71, al
+    xor al, al
+    out 0x71, al
+    out 0x64, al                # re-arm VSYNC interrupt (clears old req, arms next frame)
+    mov al, 0x0a                # OCW3: read IRR on port 0x00
+    out 0x00, al
+90: in  al, 0x00
+    and al, 0x05                # wait until BOTH IRQ0 (bit 0) and IRQ2 (bit 2) are in IRR
+    cmp al, 0x05
+    jne 90b
+    mov al, 0xc6
+    mov dx, 0x0ee0
+    out dx, al
+    mov al, 0xfa                # IMR: unmask IRQ0 and IRQ2 simultaneously
+    out 0x02, al
     sti
 9:  cmp byte ptr [0x0502], 0
     je  9b
+91: cmp byte ptr [0x0503], 0
+    je  91b
     cli
+    mov al, 0xff
+    out 0x02, al
     mov al, 0xc5
     mov dx, 0x0ee0
     out dx, al
@@ -208,11 +239,11 @@ int_ud:
     ljmp 0x0000, PAYLOAD + (ud_done - payload)
 
 int_irq0:
-    push ax
     inc byte ptr [0x0502]
-    mov al, 0x20                # non-specific EOI
-    out 0x00, al
-    pop ax
+    iret
+
+int_vsync_rr:
+    inc byte ptr [0x0503]
     iret
 
 int_vsync:

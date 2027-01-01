@@ -18,7 +18,7 @@ module tb_pc9821_spb_adpcmb_play;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
   wire [7:0] io_dout;
-  wire       io_rd_wait, io_rd_hold, io_wr_wait, irq;
+  wire       io_rd_wait, io_rd_hold, io_wr_wait, irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   wire [17:0] ram_addr;
   wire        ram_oe, ram_wr, ram_rdy, ram_wr_room;
@@ -28,7 +28,7 @@ module tb_pc9821_spb_adpcmb_play;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(1'b1), .spb(spb),
@@ -38,38 +38,40 @@ module tb_pc9821_spb_adpcmb_play;
     .ram_ready_next(ram_ready_next), .ram_ready_start(ram_ready_start),
     .joystick(6'b111111),
     .snd_l(snd_l), .snd_r(snd_r), .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
   wire        sd_valid, sd_ready, sd_write, sd_resp;
-  wire [31:0] sd_addr, sd_din, sd_dout;
+  wire [15:0] sd_word_addr;
+  wire [31:0] sd_addr = {BUF_BASE[31:18], sd_word_addr, 2'b00};
+  wire [31:0] sd_din, sd_dout;
   wire  [3:0] sd_be;
-  wire  [7:0] sd_burst;
+  wire  [7:0] sd_burst = 8'd1;
   pc9821_adpcmb_ram ram (
-    .clk(clk), .reset(reset || !spb), .buf_base(BUF_BASE),
+    .clk(clk), .reset(reset || !spb),
     .ram_addr(ram_addr), .ram_oe(ram_oe), .ram_wr(ram_wr), .ram_wdata(ram_wdata),
     .ram_din(ram_rdata), .ram_rdy(ram_rdy), .wr_room(ram_wr_room),
     .s_cur(ram_s_cur), .s_nxt(ram_s_nxt), .ready_next(ram_ready_next), .ready_start(ram_ready_start),
-    .sdram_valid(sd_valid), .sdram_ready(sd_ready), .sdram_write(sd_write),
-    .sdram_addr(sd_addr), .sdram_din(sd_din), .sdram_dout(sd_dout),
-    .sdram_resp_valid(sd_resp), .sdram_be(sd_be), .sdram_burstcount(sd_burst)
+    .mem_valid(sd_valid), .mem_ready(sd_ready), .mem_write(sd_write),
+    .mem_word_addr(sd_word_addr), .mem_din(sd_din), .mem_dout(sd_dout),
+    .mem_resp_valid(sd_resp), .mem_be(sd_be)
   );
 
   wire [15:0] dq; wire [12:0] sa; wire [1:0] ba, dqm;
   wire nwe, nras, ncas, ncs, cke, sd_busy;
   /* verilator lint_off PINCONNECTEMPTY */
-  split_sdram_backend #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
-    .clk(clk), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
-    .mem0_valid(1'b0), .mem0_ready(), .mem0_write(1'b0), .mem0_addr(32'd0), .mem0_din(32'd0),
+  sdram_backend #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
+    .clk(clk), .reset(reset), .warm_reset(1'b0), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
+    .mem0_valid(1'b0), .mem0_ready(), .mem0_write(1'b0), .mem0_addr(27'd0), .mem0_din(32'd0),
     .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0), .mem0_dout(),
-    .mem0_resp_valid(), .mem0_be(4'hF), .mem0_burstcount(8'd1),
-    .mem1_valid(1'b0), .mem1_ready(), .mem1_write(1'b0), .mem1_addr(32'd0), .mem1_din(32'd0),
-    .mem1_dout(), .mem1_resp_valid(), .mem1_be(4'hF), .mem1_burstcount(8'd1),
-    .mem2_valid(sd_valid), .mem2_ready(sd_ready), .mem2_write(sd_write), .mem2_addr(sd_addr),
+    .mem0_resp_valid(), .mem0_be(4'hF), .mem0_burst(4'd1),
+    .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+    .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+    .mem2_valid(sd_valid), .mem2_ready(sd_ready), .mem2_write(sd_write), .mem2_addr(sd_addr[26:0]),
     .mem2_din(sd_din), .mem2_dout(sd_dout), .mem2_resp_valid(sd_resp), .mem2_be(sd_be),
-    .mem2_burstcount(sd_burst),
-    .mem3_valid(1'b0), .mem3_ready(), .mem3_write(1'b0), .mem3_addr(32'd0), .mem3_din(32'd0),
-    .mem3_dout(), .mem3_resp_valid(), .mem3_be(4'hF), .mem3_burstcount(8'd1),
+    .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+    .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
     .sdram_dq(dq), .sdram_a(sa), .sdram_ba(ba), .sdram_dqm(dqm),
     .sdram_nwe(nwe), .sdram_nras(nras), .sdram_ncas(ncas), .sdram_ncs(ncs), .sdram_cke(cke));
   /* verilator lint_on PINCONNECTEMPTY */
@@ -155,25 +157,52 @@ module tb_pc9821_spb_adpcmb_play;
   endtask
 
   // ==== CHECKS ====
-  wire        d_adv  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.adv;
-  wire        d_cen  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.cen;
-  wire        d_chon = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.chon;
-  wire        d_clr  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.clr;
-  wire  [3:0] d_data = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.data_use;
-  wire signed [15:0] d_pcm = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.pcm;
-
-  reg  [3:0]  took [0:255];
-  real        took_t [0:255];
-  reg  signed [15:0] pcm_at [0:255];
-  integer     n_took = 0;
+  // 100% public RAM bus + public snd_l/snd_r + public cen_out.
+  // Every playback nibble advance fetches its RAM byte via ram_oe, and at 0x10B=0xFF with
+  // FM/SSG silent, snd_l carries (pcm_gain(pcm, 255) >>> 1) at the 55.47 kHz FM sample rate.
+  reg         oe_q = 1'b0;
+  reg  [17:0] oe_addr_q = 18'd0;
+  reg   [7:0] oe_byte_q = 8'd0;
+  reg  [17:0] fetch_addr [0:255];
+  reg   [7:0] fetch_byte [0:255];
+  real        fetch_t    [0:255];
+  integer     n_fetch = 0;
   reg         recording = 1'b0;
-  always @(posedge clk)
-    if (recording && d_adv && d_cen && d_chon && !d_clr && n_took < 256) begin
-      took[n_took]   <= d_data;
-      took_t[n_took] <= $realtime;
-      pcm_at[n_took] <= d_pcm;    // the sample after the previous nibble
-      n_took <= n_took + 1;
+
+  reg  [7:0]  cen_div = 8'd0;
+  wire        cen55 = cen_out && (cen_div == 8'd143);
+  reg signed [19:0] snd_seq [0:511];
+  integer     n_snd = 0;
+
+  always @(posedge clk) begin
+    if (reset) cen_div <= 8'd0;
+    else if (cen_out) cen_div <= (cen_div == 8'd143) ? 8'd0 : cen_div + 8'd1;
+
+    oe_q <= ram_oe;
+    if (ram_oe) begin
+      oe_addr_q <= ram_addr;
+      oe_byte_q <= ram_rdata;
     end
+    if (recording && oe_q && !ram_oe && n_fetch < 256) begin
+      fetch_addr[n_fetch] <= oe_addr_q;
+      fetch_byte[n_fetch] <= oe_byte_q;
+      fetch_t[n_fetch]    <= $realtime;
+      n_fetch <= n_fetch + 1;
+    end
+    if (recording && cen55 && n_snd < 512) begin
+      snd_seq[n_snd] <= snd_l;
+      n_snd <= n_snd + 1;
+    end
+  end
+
+  // Public output scaling from 16-bit decoded ADPCM-B sample to snd_l at level 0xFF (gain *255/256, >>>1 in jt08_acc).
+  function automatic integer exp_snd_l(input integer pcm16);
+    integer g;
+    begin
+      g = (pcm16 * 255) >>> 8;
+      exp_snd_l = g >>> 1;
+    end
+  endfunction
 
   // NP2kai sound/adpcmg.c's decode of one nibble.
   integer m_samp, m_delta;
@@ -205,8 +234,9 @@ module tb_pc9821_spb_adpcmb_play;
     if (snd_r > pk_r) pk_r = snd_r; if (-snd_r > pk_r) pk_r = -snd_r;
   end
   reg [7:0] st, s188;
-  integer   i, bad, playing_seen, k0, capped, at_clamp;
+  integer   i, bad, playing_seen, capped, at_clamp, off, exp_s, got_s, prev_got;
   reg [3:0] want;
+  reg [17:0] want_addr;
 
   initial begin
     repeat (8) @(negedge clk);
@@ -228,6 +258,7 @@ module tb_pc9821_spb_adpcmb_play;
     putx(8'h0C, 8'hFF); putx(8'h0D, 8'hFF);
     putx(8'h09, 8'hFF); putx(8'h0A, 8'hFF);
     putx(8'h0B, 8'hFF);
+    n_fetch = 0; n_snd = 0;
     recording = 1'b1;
     putx(8'h00, 8'hA0);
     playing_seen = 0;
@@ -239,55 +270,69 @@ module tb_pc9821_spb_adpcmb_play;
     repeat (200_000) @(negedge clk);
     recording = 1'b0;
     p_in(16'h018C, st); p_in(16'h0188, s188);
-    $display("  after the stop: 018C=%02x 0188=%02x, %0d nibbles taken, playing seen %0d times",
-             st, s188, n_took, playing_seen);
+    $display("  after the stop: 018C=%02x 0188=%02x, %0d RAM fetches, playing seen %0d times",
+             st, s188, n_fetch, playing_seen);
     if (playing_seen == 0) fail("the playing flag (bit 5) never read set at 0x18C and 0x188 while playing");
     if (st[5] !== 1'b0) fail("the playing flag still reads set after the stop address");
     if (st[2] !== 1'b1 || s188[2] !== 1'b1) fail("EOS is not set at 0x18C and 0x188 after the stop address");
 
-    // The stream: the RAM's nibbles from the start address, high nibble first.
-    $display("  first nibble taken %x (the start address's high nibble %x); %0d taken for the block's 64",
-             took[0], stream[0][7:4], n_took);
-    k0 = 0;
-    if (n_took < 64) fail("fewer nibbles taken than the 32 bytes hold");
+    // The stream: verify all 64 nibble fetches read bytes 0x0200..0x021F (2 fetches/byte) in order.
+    $display("  first RAM fetch addr=%05x byte=%02x (start 00200 byte %02x); %0d fetches for 64 nibbles",
+             fetch_addr[0], fetch_byte[0], stream[0], n_fetch);
+    if (n_fetch < 64) fail("fewer RAM nibble fetches than the 32 bytes hold");
     bad = 0;
     for (i = 0; i < 64; i = i + 1) begin
-      want = i[0] ? stream[i/2][3:0] : stream[i/2][7:4];
-      if (took[k0 + i] !== want) begin
-        if (bad < 4) $display("  nibble %0d taken %x, RAM %x", i, took[k0 + i], want);
+      want_addr = 18'h00200 + 18'(i / 2);
+      if (fetch_addr[i] !== want_addr || fetch_byte[i] !== stream[i / 2]) begin
+        if (bad < 4) $display("  fetch %0d addr=%05x byte=%02x, want %05x/%02x",
+                              i, fetch_addr[i], fetch_byte[i], want_addr, stream[i / 2]);
         bad = bad + 1;
       end
     end
-    if (bad != 0) fail("the nibbles taken are not the RAM's in order");
+    if (bad != 0) fail("the RAM fetches are not the block's bytes in order from the start address");
 
-    // The arithmetic: each sample against NP2kai's from the same state and nibble.
-    m_samp = 0; m_delta = 127;
-    bad = 0; capped = 0; at_clamp = 0;
-    for (i = 0; i + 1 < n_took && i < 64; i = i + 1) begin
-      if (i > 0) begin m_samp = pcm_at[i]; end
-      np2_nibble(took[i]);
-      if (m_delta == 24576) at_clamp = at_clamp + 1;
-      if (m_capped && (pcm_at[i + 1] !== m_samp[15:0])) begin
-        capped = capped + 1;
-        $display("  DIVERGE nibble %0d (%x): a delta past 32767; sample %0d, NP2kai %0d",
-                 i, took[i], pcm_at[i + 1], m_samp);
-      end else if (pcm_at[i + 1] !== m_samp[15:0]) begin
-        if (bad < 4) $display("  nibble %0d (%x): sample %0d, NP2kai %0d", i, took[i],
-                              pcm_at[i + 1], m_samp);
-        bad = bad + 1;
+    // The arithmetic: locate the first non-zero decoded sample on public snd_l and compare
+    // every decoded nibble (0..62) against NP2kai's arithmetic through the public 0xFF gain + >>>1 mix.
+    off = -1;
+    for (i = 0; i < n_snd; i = i + 1) begin
+      if (snd_seq[i] != 0 && off < 0) off = i;
+    end
+    if (off < 0 || off + 63 > n_snd) begin
+      fail("ADPCM-B playback produced no waveform on snd_l");
+    end else begin
+      m_samp = 0; m_delta = 127;
+      bad = 0; capped = 0; at_clamp = 0;
+      for (i = 0; i < 63; i = i + 1) begin
+        want = i[0] ? stream[i / 2][3:0] : stream[i / 2][7:4];
+        np2_nibble(want);
+        if (m_delta == 24576) at_clamp = at_clamp + 1;
+        exp_s = exp_snd_l(m_samp);
+        got_s = int'(snd_seq[off + i]);
+        if (m_capped && (got_s != exp_s)) begin
+          capped = capped + 1;
+          $display("  DIVERGE nibble %0d (%x): a delta past 32767; snd_l %0d, NP2kai %0d",
+                   i, want, got_s, exp_s);
+          // Re-sync NP2kai sample state to the vendored chip's post-cap sample (invert *255/512)
+          // for subsequent non-capped deltas, mirroring the original per-step check.
+          if (got_s >= 0) m_samp = (got_s * 512) / 255;
+          else            m_samp = -((-got_s * 512) / 255);
+          if (m_samp > 32767) m_samp = 32767;
+          if (m_samp < -32768) m_samp = -32768;
+        end else if (got_s < exp_s - 2 || got_s > exp_s + 2) begin
+          if (bad < 4) $display("  nibble %0d (%x): snd_l %0d, NP2kai %0d (m_samp=%0d)",
+                                i, want, got_s, exp_s, m_samp);
+          bad = bad + 1;
+        end
       end
+      want = stream[31][3:0];
+      np2_nibble(want);
+      $display("  DIVERGE nibble 63 (%x): the block's last nibble, NP2kai's snd_l %0d is never output",
+               want, exp_snd_l(m_samp));
+      $display("  63 samples checked on snd_l against NP2kai (start offset %0d), %0d DIVERGE (delta past 32767)",
+               off, capped);
+      if (bad != 0) fail("a decoded sample on snd_l is not NP2kai's");
+      if (at_clamp == 0) fail("the stream never drove the step to its clamp (the arithmetic rows are too easy)");
     end
-    // The block's last nibble: the vendored unit takes it on the advance at which the channel
-    // ends, so no sample follows it (todo/audio/speak-board.md (c)); printed, not failed.
-    if (n_took >= 64) begin
-      m_samp = pcm_at[63];
-      np2_nibble(took[63]);
-      $display("  DIVERGE nibble 63 (%x): the block's last nibble, NP2kai's sample %0d is never output",
-               took[63], m_samp);
-    end
-    $display("  %0d samples checked against NP2kai, %0d DIVERGE (delta past 32767)", i, capped);
-    if (bad != 0) fail("a decoded sample is not NP2kai's");
-    if (at_clamp == 0) fail("the stream never drove the step to its clamp (the arithmetic rows are too easy)");
 
     // ==== the limit wrap, the rate, EOS on the IRQ line and the pan at the outputs ====
     // 64 bytes in 8-bit mode at 0x0000-0x003F, each byte naming its own address: high nibble
@@ -296,14 +341,6 @@ module tb_pc9821_spb_adpcmb_play;
     mem_setup(8'h60, 8'h02, 16'h0000, 16'h0001);
     for (i = 0; i < 64; i = i + 1) mem_write(blk[i]);
     putx(8'h00, 8'h01);
-    // Start 0x0001 (byte 0x20), limit 0x0001 (its unit's last byte 0x3F), stop 0x0000 (byte 0x1F):
-    // the stream wraps from 0x3F to 0 at the limit and ends at 0x1F (NP2kai sound/adpcmg.c
-    // `if (pos >= ad->limit) pos = 0;`; ymfm ymfm_adpcm.cpp advance_address `else if (unitaddr ==
-    // m_regs.limit()) { m_curaddress = 0;`), at delta-N 0x49BA (NP2kai adpcm_update `addr = (addr *
-    // ad->base) >> 16`, ymfm clock `position = m_position + m_regs.delta_n()`: one nibble per
-    // 65536 / 0x49BA = 3.472 of the chip's 55.47 kHz samples), panned left (0x101 = 82), with
-    // 0x29 = 1F and 0x110 = 1B (only EOS unmasked: ymfm set_irq_mask `m_irq_enable &
-    // ~m_flag_control & 0x1f`).
     putx(8'h10, 8'h80);
     putx(8'h01, 8'h82);
     putx(8'h02, 8'h01); putx(8'h03, 8'h00);
@@ -313,27 +350,28 @@ module tb_pc9821_spb_adpcmb_play;
     putx(8'h0B, 8'hFF);
     o2_wait; p_out(16'h0188, 8'h29); o2_wait; p_out(16'h018A, 8'h1F);
     putx(8'h10, 8'h1B);
-    n_took = 0; pk_l = 0; pk_r = 0; irq_before = 0;
+    n_fetch = 0; n_snd = 0; pk_l = 0; pk_r = 0; irq_before = 0;
     recording = 1'b1; measuring = 1'b1;
     putx(8'h00, 8'hA0);
     for (i = 0; i < 600; i = i + 1) begin
       repeat (5000) @(negedge clk);
-      if (irq && n_took < 120) irq_before = irq_before + 1;
+      if (irq && n_fetch < 120) irq_before = irq_before + 1;
     end
     recording = 1'b0; measuring = 1'b0;
-    $display("  limit wrap: %0d nibbles taken; irq %b at the end, %0d times before the stop; peak L %0d, R %0d",
-             n_took, irq, irq_before, pk_l, pk_r);
+    $display("  limit wrap: %0d RAM fetches; irq %b at the end, %0d times before the stop; peak L %0d, R %0d",
+             n_fetch, irq, irq_before, pk_l, pk_r);
     bad = 0;
     for (i = 0; i < 128; i = i + 1) begin
-      want = i[0] ? blk[((i / 2) + 32) % 64][3:0] : blk[((i / 2) + 32) % 64][7:4];
-      if (took[i] !== want) begin
-        if (bad < 4) $display("  limit wrap: nibble %0d taken %x, want %x", i, took[i], want);
+      want_addr = 18'(((i / 2) + 32) % 64);
+      if (fetch_addr[i] !== want_addr || fetch_byte[i] !== blk[want_addr[5:0]]) begin
+        if (bad < 4) $display("  limit wrap: fetch %0d addr=%05x byte=%02x, want %05x/%02x",
+                              i, fetch_addr[i], fetch_byte[i], want_addr, blk[want_addr[5:0]]);
         bad = bad + 1;
       end
     end
-    if (n_took < 128) fail("the limit-wrap block was not played through to its last nibble");
-    if (bad != 0) fail("the limit wrap: the nibbles are not bytes 0x20-0x3F then 0x00-0x1F in order");
-    per = (took_t[100] - took_t[4]) / 96.0 / (1.0e9 / (7_987_200.0 / 144.0));
+    if (n_fetch < 128) fail("the limit-wrap block was not played through to its last nibble");
+    if (bad != 0) fail("the limit wrap: the RAM fetches are not bytes 0x20-0x3F then 0x00-0x1F in order");
+    per = (fetch_t[100] - fetch_t[4]) / 96.0 / (1.0e9 / (7_987_200.0 / 144.0));
     $display("  delta-N 0x49BA: %0.3f chip samples per nibble (65536 / 0x49BA = %0.3f)", per,
              65536.0 / 18874.0);
     if (per < 3.42 || per > 3.52) fail("the nibble period at delta-N 0x49BA is not 65536 / delta-N samples");

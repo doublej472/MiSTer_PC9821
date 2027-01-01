@@ -42,16 +42,45 @@ module tb_pc9821_trace;
       .out_ready(out_ready), .out_byte(out_byte), .out_we(out_we)
   );
 
+  // Second instance with ARM_RECORDS=0 to verify first-cycle (!started) trigger captures live PC.
+  reg         reset0 = 1'b1;
+  reg  [15:0] cs0 = 16'h0000;
+  reg  [31:0] eip0 = 32'h0000_0000;
+  reg         trig0 = 1'b0;
+  reg         out_ready0 = 1'b1;
+  wire [7:0]  out_byte0;
+  wire        out_we0;
+
+  pc9821_trace #(
+      .AW(3),
+      .STALL_CYCLES(24),
+      .ARM_RECORDS(0)
+  ) dut0 (
+      .clk(clk), .reset(reset0), .cs(cs0), .eip(eip0),
+      .ctx_addr(32'h000E_4321), .ctx_write(1'b0),
+      .ctx_valid(1'b1), .ctx_ready(1'b1),
+      .ctx_resp_valid(1'b0),
+      .ctx_fmem_valid(1'b0),
+      .trig(trig0),
+      .out_ready(out_ready0), .out_byte(out_byte0), .out_we(out_we0)
+  );
+
   // ==== CHECKS ====
 
   reg [7:0] cap [0:1023];
   integer   capn = 0;
+  reg [7:0] cap0 [0:1023];
+  integer   capn0 = 0;
   integer   errors = 0;
 
   always @(posedge clk) begin
-    if (out_we) begin
+    if (out_we && out_ready) begin
       cap[capn] = out_byte;
       capn = capn + 1;
+    end
+    if (out_we0 && out_ready0) begin
+      cap0[capn0] = out_byte0;
+      capn0 = capn0 + 1;
     end
   end
 
@@ -276,6 +305,92 @@ module tb_pc9821_trace;
             "the stall dump after a triggered dump ends on the stalled PC with the stall mark");
     end
     $display("  scenario 6: a triggered dump leaves the stall detector armed");
+
+    // Scenario 7: out_we stays asserted independent of out_ready under sink backpressure.
+    do_reset();
+    set_pc(16'hF800, 32'h0000_0600); hold(5);
+    set_pc(16'hF800, 32'h0000_0604); hold(5);
+    set_pc(16'hF800, 32'h0000_0608); hold(5);
+    set_pc(16'hF800, 32'h0000_060C); hold(5);
+    out_ready = 1'b0;
+    trig = 1'b1; @(posedge clk); trig = 1'b0;
+    @(posedge clk); #1;
+    check(out_we === 1'b1, "out_we must stay asserted while out_ready is low");
+    check(capn == 0, "no byte consumed while out_ready is low");
+    for (i = 0; i < 400; i = i + 1) begin
+      out_ready = (i % 3 == 0);
+      @(posedge clk);
+    end
+    out_ready = 1'b1;
+    hold(20);
+    check(capn == HDRL + CTXL + 4*LINE + FTRL, "backpressured dump emits exact byte count");
+    $display("  scenario 7: out_we independent of out_ready under backpressure");
+
+    // Scenario 8: coincident {moved, trig} must commit both old PC's dwell and trigger-cycle new PC.
+    @(negedge clk);
+    reset = 1'b1; capn = 0; trig = 1'b0; ctx_addr = 32'h000A_8000;
+    repeat (3) @(posedge clk);
+    @(negedge clk); reset = 1'b0;
+    set_pc(16'hF800, 32'h0000_0700); repeat (5) @(posedge clk);
+    @(negedge clk); set_pc(16'hF800, 32'h0000_0704); repeat (5) @(posedge clk);
+    @(negedge clk); set_pc(16'hF800, 32'h0000_0708); repeat (5) @(posedge clk);
+    @(negedge clk); set_pc(16'hF800, 32'h0000_070C); repeat (5) @(posedge clk);
+    @(negedge clk);
+    set_pc(16'hF800, 32'h0000_0710);
+    ctx_addr = 32'h000C_1234;
+    trig = 1'b1;
+    @(posedge clk);
+    @(negedge clk);
+    trig = 1'b0;
+    set_pc(16'hF800, 32'h0000_0799);
+    ctx_addr = 32'hDEAD_0000;
+    // Keep moving PC after dump finishes so stall detector does not fire a second dump.
+    for (i = 0; i < 200; i = i + 1) begin
+      @(negedge clk);
+      set_pc(16'hF800, (i % 2) ? 32'h0000_0799 : 32'h0000_079D);
+      @(posedge clk);
+    end
+    n_rec = (capn - HDRL - CTXL - FTRL) / LINE;
+    check(n_rec == 5, "coincident moved+trig dumps 5 entries (old dwell + new trigger PC)");
+    check(ctx_addr_of(HDRL) === 32'h000C_1234, "coincident moved+trig latches trigger-cycle CTX");
+    if (n_rec >= 5) begin
+      expect_line(3, 16'hF800, 32'h0000_070C, 16'd4);
+      expect_line(4, 16'hF800, 32'h0000_0710, 16'd0);
+    end
+    $display("  scenario 8: coincident moved+trig preserves both old PC and trigger PC");
+
+    // Scenario 9: ARM_RECORDS=0 first-cycle (!started) trigger captures live cs:eip, not stale 0.
+    @(negedge clk);
+    reset0 = 1'b1; capn0 = 0; trig0 = 1'b0;
+    repeat (3) @(posedge clk);
+    @(negedge clk);
+    reset0 = 1'b0;
+    cs0 = 16'hABCD; eip0 = 32'h1234_5678; trig0 = 1'b1;
+    @(posedge clk);
+    @(negedge clk);
+    trig0 = 1'b0;
+    for (i = 0; i < 120; i = i + 1) begin
+      @(negedge clk);
+      cs0 = 16'h9999; eip0 = (i % 2) ? 32'h8888_7777 : 32'h8888_777B;
+      @(posedge clk);
+    end
+    check(capn0 == HDRL + CTXL + 1*LINE + FTRL, "ARM_RECORDS=0 first-cycle trig dumps 1 entry");
+    if (capn0 >= HDRL + CTXL + 1*LINE) begin : chk0
+      integer b0;
+      reg [15:0] g0_cs, g0_dw;
+      reg [31:0] g0_eip;
+      b0 = HDRL + CTXL;
+      g0_cs  = {unhex(cap0[b0]), unhex(cap0[b0+1]), unhex(cap0[b0+2]), unhex(cap0[b0+3])};
+      g0_eip = {unhex(cap0[b0+5]), unhex(cap0[b0+6]), unhex(cap0[b0+7]), unhex(cap0[b0+8]),
+                unhex(cap0[b0+9]), unhex(cap0[b0+10]), unhex(cap0[b0+11]), unhex(cap0[b0+12])};
+      g0_dw  = {unhex(cap0[b0+14]), unhex(cap0[b0+15]), unhex(cap0[b0+16]), unhex(cap0[b0+17])};
+      if (g0_cs !== 16'hABCD || g0_eip !== 32'h1234_5678 || g0_dw !== 16'h0000) begin
+        errors = errors + 1;
+        $display("  FAIL  scenario 9: got %04X:%08X dwell %04X, expected ABCD:12345678 dwell 0000",
+                 g0_cs, g0_eip, g0_dw);
+      end
+    end
+    $display("  scenario 9: ARM_RECORDS=0 first-cycle trig captures live cs:eip");
 
     if (errors != 0) begin
       $display("TB_PC9821_TRACE: FAIL (%0d error(s))", errors);

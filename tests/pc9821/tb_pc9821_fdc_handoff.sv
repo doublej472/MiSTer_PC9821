@@ -70,7 +70,7 @@ module tb_pc9821_fdc_handoff;
 
   pc9821_dmac u_dma (
     .clk(clk), .reset(reset),
-    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dout_comb(),
+    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dma_1m_mask(1'b0), .dout_comb(),
     .dev_drq({1'b0, fdc_drq, 2'b00}), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(fdc_dma_out),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -97,7 +97,7 @@ module tb_pc9821_fdc_handoff;
   pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
-      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq), .res_done(),
+      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
@@ -243,11 +243,12 @@ module tb_pc9821_fdc_handoff;
 
   localparam integer COST_H1_DMA = 8192 * 1, COST_H2_DMA = 8192 * 1, COST_H3_DMA = 0;
   localparam integer COST_H5_DMA = 300 * 1,  COST_H11_DMA = 32 * 1;
-  localparam integer COST_H1_BASE  = 47018 + COST_H1_HPS + COST_H1_DMA,  COST_H1  = 47056 + COST_H1_DMA;
-  localparam integer COST_H2_BASE  = 67644 + COST_H2_HPS + COST_H2_DMA,  COST_H2  = 67699 + COST_H2_DMA;
-  localparam integer COST_H3_BASE  = 9520  + COST_H3_HPS + COST_H3_DMA,  COST_H3  = 9526  + COST_H3_DMA;
+  // Updated from pre-fix T84 counts after pc9821_fdd_media stopped issuing wasted post-sector bwant reads (-1834/-1827/-262/-1827).
+  localparam integer COST_H1_BASE  = 47018 + COST_H1_HPS + COST_H1_DMA,  COST_H1  = 45222 + COST_H1_DMA;
+  localparam integer COST_H2_BASE  = 67644 + COST_H2_HPS + COST_H2_DMA,  COST_H2  = 65872 + COST_H2_DMA;
+  localparam integer COST_H3_BASE  = 9520  + COST_H3_HPS + COST_H3_DMA,  COST_H3  = 9264  + COST_H3_DMA;
   localparam integer COST_H5_BASE  = 4609  + COST_H5_HPS + COST_H5_DMA,  COST_H5  = 5338  + COST_H5_DMA;
-  localparam integer COST_H11_BASE = 26884 + COST_H11_HPS + COST_H11_DMA, COST_H11 = 35115 + COST_H11_DMA;
+  localparam integer COST_H11_BASE = 26884 + COST_H11_HPS + COST_H11_DMA, COST_H11 = 33288 + COST_H11_DMA;
   always @(posedge clk) begin
     if (ch2_stb) begin
       nstb = nstb + 1;
@@ -380,12 +381,14 @@ module tb_pc9821_fdc_handoff;
       end
     end
   endtask
+  reg [7:0] cur_cyl = 8'h00;
   task automatic seek_to(input [7:0] c);
     begin
-      if (fdc.treg[0] != c) begin
+      if (cur_cyl != c) begin
         wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, c);
         wait_irq(200000, "seek");
         wr8(3'd1, 8'h08); get_result;
+        cur_cyl = c;
       end
     end
   endtask

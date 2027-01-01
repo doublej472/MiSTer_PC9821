@@ -34,6 +34,7 @@ module tb_pc9821_egc_mask_pattern;
   reg         cpu_valid = 1'b0, cpu_write = 1'b0;
   wire [31:0] cpu_dout;
   wire        cpu_ready, cpu_resp_valid;
+  wire        dbg_busy;
 
 
   wire        cl_valid, cl_write, cl_burst;
@@ -51,14 +52,15 @@ module tb_pc9821_egc_mask_pattern;
       .reg_access(reg_access), .reg_fgbg(reg_fgbg), .reg_ope(reg_ope),
       .reg_fg(reg_fg), .reg_mask(reg_mask), .reg_bg(reg_bg),
       .reg_sft(reg_sft), .reg_leng(reg_leng), .reg_shift_we(reg_shift_we),
-      .cpu_page(cpu_page), .cpu_offset(cpu_offset), .cpu_plane(cpu_plane),
+      .cpu_page(cpu_page), .cpu_offset(cpu_offset),
       .cpu_din(cpu_din), .cpu_be(cpu_be), .cpu_valid(cpu_valid),
       .cpu_write(cpu_write), .cpu_dout(cpu_dout), .cpu_ready(cpu_ready),
       .cpu_resp_valid(cpu_resp_valid),
       .cl_valid(cl_valid), .cl_ready(cl_ready), .cl_write(cl_write),
       .cl_addr(cl_addr), .cl_wdata(cl_wdata), .cl_wbe(cl_wbe),
       .cl_burst(cl_burst), .cl_wdata2(cl_wdata2),
-      .cl_rdata(cl_rdata), .cl_done(cl_done)
+      .cl_rdata(cl_rdata), .cl_done(cl_done),
+      .dbg_busy(dbg_busy), .dbg_egc_txn(), .dbg_egc_unit()
   );
 
 
@@ -202,7 +204,7 @@ module tb_pc9821_egc_mask_pattern;
         #1; dout = cpu_dout;
       end
       @(negedge clk);
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
       repeat (4) @(posedge clk);
     end
   endtask

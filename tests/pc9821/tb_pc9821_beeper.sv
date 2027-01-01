@@ -131,7 +131,7 @@ module tb_pc9821_beeper;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) iobus (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) iobus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   pc9821_pit #(.SYS_CLOCK_HZ(50_000_000)) pit (
@@ -142,7 +142,10 @@ module tb_pc9821_beeper;
 
   wire speaker = ~beep_mute & pit_out1;
 
-  /* verilator lint_off PINCONNECTEMPTY */
+  wire [19:0] mix_dry_l, mix_dry_r;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        mix_valid;
+  /* verilator lint_on UNUSEDSIGNAL */
   pc9821_audio_mix u_mix (
       .clk_sys(clk), .clk_audio(clk),
       .out_level(2'd0),
@@ -151,13 +154,9 @@ module tb_pc9821_beeper;
       .vol_spk(2'd3), .vol_en_cd(2'b11),
       .sample_86_l(20'd0), .sample_86_r(20'd0), .vol_mt32(5'd0), .mt32_in_l(20'd0), .mt32_in_r(20'd0), .cdda_l(20'd0), .cdda_r(20'd0),
       .beep_on(~beep_mute), .speaker(speaker), .beep_vol(beep_vol),
-      .mix_dry_l(), .mix_dry_r(), .valid()
+      .mix_dry_l(mix_dry_l), .mix_dry_r(mix_dry_r), .valid(mix_valid)
   );
-  /* verilator lint_on PINCONNECTEMPTY */
-  /* verilator lint_off UNUSEDSIGNAL */
-  wire [19:0] beep_s = u_mix.beep_s;
-  /* verilator lint_on UNUSEDSIGNAL */
-  wire signed [19:0] spk_out = beep_s;
+  wire signed [19:0] spk_out = $signed(mix_dry_l);
 
   integer errors = 0;
   integer i;
@@ -313,7 +312,7 @@ module tb_pc9821_beeper;
       errors = errors + 1;
     end
     // ...and the beeper VOLUME powers up at code 3: the measured 0x871E power-up image is
-    // 0x3E (pc9821_iobus sdip_powerup(3), the machine's bank-A image 7C 02 76 3E ...), and
+    // 0x3E (pc9821_iobus_harness sdip_powerup(3), the machine's bank-A image 7C 02 76 3E ...), and
     // NP2kai io/dipsw.c:44-57 takes BEEP_VOL as (value >> 2) & 3 = 3. Read before any write.
     if (beep_vol !== 2'd3) begin
       $display("FAIL: beep_vol at power-up is %0d, want 3 (0x871E image 0x3E)", beep_vol);
@@ -427,11 +426,19 @@ module tb_pc9821_beeper;
       end
       repeat (64) @(posedge clk);       // the volume crosses to CLK_AUDIO (pc9821_audio_mix level_cdc)
       wait (speaker === 1'b1);
-      repeat (4) @(posedge clk);
+      repeat (30) @(posedge clk);       // settle 3 10-cycle mixer frames
       hi = spk_out;
+      if (mix_dry_l !== mix_dry_r) begin
+        $display("FAIL: beeper L/R mismatch on high half (%0d vs %0d)", $signed(mix_dry_l), $signed(mix_dry_r));
+        errors = errors + 1;
+      end
       wait (speaker === 1'b0);
-      repeat (4) @(posedge clk);
+      repeat (30) @(posedge clk);
       lo = spk_out;
+      if (mix_dry_l !== mix_dry_r) begin
+        $display("FAIL: beeper L/R mismatch on low half (%0d vs %0d)", $signed(mix_dry_l), $signed(mix_dry_r));
+        errors = errors + 1;
+      end
       $display("  beeper volume code %0d -> high %0d, low %0d (want a %0d peak-to-peak about zero)",
                c, hi, lo, c * 1024);
       if (hi - lo !== 20'(c * 1024) || hi + lo !== 20'sd0) begin
@@ -452,11 +459,11 @@ module tb_pc9821_beeper;
     // NP2kai generates exactly nothing at vol 0 (sound/beepg.c:166).
     write_byte(16'h871E, 8'h32);
     wait (speaker === 1'b1);
-    repeat (4) @(posedge clk);
+    repeat (30) @(posedge clk);
     if (spk_out !== 20'sd0)
       fail("beeper volume 0 must be an exact mute, not an attenuated leak");
     wait (speaker === 1'b0);
-    repeat (4) @(posedge clk);
+    repeat (30) @(posedge clk);
     if (spk_out !== 20'sd0)
       fail("beeper volume 0 must be an exact mute on the tone's low half too");
 

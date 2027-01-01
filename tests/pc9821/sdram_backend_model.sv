@@ -16,7 +16,7 @@ module sdram_backend_model #(
     input  wire [31:0] din,
     input  wire [31:0] din_hi,
     input  wire        gath,
-    input  wire [440:0] gath_extra,
+    input  wire [sdram_pkg::GATH_EXTRA_W-1:0] gath_extra,
     input  wire [3:0]  be,
     input  wire [7:0]  burstcount,
 
@@ -96,16 +96,16 @@ module sdram_backend_model #(
             if (be[3]) mem[widx][31:24] <= din[31:24];
             if (gath) begin : gath_apply
               integer j;
-              reg [62:0] gent;
+              reg [sdram_pkg::GENT_W-1:0] gent;
               reg [WORDS_LOG2-1:0] gidx;
-              for (j = 1; j < 8; j = j + 1) begin
+              for (j = 1; j < sdram_pkg::GATHER_MAX; j = j + 1) begin
                 if (j < ((burstcount == 8'd0) ? 8'd1 : burstcount)) begin
-                  gent = gath_extra[(j-1)*63 +: 63];
-                  gidx = gent[38 +: WORDS_LOG2];
-                  if (gent[0]) mem[gidx][7:0]   <= gent[11:4];
-                  if (gent[1]) mem[gidx][15:8]  <= gent[19:12];
-                  if (gent[2]) mem[gidx][23:16] <= gent[27:20];
-                  if (gent[3]) mem[gidx][31:24] <= gent[35:28];
+                  gent = gath_extra[(j-1)*sdram_pkg::GENT_W +: sdram_pkg::GENT_W];
+                  gidx = gent[sdram_pkg::GENT_ADDR_LO + 2 +: WORDS_LOG2];
+                  if (gent[sdram_pkg::GENT_BE_LO + 0]) mem[gidx][7:0]   <= gent[sdram_pkg::GENT_DIN_LO +  0 +: 8];
+                  if (gent[sdram_pkg::GENT_BE_LO + 1]) mem[gidx][15:8]  <= gent[sdram_pkg::GENT_DIN_LO +  8 +: 8];
+                  if (gent[sdram_pkg::GENT_BE_LO + 2]) mem[gidx][23:16] <= gent[sdram_pkg::GENT_DIN_LO + 16 +: 8];
+                  if (gent[sdram_pkg::GENT_BE_LO + 3]) mem[gidx][31:24] <= gent[sdram_pkg::GENT_DIN_LO + 24 +: 8];
                 end
               end
             end else if ((burstcount == 8'd2) && ((widx + 1) < WORDS)) begin

@@ -34,6 +34,7 @@ module tb_pc9821_gdc2_xe10_lnx;
   reg  [31:0] cpu_din = 32'd0;
   reg  [3:0]  cpu_be = 4'd0;
   reg         cpu_valid = 1'b0;
+  reg         cpu_write = 1'b1;
   wire [31:0] cpu_dout;
   wire [31:0] cpu_line_word;
   wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid;
@@ -51,7 +52,6 @@ module tb_pc9821_gdc2_xe10_lnx;
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout), .gdc_5m(gdc_clk[0] && gdc_clk[1]),
-      .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),
       .vline(10'd0), .vtotal(10'd0), .m_vbp(6'd25), .display_page(1'b0),
       .stat_blank(1'b0), .stat_vsync(1'b0),
       .egc_mem_gate(1'b0), .grcg_cg_gate(grcg_expand),
@@ -70,7 +70,7 @@ module tb_pc9821_gdc2_xe10_lnx;
       .access_page(1'b0),
       .win_plane(win_plane), .win_offset(win_offset),
       .cpu_din(cpu_din), .cpu_be(cpu_be), .cpu_line_read(1'b0),
-      .cpu_valid(cpu_valid), .cpu_write(1'b1),
+      .cpu_valid(cpu_valid), .cpu_write(cpu_write),
       .cpu_dout(cpu_dout), .cpu_line_word(cpu_line_word),
       .cpu_ready(cpu_ready), .cpu_resp_valid(cpu_resp_valid),
       .cpu_line_word_valid(cpu_line_word_valid),
@@ -122,27 +122,27 @@ module tb_pc9821_gdc2_xe10_lnx;
   function automatic [1:0] lane_at(input [19:0] a);
     lane_at = (a >= 20'hE0000) ? 2'd3 : (a >= 20'hB8000) ? 2'd2 : (a >= 20'hB0000) ? 2'd1 : 2'd0;
   endfunction
-  function automatic [7:0] byte_at(input [19:0] a);
-    reg [15:0] i;
-    begin
-      i = {1'b0, a[14:0]};
-      case (lane_at(a))
-        2'd0: byte_at = dut.u_gmem.mem0[i];
-        2'd1: byte_at = dut.u_gmem.mem1[i];
-        2'd2: byte_at = dut.u_gmem.mem2[i];
-        default: byte_at = dut.u_gmem.mem3[i];
-      endcase
-    end
-  endfunction
-  // One CPU byte store through the plane window, so the GRCG sees it as the machine's store did.
+  // One CPU byte store/load through the plane window.
   task automatic cpu_store(input [19:0] a, input [7:0] v);
     begin
       @(negedge clk_sys);
       win_plane = lane_at(a); win_offset = {a[14:2], 2'b00};
-      cpu_be = 4'b0001 << a[1:0]; cpu_din = {4{v}}; cpu_valid = 1'b1;
+      cpu_be = 4'b0001 << a[1:0]; cpu_din = {4{v}}; cpu_write = 1'b1; cpu_valid = 1'b1;
       while (!cpu_ready) @(negedge clk_sys);
       @(negedge clk_sys); cpu_valid = 1'b0; cpu_be = 4'd0;
       repeat (2) @(posedge clk_sys);
+    end
+  endtask
+  task automatic cpu_load(input [19:0] a, output [7:0] v);
+    begin
+      @(negedge clk_sys);
+      win_plane = lane_at(a); win_offset = {a[14:2], 2'b00};
+      cpu_be = 4'b0001 << a[1:0]; cpu_din = 32'd0; cpu_write = 1'b0; cpu_valid = 1'b1;
+      while (!cpu_ready) @(negedge clk_sys);
+      @(negedge clk_sys); cpu_valid = 1'b0; cpu_be = 4'd0;
+      while (!cpu_resp_valid) @(negedge clk_sys);
+      v = cpu_dout[{a[1:0], 3'b000} +: 8];
+      @(negedge clk_sys);
     end
   endtask
 
@@ -183,7 +183,7 @@ module tb_pc9821_gdc2_xe10_lnx;
         3'd4: begin
           n = 0;
           for (k = 0; k < XL_B[i]; k = k + 1) begin
-            g = byte_at(XL_A[i] + k[19:0]);
+            cpu_load(XL_A[i] + k[19:0], g);
             if (XL_D[XL_OFF[i] + k][8]) $write("%02x%0s", g, (k % 16 == 15 || k + 1 == XL_B[i]) ? "\n" : " ");
             else if (g !== XL_D[XL_OFF[i] + k][7:0]) begin
               if (n < 4) $display("MISMATCH step %0d (%0s) byte %0d: %02x, Xe10 %02x", i, XL_TXT[i], k, g,

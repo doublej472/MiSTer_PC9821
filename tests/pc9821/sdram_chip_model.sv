@@ -225,6 +225,9 @@ module sdram_chip_model #(
             ref_gap   <= 32'd1;
             cbr_seen  <= cbr_seen + 1;
         end else if (ref_seen) begin
+            if ((REFRESH_INTERVAL > 0) && (ref_gap > REFRESH_INTERVAL))
+                $fatal(1, "sdram_chip_model: %0d cycles since the last AutoRefresh (limit %0d): refresh starved",
+                       ref_gap, REFRESH_INTERVAL);
             ref_gap <= ref_gap + 32'd1;
         end
 

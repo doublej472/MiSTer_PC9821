@@ -12,7 +12,7 @@ module tb_pc9821_msw_switch;
   always #5 clk_sys = ~clk_sys;
 
   reg  rst_n_sys = 1'b0;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   reg  [13:0] tram_cpu_addr = 14'd0;
   reg  [ 7:0] tram_cpu_din  = 8'h00;
@@ -33,7 +33,7 @@ module tb_pc9821_msw_switch;
       .io_wr(io_wr), .io_rd(1'b0), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
       .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
-      .cfg_fdd_mode(cfg_fdd_mode),
+      .boot_order_sel(boot_order_sel),
       .cfg_seed_reload(1'b0)
   );
 
@@ -125,13 +125,13 @@ module tb_pc9821_msw_switch;
     $display("  (a) entry 0: 0xA3FF2 = 0x%02x (the machine's own switch byte), 0xA3FEA = 0x%02x (bits 2:0 = 4 = 640 KB, hardcoded)",
              fdd_byte, base_byte);
 
-    cfg_fdd_mode = 3'd1;
+    boot_order_sel = 3'd1;
     machine_reset;
     expect_cells(8'h21, 8'h0C, "(b) the reset must seed the OSD's switch value and keep the hardcoded base");
     $display("  (b) Boot order 1 (0x20): 0xA3FF2 = 0x%02x, 0xA3FEA = 0x%02x (still 640 KB)",
              fdd_byte, base_byte);
 
-    cfg_fdd_mode = 3'd2;
+    boot_order_sel = 3'd2;
     for (i = 0; i < 64; i = i + 1) @(posedge clk_sys);
     expect_cells(8'h21, 8'h0C, "(c) a mid-run change must not move the cells");
     $display("  (c) mid-run change to Boot order 2: cells unchanged (0x%02x/0x%02x)",
@@ -142,19 +142,19 @@ module tb_pc9821_msw_switch;
     $display("  (d) after the reset: 0xA3FF2 = 0x%02x, 0xA3FEA = 0x%02x (still 640 KB)",
              fdd_byte, base_byte);
 
-    cfg_fdd_mode = 3'd0;
+    boot_order_sel = 3'd0;
     machine_reset;
     expect_cells(8'h01, 8'h0C, "(e) a reset on entry 0 must restore the measured bytes");
     $display("  (e) back on entry 0: 0x%02x/0x%02x", fdd_byte, base_byte);
 
     // Nibbles per fdd_ref_nib: ITF BANK7@0x5999/0x599B/0x59A0, NP2kai bios1b.c:883-926.
     for (i = 0; i < 7; i = i + 1) begin
-      cfg_fdd_mode = i[2:0];
+      boot_order_sel = i[2:0];
       machine_reset;
       expect_cells({fdd_ref_nib(i[2:0]), 4'h1}, 8'h0C, "(f) every legal encoding must round-trip");
     end
     $display("  (f) all seven encodings round-trip: 0x01/0x21/0x41/0x61/0xA1/0xB1/0xC1, base always 0x0C");
-    cfg_fdd_mode = 3'd7;
+    boot_order_sel = 3'd7;
     machine_reset;
     expect_cells(8'h01, 8'h0C, "(f) an unoffered position must describe the measured machine");
     $display("  (f) the unoffered FDD position (7) decodes to the measured 0x01/0x0C");
@@ -168,6 +168,17 @@ module tb_pc9821_msw_switch;
       errors = errors + 1;
     end else
       $display("  (g) guest write with MODE FF1 bit 6 set: 0xA3FEA = 0x55");
+
+    // Odd-cycle (1-cycle) reset must still seed BOTH MSW_FDD and MSW_BASEM with the new boot_order_sel.
+    boot_order_sel = 3'd2;
+    @(negedge clk_sys);
+    rst_n_sys = 1'b0;
+    @(posedge clk_sys);
+    @(negedge clk_sys);
+    rst_n_sys = 1'b1;
+    repeat (4) @(posedge clk_sys);
+    expect_cells(8'h41, 8'h0C, "(h) single-cycle reset must seed both MSW_FDD and MSW_BASEM");
+    $display("  (h) single-cycle reset seeded 0xA3FF2 = 0x%02x, 0xA3FEA = 0x%02x", fdd_byte, base_byte);
 
   // ==== VERDICT ====
     if (errors == 0) begin

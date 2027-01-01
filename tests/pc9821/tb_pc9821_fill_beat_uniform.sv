@@ -98,10 +98,9 @@ module tb_pc9821_fill_beat_uniform;
   wire       font_word_valid;
   wire [31:0] font_word_data;
 
-  wire [31:0] fmem_addr, fmem_din;
-  wire        fmem_valid, fmem_write;
-  wire  [3:0] fmem_be;
-  wire  [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg         fmem_ready = 1, fmem_resp_valid = 0;
   reg  [31:0] fmem_dout = 32'd0;
 
@@ -174,10 +173,9 @@ module tb_pc9821_fill_beat_uniform;
   wire        scan_dot_act = 1'b1;
   wire  [7:0] peg_packed_idx;
   wire        peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire        pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire        pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire        pmem_resp_valid = 1'b0;
@@ -193,6 +191,8 @@ module tb_pc9821_fill_beat_uniform;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   // ==== STIMULUS ====
@@ -518,13 +518,13 @@ module tb_pc9821_fill_beat_uniform;
     check_fill("map-route", 32'h0002_0000,
                32'h1122_3344, 32'h5566_7788, 32'h99AA_BBCC, 32'hDDEE_FF00, 1'b0);
 
-    // ---- PEGC register file (0xE0100), the view up: four beats of the same dword.
-    // ---- Only 0xE0102 bit 0 reads back (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50), so 0x5A55FF01 reads 0x00010000.
+    // ---- PEGC register file (0xE0100), the view up: per-beat register-map dwords (0xE0100..0xE010C).
+    // ---- Only 0xE0102 bit 0 reads back (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50), so 0xE0100 reads 0x00010000 and 0xE0104..0C read 0.
     pegc_256 = 1'b1;
     repeat (2) @(negedge clk);
     cpu_store(32'h000E_0100, 32'h5A55_FF01, 4'hF);
     check_fill("pegc-regs", 32'h000E_0100,
-               32'h0001_0000, 32'h0001_0000, 32'h0001_0000, 32'h0001_0000, 1'b0);
+               32'h0001_0000, 32'h0000_0000, 32'h0000_0000, 32'h0000_0000, 1'b0);
     pegc_256 = 1'b0;
     repeat (2) @(negedge clk);
 

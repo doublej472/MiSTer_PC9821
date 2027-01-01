@@ -1,5 +1,5 @@
 // ==== WHAT THIS PROVES ====
-// The 86-PCM block's area rewrite (the IRQ threshold held as an 8-bit count plus a ceiling flag, the 0xA466 volume leaving the block as its attenuation nibble for the board's join instead of a multiply, the SDRAM write FIFO's entries as unreset memory, the buffer address concatenated under the 32 KiB-aligned base instead of added, and the read request's don't-care write data left alone) is cycle-for-cycle identical to the pre-rewrite block (pc9821_pcm86_ref.sv, the two modules as of 3b134fe4; its 0xA466 bits 7:5 read through the Xe10's per-flag, per-format lag after a 0xA46C write, docs/probes/XUNI-XE10-PCMST.TXT LATG): over a random mix of 0xA466/0xA468/0xA46A/0xA46C writes (buffer resets, every rate and format, thresholds including 0xFF, byte bursts that fill the write FIFO) against a random-latency SDRAM, the read data whenever the address is one of the block's seven ports 0xA462-0xA46E (the decode the system reads it under) and, on every clock, the write wait, the interrupt, the DAC words (the reference's held frame while playing, before its volume multiply), the attenuation nibble (the complement of the reference's vol5), the logical count and the SDRAM request (valid, write, byte enable, burst count, and the address and write data whenever they are meaningful) match. The 0xA46A DAC control's Xe10 read-back, its taking of a low-nibble-F write (tb_pc9821_pcm86, docs/probes/XAUTO2-XE10-PCMK.TXT DACRB) and its bit-0 mute (tb_pc9821_pcm86_dacmute, docs/probes/XAUTO2-XE10-AUDFMT.TXT) are the intended differences: the reference's 0xA46A read is compared through (v | 80) & F7, a DAC-control write with a low nibble of F is driven as E, and the reference's DAC words are compared as 0 while its DAC control's bit 0 is set.
+// The 86-PCM block's area rewrite (the IRQ threshold held as an 8-bit count plus a ceiling flag, the 0xA466 volume leaving the block as its attenuation nibble for the board's join instead of a multiply, the SDRAM write FIFO's entries as unreset memory, the buffer address concatenated under the 32 KiB-aligned base instead of added, and the read request's don't-care write data left alone) is cycle-for-cycle identical to the pre-rewrite block (pc9821_pcm86_ref.sv, the two modules as of 3b134fe4; its 0xA466 bits 7:5 read through the Xe10's per-flag, per-format lag after a 0xA46C write, docs/probes/XUNI-XE10-PCMST.TXT LATG): over a random mix of 0xA466/0xA468/0xA46A/0xA46C writes (buffer resets, every rate and format, thresholds including 0xFF, byte bursts that fill the write FIFO) against a random-latency SDRAM, the read data whenever the address is one of the block's seven ports 0xA462-0xA46E (the decode the system reads it under) and, on every clock, the write wait, the interrupt, the DAC words (the reference's held frame while playing, before its volume multiply), the attenuation nibble (the complement of the reference's vol5), the logical count and the SDRAM request (valid, write, byte enable, burst count, and the address and write data whenever they are meaningful) match. The 0xA46A DAC control's Xe10 read-back, its taking of a low-nibble-F write (tb_pc9821_pcm86, docs/probes/XAUTO2-XE10-PCMK.TXT DACRB), its bit-0 mute (tb_pc9821_pcm86_dacmute, docs/probes/XAUTO2-XE10-AUDFMT.TXT) and 0xA46E not stalling on the write FIFO are the intended differences: the reference's 0xA46A read is compared through (v | 80) & F7, a DAC-control write with a low nibble of F is driven as E, the reference's DAC words are compared as 0 while its DAC control's bit 0 is set, and the reference's write wait is gated to 0xA46C/0xA46D.
 // ==== DUT ====
 // ==== CHECKS ====
 // ==== VERDICT ====
@@ -61,7 +61,7 @@ module tb_pc9821_pcm86_equiv;
   reg  [7:0]  io_din = 8'h00;
 
   wire [7:0]  d_dout, r_dout;
-  wire        d_rw, r_rw, d_ww, r_ww, d_irq, r_irq;
+  wire        d_ww_raw, d_ww, r_ww, d_irq, r_irq;
   wire signed [15:0] d_sl, r_sl, d_sr, r_sr;
   wire        [3:0]  d_att;
   wire signed [15:0] r_wl = (ref0.fifo[7] && !ref0.dactrl[0]) ? ref0.hold_l : 16'sd0;
@@ -72,20 +72,41 @@ module tb_pc9821_pcm86_equiv;
   wire  [3:0] d_be, r_be;
   wire  [7:0] d_bc, r_bc;
 
+  wire        d_mv, d_mrdy, d_mw, d_mresp;
+  wire [14:0] d_ma;
+  wire  [7:0] d_mdin, d_mdout;
+  wire [26:0] d_a27;
+  assign d_a  = {5'd0, d_a27};
+  assign d_bc = 8'd1;
+
   pcm86_eq_sdram d_mem (.clk(clk), .reset(reset), .valid(d_v), .ready(d_rdy), .write(d_w), .addr(d_a),
                         .din(d_din), .be(d_be), .dout(d_dq), .resp_valid(d_resp));
   pcm86_eq_sdram r_mem (.clk(clk), .reset(reset), .valid(r_v), .ready(r_rdy), .write(r_w), .addr(r_a),
                         .din(r_din), .be(r_be), .dout(r_dq), .resp_valid(r_resp));
 
+  mem_byte_port #(.AW(15)) d_port (
+    .clk(clk), .reset(reset), .base_addr(BUF_BASE[26:0]),
+    .req_valid(d_mv), .req_ready(d_mrdy), .req_write(d_mw),
+    .req_addr(d_ma), .req_wdata(d_mdin), .resp_rdata(d_mdout), .resp_valid(d_mresp),
+    .sdram_valid(d_v), .sdram_ready(d_rdy), .sdram_write(d_w),
+    .sdram_addr(d_a27), .sdram_din(d_din), .sdram_dout(d_dq),
+    .sdram_resp_valid(d_resp), .sdram_be(d_be));
+
+  wire pcm_cs = (io_addr == 16'hA462) || (io_addr == 16'hA464) || (io_addr == 16'hA466) ||
+                (io_addr == 16'hA468) || (io_addr == 16'hA46A) || (io_addr == 16'hA46C) ||
+                (io_addr == 16'hA46E);
+  // Caller gates pcm86's data-port backpressure onto the bus wait for 0xA46C/0xA46D (matches ref0's r_ww_x).
+  assign d_ww = (io_addr[15:1] == 15'h5236) && d_ww_raw;
+  wire io_wr_bus = io_wr && !d_ww;
   pc9821_pcm86 #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
-    .clk(clk), .reset(reset), .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
-    .io_dout(d_dout), .io_rd_wait(d_rw), .io_wr_wait(d_ww), .snd_l(d_sl), .snd_r(d_sr), .snd_att(d_att), .irq(d_irq),
-    .dbg_count(d_cnt), .buf_base(BUF_BASE),
-    .sdram_valid(d_v), .sdram_ready(d_rdy), .sdram_write(d_w), .sdram_addr(d_a), .sdram_din(d_din),
-    .sdram_dout(d_dq), .sdram_resp_valid(d_resp), .sdram_be(d_be), .sdram_burstcount(d_bc));
+    .clk(clk), .reset(reset), .soft_reset(1'b0), .reg_sel(io_addr[3:1]), .io_wr(io_wr_bus), .io_din(io_din),
+    .io_dout(d_dout), .io_wr_wait(d_ww_raw), .snd_l(d_sl), .snd_r(d_sr), .snd_att(d_att), .irq(d_irq),
+    .dbg_count(d_cnt),
+    .mem_valid(d_mv), .mem_ready(d_mrdy), .mem_write(d_mw), .mem_addr(d_ma), .mem_wdata(d_mdin),
+    .mem_rdata(d_mdout), .mem_resp_valid(d_mresp));
   pc9821_pcm86_ref #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) ref0 (
-    .clk(clk), .reset(reset), .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
-    .io_dout(r_dout), .io_rd_wait(r_rw), .io_wr_wait(r_ww), .snd_l(r_sl), .snd_r(r_sr), .irq(r_irq),
+    .clk(clk), .reset(reset), .io_addr(io_addr), .io_wr(io_wr_bus), .io_din(io_din),
+    .io_dout(r_dout), .io_wr_wait(r_ww), .snd_l(r_sl), .snd_r(r_sr), .irq(r_irq),
     .dbg_count(r_cnt), .buf_base(BUF_BASE),
     .sdram_valid(r_v), .sdram_ready(r_rdy), .sdram_write(r_w), .sdram_addr(r_a), .sdram_din(r_din),
     .sdram_dout(r_dq), .sdram_resp_valid(r_resp), .sdram_be(r_be), .sdram_burstcount(r_bc));
@@ -109,7 +130,7 @@ module tb_pc9821_pcm86_equiv;
   localparam integer LAG_F2 = ((SYS_CLOCK_HZ / 1000) * 300 + 500_000) / 1_000_000;
   localparam integer LAG_F4 = ((SYS_CLOCK_HZ / 1000) * 510 + 500_000) / 1_000_000;
   localparam integer LAG_E  = ((SYS_CLOCK_HZ / 1000) * 300 + 500_000) / 1_000_000;
-  wire       r_wr_data = io_wr && (io_addr[3:1] == 3'b110);
+  wire       r_wr_data = io_wr_bus && (io_addr[3:1] == 3'b110);
   reg  [2:0] r_st_q = 3'b010;
   integer    r_age = 255;
   wire integer r_lag_full = (ref0.nbytes == 3'd1) ? LAG_F1 : (ref0.nbytes == 3'd4) ? LAG_F4 : LAG_F2;
@@ -135,17 +156,15 @@ module tb_pc9821_pcm86_equiv;
   // 0xA46A: the reference's read through the Xe10's (v | 80) & F7 (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB).
   wire [7:0] r_dout_x = (io_addr == 16'hA46A) ? ((r_dout | 8'h80) & 8'hF7) :
                         (io_addr == 16'hA466) ? {r_st_q, r_dout[4:0]} : r_dout;
-
-  wire pcm_cs = (io_addr == 16'hA462) || (io_addr == 16'hA464) || (io_addr == 16'hA466) ||
-                (io_addr == 16'hA468) || (io_addr == 16'hA46A) || (io_addr == 16'hA46C) ||
-                (io_addr == 16'hA46E);
+  // Spare port 0xA46E/0xA46F no longer stalls on the write FIFO; gate reference io_wr_wait to 0xA46C/0xA46D.
+  wire       r_ww_x   = r_ww && (io_addr[15:1] == 15'h5236);
 
   always @(posedge clk) begin
     cyc <= cyc + 1;
-    if ((pcm_cs && d_dout !== r_dout_x) || d_rw !== r_rw || d_ww !== r_ww || d_irq !== r_irq ||
+    if ((pcm_cs && d_dout !== r_dout_x) || d_ww !== r_ww_x || d_irq !== r_irq ||
         d_sl !== r_wl || d_sr !== r_wr || (!reset && d_att !== ~ref0.vol5) || d_cnt !== r_cnt)
       fail("CHK-1 outputs differ");
-    if (d_v !== r_v || d_w !== r_w || d_be !== r_be || d_bc !== r_bc) fail("CHK-2 request control differs");
+    if (d_v !== r_v || (d_v && (d_w !== r_w || d_be !== r_be || d_bc !== r_bc))) fail("CHK-2 request control differs");
     if (d_v && d_a !== r_a) fail("CHK-2 sdram_addr differs");
     if (d_v && d_w && d_din !== r_din) fail("CHK-2 sdram_din differs");
     if (d_v && d_rdy && d_w)  n_wr = n_wr + 1;

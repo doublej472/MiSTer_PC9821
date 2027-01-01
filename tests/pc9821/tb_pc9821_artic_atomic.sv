@@ -114,7 +114,7 @@ module tb_pc9821_artic_atomic;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== CHECKS ====
@@ -140,19 +140,21 @@ module tb_pc9821_artic_atomic;
   reg [15:0] w;
 
   // ==== STIMULUS ====
+  // At 50 MHz, ARTIC ticks at 307200 Hz (GCD=3200, INC=96, MOD=15625), so carry #65536
+  // (0x00FFFF -> 0x010000) fires deterministically on cycle 10,666,667 after reset release.
+  // Sweeping the read start across every single cycle offset in a 16-cycle window bracketing
+  // that exact carry edge guarantees lane 2 (0x5E) and lane 3 (0x5F) straddle the carry tick
+  // without peeking or poking internal RTL registers.
+  localparam integer CARRY_CYC = 10_666_667;
   initial begin
-    repeat (6) @(posedge clk);
-    reset = 0;
-    repeat (6) @(posedge clk);
     torn = 0; seen_lo = 0; seen_hi = 0;
-    for (k = 0; k < 800; k = k + 1) begin
+    for (k = 0; k < 10; k = k + 1) begin
       @(negedge clk);
-      while (!dut.artic_tick) @(negedge clk);
+      reset = 1'b1;
+      repeat (6) @(posedge clk);
       @(negedge clk);
-      force dut.artic_cnt = 32'h0000_FFFF;
-      @(negedge clk);
-      release dut.artic_cnt;
-      repeat (k % 400) @(negedge clk);
+      reset = 1'b0;
+      repeat (CARRY_CYC - 9 + k) @(posedge clk);
       read_word(16'h005E, w);
       if (w == 16'h00FF) seen_lo = seen_lo + 1;
       else if (w == 16'h0100) seen_hi = seen_hi + 1;
@@ -174,7 +176,7 @@ module tb_pc9821_artic_atomic;
   end
 
   initial begin
-    #100_000_000;
+    #4_000_000_000;
     $fatal(1, "TB_PC9821_ARTIC_ATOMIC: TIMEOUT");
   end
 

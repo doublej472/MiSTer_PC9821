@@ -64,7 +64,7 @@ module tb_pc9821_mt32pi_lcd;
     .mpu_tx(1'b1), .uart_midi(1'b0), .level_code(5'd31),
     .user_in(user_in), .user_out(user_out),
     .use_pi(), .mpu_present(), .uart_tx(),
-    .present(), .vol_code(), .pi_l(), .pi_r());
+    .present(), .vol_code(), .pi_l(), .pi_r(), .pi_stb());
   /* verilator lint_on PINCONNECTEMPTY */
 
   // ==== CHECKS ====
@@ -81,9 +81,10 @@ module tb_pc9821_mt32pi_lcd;
   endtask
 
   // I2C at a half period of 24 CLK_AUDIO clocks (the slave samples every 8th clock and debounces)
+  integer t_stop_cyc = 0;
   task automatic half; repeat (24) @(posedge clk_audio); endtask
   task automatic i2c_start; sda_m = 1; scl_m = 1; half; sda_m = 0; half; scl_m = 0; half; endtask
-  task automatic i2c_stop;  sda_m = 0; half; scl_m = 1; half; sda_m = 1; half; endtask
+  task automatic i2c_stop;  sda_m = 0; half; scl_m = 1; half; sda_m = 1; t_stop_cyc = sys_cyc; half; endtask
   task automatic i2c_bit(input bit b, output bit seen);
     sda_m = b; half; scl_m = 1; half; seen = sda; scl_m = 0; half;
   endtask
@@ -124,6 +125,14 @@ module tb_pc9821_mt32pi_lcd;
     i2c_stop;
   endtask
 
+  // ---- black-box overlay observer: tracks whether active LCD pixels differ from rgb_in
+  integer sys_cyc = 0;
+  always @(posedge clk_sys) sys_cyc <= sys_cyc + 1;
+
+  reg     obs_valid = 1'b0, obs_on = 1'b0;
+  reg     obs_seen_on = 1'b0, obs_seen_off = 1'b0;
+  integer obs_last_on_cyc = 0, obs_first_off_cyc = 0;
+
   // ---- the picture: each sample is what gamma_fast latches at a pixel enable. Line L after VS's
   // rise, dot j counted from the first DE dot: mt32pi resets hcnt 8 enables after DE rises and
   // registers lcd_en/lcd_pix one enable after reading hcnt, so column c shows at j = c + 10; it
@@ -134,10 +143,11 @@ module tb_pc9821_mt32pi_lcd;
   bit     frame_on = 1'b0;
   bit     expect_on = 1'b0;
   always @(posedge clk_vid) if (vid_ce) begin
+    automatic bit   lcd_pos;
     automatic bit   lcd_here;
     automatic bit   pix;
     automatic integer c;
-    automatic reg [23:0] want;
+    automatic reg [23:0] want_on, want;
     if (!s_old_vs && vs) begin
       if (frame_on) frame_n = frame_n + 1;
       s_line = -1;
@@ -145,9 +155,26 @@ module tb_pc9821_mt32pi_lcd;
     if (!s_old_de && de) begin s_line = s_line + 1; s_dot = 0; end
     else if (de) s_dot = s_dot + 1;
     c = s_dot - 10;
-    lcd_here = frame_on && de && s_line >= 0 && c >= 0 && c < 128 && (ref_sz ? s_line < 64 : s_line < 32);
-    pix = lcd_here ? ref_lcd[{s_line[5:3], c[6:0]}][s_line[2:0]] : 1'b0;
-    want = (lcd_here && expect_on) ? {{2{pix}}, rgb[23:18], {2{pix}}, rgb[15:10], {2{pix}}, rgb[7:2]} : rgb;
+    lcd_pos  = de && s_line >= 0 && c >= 0 && c < 128 && (ref_sz ? s_line < 64 : s_line < 32);
+    lcd_here = frame_on && lcd_pos;
+    pix = lcd_pos ? ref_lcd[{s_line[5:3], c[6:0]}][s_line[2:0]] : 1'b0;
+    want_on = {{2{pix}}, rgb[23:18], {2{pix}}, rgb[15:10], {2{pix}}, rgb[7:2]};
+    if (lcd_pos && (want_on != rgb)) begin
+      if (rgb_out == want_on) begin
+        obs_valid       <= 1'b1;
+        obs_on          <= 1'b1;
+        obs_seen_on     <= 1'b1;
+        obs_last_on_cyc <= sys_cyc;
+      end else if (rgb_out == rgb) begin
+        obs_valid <= 1'b1;
+        obs_on    <= 1'b0;
+        if (obs_seen_on && !obs_seen_off) begin
+          obs_seen_off      <= 1'b1;
+          obs_first_off_cyc <= sys_cyc;
+        end
+      end
+    end
+    want = (lcd_here && expect_on) ? want_on : rgb;
     if (frame_on) begin
       if (rgb_out != want) begin
         if (frame_bad < 8)
@@ -193,11 +220,26 @@ module tb_pc9821_mt32pi_lcd;
             $sformatf("mode %02x ROM %0d SF %0d: info code %0d, want %0d", mode, rom, sf, req_code, want_code));
   endtask
 
-  // ---- the auto hold: how long the display stays on after its last update
-  integer on_len = 0;
-  always @(posedge clk_sys) if (osd_info == 2'd3) begin
-    if (dut.lcd_on) on_len = on_len + 1;
-  end
+  // ---- the auto hold: observed purely through rgb_out vs rgb_in on distinguishable LCD pixels
+  task automatic sample_overlay_on(output bit is_on);
+    begin
+      @(negedge clk_vid);
+      obs_valid = 1'b0;
+      wait (obs_valid);
+      is_on = obs_on;
+    end
+  endtask
+
+  task automatic wait_overlay_off(output integer last_on_c, output integer first_off_c);
+    begin
+      wait (obs_seen_off);
+      last_on_c   = obs_last_on_cyc;
+      first_off_c = obs_first_off_cyc;
+    end
+  endtask
+
+  bit     cur_on;
+  integer t_upd, t_upd1, t_upd2, t_last_on, t_first_off;
 
   initial begin
     for (int k = 0; k < 1024; k++) ref_lcd[k] = 8'd0;
@@ -230,30 +272,72 @@ module tb_pc9821_mt32pi_lcd;
     // ---- LCD auto: off until an update, on for two seconds after the last one, then off
     osd_info = 2'd3;
     sys_clocks(10);
-    check(dut.lcd_on, "LCD auto drops the display inside the last update's hold");
-    wait (!dut.lcd_on);
+    @(negedge clk_vid);
+    obs_seen_on  = 1'b0;
+    obs_seen_off = 1'b0;
+    sample_overlay_on(cur_on);
+    check(cur_on, "LCD auto drops the display inside the last update's hold");
+    wait_overlay_off(t_last_on, t_first_off);
     check_frames(1, 1'b0, "LCD auto, no update");
-    on_len = 0;
+
+    @(negedge clk_vid);
+    obs_seen_on  = 1'b0;
+    obs_seen_off = 1'b0;
     lcd_write(4, 9);
+    t_upd = t_stop_cyc;
     sys_clocks(10);
     check_frames(2, 1'b1, "LCD auto, just updated");
-    wait (!dut.lcd_on);
-    check(on_len == HOLD + 1, $sformatf("LCD auto: the display stayed on %0d clk_sys clocks, want %0d (two seconds)", on_len, HOLD + 1));
+    wait_overlay_off(t_last_on, t_first_off);
+    check((t_first_off - t_upd) >= HOLD,
+          $sformatf("LCD auto: display turned off early at %0d clk_sys, want >= %0d", t_first_off - t_upd, HOLD));
+    check((t_last_on - t_upd) <= HOLD + 400,
+          $sformatf("LCD auto: display stayed on past hold (%0d clk_sys, want <= %0d)", t_last_on - t_upd, HOLD + 400));
+    check((t_last_on - t_upd) >= HOLD - 12_000,
+          $sformatf("LCD auto: last observed ON pixel too early (%0d clk_sys, want >= %0d)", t_last_on - t_upd, HOLD - 12_000));
+    check((t_first_off - t_upd) <= HOLD + 12_000,
+          $sformatf("LCD auto: first observed OFF pixel too late (%0d clk_sys, want <= %0d)", t_first_off - t_upd, HOLD + 12_000));
     check_frames(1, 1'b0, "LCD auto, hold run out");
 
     // a second update inside the hold restarts it
-    on_len = 0;
+    @(negedge clk_vid);
+    obs_seen_on  = 1'b0;
+    obs_seen_off = 1'b0;
     lcd_write(4, 13);
+    t_upd1 = t_stop_cyc;
     sys_clocks(HOLD / 2);
-    check(dut.lcd_on, "LCD auto: the display went off inside the hold");
+    sample_overlay_on(cur_on);
+    check(cur_on, "LCD auto: the display went off inside the hold");
+    @(negedge clk_vid);
+    obs_seen_off = 1'b0;
     lcd_write(4, 21);
-    wait (!dut.lcd_on);
-    check(on_len > HOLD + HOLD / 2, $sformatf("LCD auto: a second update did not restart the hold (%0d clocks on)", on_len));
+    t_upd2 = t_stop_cyc;
+    wait_overlay_off(t_last_on, t_first_off);
+    check((t_first_off - t_upd1) > HOLD + HOLD / 2,
+          $sformatf("LCD auto: a second update did not restart the hold (%0d clocks from first update)", t_first_off - t_upd1));
+    check((t_first_off - t_upd2) >= HOLD && (t_last_on - t_upd2) <= HOLD + 400,
+          $sformatf("LCD auto: restarted hold window [%0d..%0d] did not bracket %0d",
+                    t_last_on - t_upd2, t_first_off - t_upd2, HOLD));
 
     // ---- LCD on to No: the overlay goes at once
     osd_info = 2'd2; sys_clocks(10);
     osd_info = 2'd0; sys_clocks(10);
     check_frames(1, 1'b0, "No after LCD on");
+
+    // ---- No -> LCD auto while hold is non-zero: overlay must appear until hold expires
+    osd_info = 2'd0; sys_clocks(10);
+    @(negedge clk_vid);
+    obs_seen_on  = 1'b0;
+    obs_seen_off = 1'b0;
+    lcd_write(4, 33);
+    sys_clocks(100);
+    osd_info = 2'd3;
+    sys_clocks(20);
+    sample_overlay_on(cur_on);
+    check(cur_on, "LCD auto after No with non-zero hold stayed dark");
+    if (cur_on) begin
+      wait_overlay_off(t_last_on, t_first_off);
+      check_frames(1, 1'b0, "LCD auto after No, hold run out");
+    end
 
     // ---- the popup: only at Yes, once per mode report, coded as ao486's mt32_info_disp
     osd_info = 2'd1;

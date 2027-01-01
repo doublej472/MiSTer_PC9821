@@ -1,4 +1,36 @@
 
+// Graphics telemetry record formatter: one 100-byte LF-only ASCII line.
+//
+// Port-group contract:
+// 1. Clock & Reset:
+//    - Single synchronous clock `clk`, active-high synchronous `reset`.
+//    - `reset` clears all internal counters (`dw`, `fr`, `ir`) and snapshot registers (`*_q`)
+//      to 0.
+// 2. Handshake Type:
+//    - Passthrough counters (`gvram_gr`, `gvram_gt`, `gvram_eg`, `gvram_pw`, `wk_skips`):
+//      external counter levels captured into `*_q` on `posedge clk` when `snap` is high.
+//    - Wait-cycle counter (`cpu_req`, `cpu_ack`, `cpu_io`): sampled every `clk` when `!reset`;
+//      `dw` increments on each cycle where `cpu_req && !cpu_ack && cpu_io` (unaccepted I/O
+//      wait cycles only; accepted cycles and memory requests do not increment `dw`).
+//    - Event pulses (`vsync`, `irq`): must be 1-cycle `clk` pulses (each high `clk` increments
+//      `fr` / `ir` by 1).
+//    - Snapshot (`snap`): 1-cycle synchronous capture strobe latching all passthrough inputs
+//      and internal counters into `*_q` without clearing `dw`/`fr`/`ir` (cumulative
+//      non-clearing 32-bit counters that wrap modulo 2^32).
+//    - Lookup (`idx` -> `ch`): unbuffered combinational byte lookup.
+// 3. Latency / Mode Asymmetry:
+//    - 0-cycle combinational `idx` -> `ch` lookup.
+//    - 1-cycle synchronous `snap` -> `ch` capture latency (`snap` in the same cycle as an
+//      incrementing event captures the pre-edge counter value).
+// 4. Packing / Valid Ranges:
+//    - 100-byte single-line LF-only ASCII record (`idx` in `0..99`; `idx >= 7'd100` returns
+//      `8'h00`; byte 99 is LF `8'h0A`, no CR).
+//    - Layout: `"GFX"` (bytes 0..2), eight 12-byte uppercase-hex fields `" XX=HHHHHHHH"`
+//      (bytes 3..98): `GR` (`gvram_gr`), `GT` (`gvram_gt`), `EG` (`gvram_eg`),
+//      `PW` (`gvram_pw`), `DW` (`dw`), `FR` (`fr`), `IR` (`ir`), `WK` (`{16'd0, wk_skips}`),
+//      followed by `8'h0A` at byte 99.
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_gfx_msg (
@@ -14,12 +46,12 @@ module pc9821_gfx_msg (
     input  wire        vsync,
     input  wire        irq,
     input  wire [15:0] wk_skips,
-    input  wire [6:0]  idx,
+    input  wire [pc9821_dbg_pkg::GFX_IW-1:0] idx,
     input  wire        snap,
     output reg  [7:0]  ch
 );
 
-  localparam [6:0] GFX_MSG_LEN = 7'd100;
+  import pc9821_dbg_pkg::*;
 
   reg [31:0] dw, fr, ir;
   always @(posedge clk) begin
@@ -69,7 +101,7 @@ module pc9821_gfx_msg (
   always @* begin
     fld = 3'd0;
     pos = 7'd0;
-    if ((idx >= 7'd3) && (idx < 7'd99)) begin
+    if ((idx >= 7'd3) && (idx < GFX_MSG_LAST)) begin
       if      (idx < 7'd15) begin fld = 3'd0; pos = idx -  7'd3; end
       else if (idx < 7'd27) begin fld = 3'd1; pos = idx - 7'd15; end
       else if (idx < 7'd39) begin fld = 3'd2; pos = idx - 7'd27; end
@@ -117,7 +149,7 @@ module pc9821_gfx_msg (
         7'd0:  ch = "G";
         7'd1:  ch = "F";
         7'd2:  ch = "X";
-        GFX_MSG_LEN - 1: ch = 8'h0A;
+        GFX_MSG_LAST: ch = 8'h0A;
         default: begin
           if      (pos == 7'd0) ch = " ";
           else if (pos < 7'd3)  ch = gfx_label(fld, pos[1:0]);

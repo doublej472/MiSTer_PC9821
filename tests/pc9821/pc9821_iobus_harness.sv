@@ -1,0 +1,290 @@
+// Test-only structural harness bundling `pc9821_iobus` and `pc9821_legacy_periph` with the
+// combined I/O bus + DMAC + FDC + bus-mouse port signature for standalone I/O bus benches.
+`timescale 1ns / 1ps
+`default_nettype none
+
+module pc9821_iobus_harness #(
+    parameter        SDIP_WRITES_ENABLED = 1,
+    parameter [31:0] SYS_CLOCK_HZ        = 32'd0,
+    parameter        MPU_EN              = 1'b0,
+    parameter        SDRAM_PHASE_DYN     = 1'b0,
+    parameter        GAMEPORT_118        = 1'b0,
+    parameter        DBG_STATUS_PORT     = 1'b0,
+    parameter integer FF2_W              = 11
+) (
+    input  wire        clk,
+    input  wire        reset,
+    input  wire        ide_unit0_present,
+    input  wire        ide_unit2_present,
+    input  wire        gdc_clock_5m,
+    input  wire        msw_hold,
+    input  wire        text_lines_20,
+    input  wire [1:0]  floppy_mode,
+    input  wire        io_timing_xe10,
+    input  wire        triple_fault_reset,
+
+    input  wire [31:0] cpu_addr,
+    input  wire [31:0] cpu_din,
+    input  wire [3:0]  cpu_be,
+    input  wire        cpu_valid,
+    input  wire        cpu_write,
+    output wire [31:0] cpu_dout,
+    output wire        cpu_ready,
+    output wire        cpu_resp_valid,
+
+    input  wire [7:0]  debug_status,
+    input  wire        cal_cdat,
+    input  wire [6:0]  cfg_ram_mib,
+    output wire        sdip_seed_pulse,
+    output wire [23:0] setup_cfg,
+
+    output wire        device_io_wr,
+    output wire        device_io_rd,
+    output wire [15:0] device_io_addr,
+    output wire [7:0]  device_io_din,
+    input  wire [7:0]  device_io_dout,
+    output wire        pic_master_cs,
+    output wire        pic_slave_cs,
+    output wire        pit_cs,
+    output wire        interrupt_cs,
+    output wire        cal_cs,
+    output wire        kbd_cs,
+    output wire        ata_cs,
+    output wire        opna_cs,
+    output wire        pcm_cs,
+    output wire        gameport_cs,
+    output wire        mpu_cs,
+    output wire        sdph_cs,
+    output wire        gdc_cs,
+    input  wire        device_rd_wait,
+    input  wire        device_rd_hold,
+    input  wire        device_wr_wait,
+
+    output wire [3:0]  top_bank,
+    output wire [1:0]  ems_state,
+    output wire        sound_extend,
+    input  wire        sound_spb,
+    output wire        beep_mute,
+    output wire [1:0]  beep_vol,
+
+    output wire        fdc_irq,
+    output wire        fdc_irq10,
+    input  wire [3:0]  fdd_present,
+    input  wire [3:0]  fdd_wp,
+    input  wire [3:0]  fdd_chg,
+    input  wire        fdd_frame_tick,
+    output wire        fdd_req,
+    output wire        fdd_req_hdr,
+    output wire [1:0]  fdd_unit,
+    output wire [7:0]  fdd_c,
+    output wire [7:0]  fdd_h,
+    output wire [7:0]  fdd_tc,
+    output wire        fdd_hd,
+    output wire        fdd_mf,
+    output wire        fdd_2hd,
+    output wire        fdd_rpm,
+    output wire [7:0]  fdd_r,
+    output wire [7:0]  fdd_n,
+    output wire [7:0]  fdd_idx,
+    output wire        fdd_req_wr,
+    output wire [7:0]  fdd_din,
+    output wire        fdd_abort,
+    input  wire        fdd_ready,
+    input  wire        fdd_rdy,
+    input  wire        fdd_hdrv,
+    input  wire        fdd_err,
+    input  wire [7:0]  fdd_dout,
+    input  wire [7:0]  fdd_hr,
+    input  wire [7:0]  fdd_hn,
+    input  wire [7:0]  fdd_hs,
+    input  wire        fdd_sdel,
+    input  wire        fdd_scrc,
+    input  wire [1:0]  fdd_sierr,
+    output wire        fdd_ord,
+    output wire        fdd_del,
+    input  wire [7:0]  fdd_hc,
+    input  wire [7:0]  fdd_hh,
+    input  wire [1:0]  fdd_swc,
+    output wire        fdd_adv,
+
+    output wire [31:0] dma_mem_addr,
+    output wire [31:0] dma_mem_addr_nx,
+    output wire        dma_mem_load,
+    output wire        dma_mem_load_we,
+    output wire [31:0] dma_mem_din,
+    output wire [3:0]  dma_mem_be,
+    output wire        dma_mem_req,
+    output wire        dma_mem_we,
+    input  wire        dma_mem_ready,
+    input  wire [31:0] dma_mem_dout,
+    input  wire        dma_mem_resp_valid,
+
+    output wire        mouse_irq,
+    input  wire [24:0] ps2_mouse,
+
+    output wire [7:0]  win0_sel,
+    output wire        win0_sel_moved,
+    output wire        sys16m_en,
+    output wire        ide_rom_enable,
+    output wire [1:0]  d8_bank,
+    output wire        ide_ram_gate,
+    output wire        top_shadow_en,
+    output wire        bios_ram_gate,
+    output wire        a20_enable,
+    output wire        cpu_reset_req,
+    output wire [15:0] unmapped_writes,
+    output wire [15:0] unmapped_reads,
+    output wire [15:0] last_unmapped_port,
+    output wire [7:0]  post_code,
+    output wire        post_write,
+    output wire        soft_reboot,
+
+    input  wire        egc_gate,
+    input  wire [FF2_W-1:0] gdc_ff2_state,
+    output wire [15:0] egc_access,
+    output wire [15:0] egc_fgbg,
+    output wire [15:0] egc_ope,
+    output wire [15:0] egc_fg,
+    output wire [15:0] egc_mask,
+    output wire [15:0] egc_bg,
+    output wire [15:0] egc_sft,
+    output wire [15:0] egc_leng,
+    output wire        egc_shift_we,
+
+    output wire [3:0]  dbg_gate,
+    output wire [7:0]  dbg_itf_stage,
+    output wire [15:0] dbg_artic_hi,
+    output wire [15:0] dbg_last_io_addr,
+    output wire [7:0]  dbg_last_io_data,
+    output wire        dbg_last_io_rd,
+    output wire        dbg_last_io_wr,
+    output wire        dbg_last_io_stb,
+    output wire [7:0]  dbg_fdc_state,
+    output wire [7:0]  dbg_fdc_cmd,
+    output wire [31:0] dbg_fdc_result,
+    output wire [31:0] dbg_fdc_chrn,
+
+    output wire        cache_flush_req,
+    input  wire        cache_flush_busy,
+    input  wire        cache_flush_done,
+    output wire        crt31k
+);
+
+  wire       dma_sel, dma_wr, dma_1m_mask;
+  wire [4:0] dma_idx;
+  wire [7:0] dma_wdata, dma_rdata;
+  wire       fdc_cs, fdc_wr, fdc_rd, fdc_win_2dd, fdc_fd_640k, fdc_fd_auto, fdc_strap_2hd;
+  wire [2:0] fdc_addr;
+  wire [7:0] fdc_wdata, fdc_rdata;
+  wire       mouse_cs, mouse_wr, mouse_rd;
+  wire [2:0] mouse_addr, mouse_dip_strap;
+  wire [7:0] mouse_wdata, mouse_rdata;
+
+  wire [10:0] ff2_state_base = gdc_ff2_state[10:0];
+  wire [4:0]  ff2_state_ext;
+  generate
+    if (FF2_W >= 16) begin : g_ff2_ext
+      assign ff2_state_ext = gdc_ff2_state[15:11];
+    end else begin : g_ff2_noext
+      assign ff2_state_ext = 5'd0;
+    end
+  endgenerate
+
+  pc9821_iobus #(
+      .SDIP_WRITES_ENABLED(SDIP_WRITES_ENABLED),
+      .SYS_CLOCK_HZ(SYS_CLOCK_HZ),
+      .MPU_EN(MPU_EN),
+      .SDRAM_PHASE_DYN(SDRAM_PHASE_DYN),
+      .GAMEPORT_118(GAMEPORT_118),
+      .DBG_STATUS_PORT(DBG_STATUS_PORT)
+  ) u_iobus (
+      .clk(clk), .reset(reset),
+      .ide_unit0_present(ide_unit0_present), .ide_unit2_present(ide_unit2_present),
+      .gdc_clock_5m(gdc_clock_5m), .msw_hold(msw_hold),
+      .text_lines_20(text_lines_20), .floppy_mode(floppy_mode),
+      .io_timing_xe10(io_timing_xe10), .triple_fault_reset(triple_fault_reset),
+      .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_be(cpu_be),
+      .cpu_valid(cpu_valid), .cpu_write(cpu_write),
+      .cpu_dout(cpu_dout), .cpu_ready(cpu_ready), .cpu_resp_valid(cpu_resp_valid),
+      .debug_status(debug_status), .cal_cdat(cal_cdat), .cfg_ram_mib(cfg_ram_mib),
+      .sdip_seed_pulse(sdip_seed_pulse), .setup_cfg(setup_cfg),
+      .device_io_wr(device_io_wr), .device_io_rd(device_io_rd),
+      .device_io_addr(device_io_addr), .device_io_din(device_io_din),
+      .device_io_dout(device_io_dout),
+      .pic_master_cs(pic_master_cs), .pic_slave_cs(pic_slave_cs), .pit_cs(pit_cs),
+      .interrupt_cs(interrupt_cs), .cal_cs(cal_cs), .kbd_cs(kbd_cs),
+      .ata_cs(ata_cs), .opna_cs(opna_cs), .pcm_cs(pcm_cs), .gameport_cs(gameport_cs),
+      .mpu_cs(mpu_cs), .sdph_cs(sdph_cs), .gdc_cs(gdc_cs),
+      .device_rd_wait(device_rd_wait), .device_rd_hold(device_rd_hold),
+      .device_wr_wait(device_wr_wait),
+      .top_bank(top_bank), .ems_state(ems_state),
+      .sound_extend(sound_extend), .sound_spb(sound_spb),
+      .beep_mute(beep_mute), .beep_vol(beep_vol),
+      .dma_sel(dma_sel), .dma_wr(dma_wr), .dma_idx(dma_idx),
+      .dma_wdata(dma_wdata), .dma_1m_mask(dma_1m_mask), .dma_rdata(dma_rdata),
+      .fdc_cs(fdc_cs), .fdc_wr(fdc_wr), .fdc_rd(fdc_rd), .fdc_addr(fdc_addr),
+      .fdc_win_2dd(fdc_win_2dd), .fdc_wdata(fdc_wdata),
+      .fdc_fd_640k(fdc_fd_640k), .fdc_fd_auto(fdc_fd_auto),
+      .fdc_rdata(fdc_rdata), .fdc_strap_2hd(fdc_strap_2hd),
+      .mouse_cs(mouse_cs), .mouse_wr(mouse_wr), .mouse_rd(mouse_rd),
+      .mouse_addr(mouse_addr), .mouse_wdata(mouse_wdata),
+      .mouse_dip_strap(mouse_dip_strap), .mouse_rdata(mouse_rdata),
+      .win0_sel(win0_sel), .win0_sel_moved(win0_sel_moved),
+      .sys16m_en(sys16m_en), .ide_rom_enable(ide_rom_enable), .d8_bank(d8_bank),
+      .ide_ram_gate(ide_ram_gate), .top_shadow_en(top_shadow_en),
+      .bios_ram_gate(bios_ram_gate), .a20_enable(a20_enable),
+      .cpu_reset_req(cpu_reset_req),
+      .unmapped_writes(unmapped_writes), .unmapped_reads(unmapped_reads),
+      .last_unmapped_port(last_unmapped_port),
+      .post_code(post_code), .post_write(post_write), .soft_reboot(soft_reboot),
+      .egc_gate(egc_gate), .gdc_ff2_state(ff2_state_base), .gdc_ff2_ext(ff2_state_ext),
+      .egc_access(egc_access), .egc_fgbg(egc_fgbg), .egc_ope(egc_ope),
+      .egc_fg(egc_fg), .egc_mask(egc_mask), .egc_bg(egc_bg),
+      .egc_sft(egc_sft), .egc_leng(egc_leng), .egc_shift_we(egc_shift_we),
+      .dbg_gate(dbg_gate), .dbg_itf_stage(dbg_itf_stage), .dbg_artic_hi(dbg_artic_hi),
+      .dbg_last_io_addr(dbg_last_io_addr), .dbg_last_io_data(dbg_last_io_data),
+      .dbg_last_io_rd(dbg_last_io_rd), .dbg_last_io_wr(dbg_last_io_wr),
+      .dbg_last_io_stb(dbg_last_io_stb),
+      .cache_flush_req(cache_flush_req), .cache_flush_busy(cache_flush_busy),
+      .cache_flush_done(cache_flush_done), .crt31k(crt31k)
+  );
+
+  pc9821_legacy_periph #(
+      .SYS_CLOCK_HZ(SYS_CLOCK_HZ)
+  ) u_legacy (
+      .clk(clk), .reset(reset),
+      .dma_sel(dma_sel), .dma_wr(dma_wr), .dma_idx(dma_idx),
+      .dma_wdata(dma_wdata), .dma_1m_mask(dma_1m_mask), .dma_rdata(dma_rdata),
+      .dma_mem_addr(dma_mem_addr), .dma_mem_addr_nx(dma_mem_addr_nx),
+      .dma_mem_load(dma_mem_load), .dma_mem_load_we(dma_mem_load_we),
+      .dma_mem_din(dma_mem_din), .dma_mem_be(dma_mem_be),
+      .dma_mem_req(dma_mem_req), .dma_mem_we(dma_mem_we),
+      .dma_mem_ready(dma_mem_ready), .dma_mem_dout(dma_mem_dout),
+      .dma_mem_resp_valid(dma_mem_resp_valid),
+      .fdc_cs(fdc_cs), .fdc_wr(fdc_wr), .fdc_rd(fdc_rd), .fdc_addr(fdc_addr),
+      .fdc_win_2dd(fdc_win_2dd), .fdc_wdata(fdc_wdata),
+      .fdc_fd_640k(fdc_fd_640k), .fdc_fd_auto(fdc_fd_auto),
+      .fdc_rdata(fdc_rdata), .fdc_strap_2hd(fdc_strap_2hd),
+      .fdc_irq(fdc_irq), .fdc_irq10(fdc_irq10),
+      .fdd_present(fdd_present), .fdd_wp(fdd_wp), .fdd_chg(fdd_chg),
+      .fdd_frame_tick(fdd_frame_tick),
+      .fdd_req(fdd_req), .fdd_req_hdr(fdd_req_hdr), .fdd_unit(fdd_unit),
+      .fdd_c(fdd_c), .fdd_h(fdd_h), .fdd_tc(fdd_tc), .fdd_hd(fdd_hd), .fdd_mf(fdd_mf),
+      .fdd_2hd(fdd_2hd), .fdd_rpm(fdd_rpm), .fdd_r(fdd_r), .fdd_n(fdd_n), .fdd_idx(fdd_idx),
+      .fdd_req_wr(fdd_req_wr), .fdd_din(fdd_din), .fdd_abort(fdd_abort),
+      .fdd_ready(fdd_ready), .fdd_rdy(fdd_rdy), .fdd_hdrv(fdd_hdrv), .fdd_err(fdd_err),
+      .fdd_dout(fdd_dout), .fdd_hr(fdd_hr), .fdd_hn(fdd_hn), .fdd_hs(fdd_hs),
+      .fdd_sdel(fdd_sdel), .fdd_scrc(fdd_scrc), .fdd_sierr(fdd_sierr),
+      .fdd_ord(fdd_ord), .fdd_del(fdd_del), .fdd_hc(fdd_hc), .fdd_hh(fdd_hh),
+      .fdd_swc(fdd_swc), .fdd_adv(fdd_adv),
+      .dbg_fdc_state(dbg_fdc_state), .dbg_fdc_cmd(dbg_fdc_cmd),
+      .dbg_fdc_result(dbg_fdc_result), .dbg_fdc_chrn(dbg_fdc_chrn),
+      .mouse_cs(mouse_cs), .mouse_wr(mouse_wr), .mouse_rd(mouse_rd),
+      .mouse_addr(mouse_addr), .mouse_wdata(mouse_wdata),
+      .mouse_dip_strap(mouse_dip_strap), .mouse_rdata(mouse_rdata),
+      .ps2_mouse(ps2_mouse), .mouse_irq(mouse_irq)
+  );
+
+endmodule
+
+`default_nettype wire

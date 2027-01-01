@@ -17,12 +17,8 @@ module pc9821_pcm86_ref #(
 
     input  wire [15:0] io_addr,
     input  wire        io_wr,
-  /* verilator lint_off UNUSEDSIGNAL */
-  input  wire        io_rd,
-  /* verilator lint_on UNUSEDSIGNAL */
     input  wire  [7:0] io_din,
     output reg   [7:0] io_dout,
-    output wire        io_rd_wait,
     output wire        io_wr_wait,
 
     // Zeroed while disabled; held on under-run as the Xe10 does (docs/probes/XUNI-XE10-decode.txt PSTOP PDCUN), where NP2kai (sound/pcm86g.c:105-109) and qemu (hw/audio/pc98-opna.c:289-325) zero it.
@@ -61,8 +57,6 @@ module pc9821_pcm86_ref #(
 
   // Buffer reset: 0xA468 bit 3 0->1 edge (NP2kai cbus/pcm86io.c:91 `xchgbit = fifo ^ val`, then `val & 8`); NP2kai's reset always stands over its generator.
   wire buf_rst = wr_fifo && io_din[3] && !fifo[3];
-
-  assign io_rd_wait = 1'b0;
 
   wire buf_wr_wait;
   assign io_wr_wait = (io_addr[15:2] == P_DATA[15:2]) && buf_wr_wait;
@@ -153,7 +147,7 @@ module pc9821_pcm86_ref #(
   pc9821_pcm86_buf_ref u_buf (
     .clk(clk), .reset(reset), .buf_base(buf_base),
     .wr_en(wr_data), .wr_addr(wrptr), .wr_data(io_din), .wr_wait(buf_wr_wait),
-    .rd_req(rd_req), .rd_addr(rd_addr), .rd_data(rd_q), .rd_valid(rd_valid),
+    .rd_req(rd_req), .rd_flush(wr_fifo && buf_rst), .rd_addr(rd_addr), .rd_data(rd_q), .rd_valid(rd_valid),
     .sdram_valid(sdram_valid), .sdram_ready(sdram_ready), .sdram_write(sdram_write),
     .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
     .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
@@ -347,6 +341,7 @@ module pc9821_pcm86_buf_ref (
     output wire        wr_wait,
 
     input  wire        rd_req,
+    input  wire        rd_flush,  // SYNC: cancel pending/in-flight read on buf_rst
     input  wire [14:0] rd_addr,
     output reg   [7:0] rd_data,
     output reg         rd_valid,
@@ -387,9 +382,17 @@ module pc9821_pcm86_buf_ref (
 
     reg  [1:0]  bstate;
     reg         rd_pending;
+    reg         rd_drop;
     reg  [14:0] rd_lat;
+    reg  [2:0]  rd_waits_wr;
 
-    wire [1:0] rd_lane = rd_lat[1:0];
+    wire [1:0]  rd_lane = rd_lat[1:0];
+    wire        rd_accept = rd_req && !rd_pending && !rd_flush;
+    wire [2:0]  rd_waits_wr_next =
+        rd_flush  ? 3'd0 :
+        rd_accept ? wcnt_next :
+        (fifo_pop && (rd_waits_wr != 3'd0)) ? (rd_waits_wr - 3'd1) :
+        rd_waits_wr;
 
     integer i;
 
@@ -398,7 +401,9 @@ module pc9821_pcm86_buf_ref (
             wcnt        <= 3'd0;
             bstate      <= B_IDLE;
             rd_pending  <= 1'b0;
+            rd_drop     <= 1'b0;
             rd_lat      <= 15'd0;
+            rd_waits_wr <= 3'd0;
             fhead       <= 2'd0;
             rd_data     <= 8'd0;
             rd_valid    <= 1'b0;
@@ -414,9 +419,13 @@ module pc9821_pcm86_buf_ref (
             if (fifo_push) begin
                 fifo[fifo_tail] <= {wr_addr, wr_data};
             end
-            wcnt <= wcnt_next;
+            wcnt        <= wcnt_next;
+            rd_waits_wr <= rd_waits_wr_next;
 
-            if (rd_req && !rd_pending) begin
+            if (rd_flush) begin
+                if (bstate == B_RD || bstate == B_RWAIT) rd_drop <= 1'b1;
+                else                                     rd_pending <= 1'b0;
+            end else if (rd_req && !rd_pending) begin
                 rd_lat     <= rd_addr;
                 rd_pending <= 1'b1;
             end
@@ -424,20 +433,20 @@ module pc9821_pcm86_buf_ref (
             case (bstate)
                 B_IDLE: begin
                     sdram_valid <= 1'b0;
-                    if (!fifo_empty) begin
-                        sdram_valid <= 1'b1;
-                        sdram_write <= 1'b1;
-                        sdram_addr  <= buf_base + {17'd0, fifo_head[22:8]};
-                        sdram_din   <= {4{fifo_head[7:0]}};
-                        sdram_be    <= 4'b0001 << fifo_head[9:8];
-                        bstate      <= B_WR;
-                    end else if (rd_pending) begin
+                    if (rd_pending && !rd_flush && (rd_waits_wr == 3'd0)) begin
                         sdram_valid <= 1'b1;
                         sdram_write <= 1'b0;
                         sdram_addr  <= buf_base + {17'd0, rd_lat};
                         sdram_din   <= 32'd0;
                         sdram_be    <= 4'b1111;
                         bstate      <= B_RD;
+                    end else if (!fifo_empty) begin
+                        sdram_valid <= 1'b1;
+                        sdram_write <= 1'b1;
+                        sdram_addr  <= buf_base + {17'd0, fifo_head[22:8]};
+                        sdram_din   <= {4{fifo_head[7:0]}};
+                        sdram_be    <= 4'b0001 << fifo_head[9:8];
+                        bstate      <= B_WR;
                     end
                 end
 
@@ -458,8 +467,11 @@ module pc9821_pcm86_buf_ref (
 
                 B_RWAIT: begin
                     if (sdram_resp_valid) begin
-                        rd_data    <= sdram_dout[{rd_lane, 3'b000} +: 8];
-                        rd_valid   <= 1'b1;
+                        if (!rd_drop && !rd_flush) begin
+                            rd_data  <= sdram_dout[{rd_lane, 3'b000} +: 8];
+                            rd_valid <= 1'b1;
+                        end
+                        rd_drop    <= 1'b0;
                         rd_pending <= 1'b0;
                         bstate     <= B_IDLE;
                     end

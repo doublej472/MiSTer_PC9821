@@ -1,3 +1,87 @@
+// GVRAM Port-A arbiter, lane/burst walker, Xe10 hold pacer, and plain/GRCG/EGC response router.
+//
+// Port-group contract:
+// 1. Clock/Reset & Parameters:
+//    - Single clock clk, active-high synchronous reset.
+//    - SYS_CLOCK_HZ > 0 (elaboration-guarded); sets Fast hold periods (GVRAM_RD/WR/GR/LINE_HOLD)
+//      and measured Xe10 hold lookup rows from pc9821_xe10_timing_pkg.
+// 2. Handshakes & client seams:
+//    - Pulse vs level table:
+//      * Plain CPU/visitor port: `cpu_valid` held level (stable with `access_page`, `win_plane`,
+//        `win_offset`, `cpu_din`/`din_z`/`din_f`, `cpu_be`, `cpu_line_read`, `cpu_write` until
+//        accept); `cpu_ready`, `cpu_resp_valid`, and `cpu_line_word_valid` are 1-cycle pulses
+//        (`cpu_dout` valid with `cpu_resp_valid`; `cpu_line_word` valid with `cpu_line_word_valid`).
+//      * Mode gates: `grcg_expand_gate`, `grcg_tcr_gate`, `egc_gate`, `timing_xe10`,
+//        `gfx_scan_on`, `xe10_mode` are held levels (`timing_xe10`/`gfx_scan_on`/`xe10_mode`
+//        registered 1 cycle internally).
+//      * GRCG seam: `grcg_cl_cap` (1-cycle speculative write-only capture strobe; sender
+//        precondition write-only, `cc_owns_grcg && !m_mode` sim-asserted), `grcg_cl_arm` (1-cycle
+//        Xe10 hold-arm strobe), `grcg_cl_hold_valid` (held level stable until `grcg_cl_ready`),
+//        `grcg_cl_ready` (1-cycle combinational accept pulse), `grcg_cl_done` (1-cycle registered
+//        completion pulse; per beat on TCR read bursts), `grcg_rd_hold` (held level stalling TCR
+//        read ready while `hold_left != 0`), `grcg_cpu_ready`/`grcg_cpu_resp_valid` (1-cycle
+//        pulses muxed onto `cpu_ready`/`cpu_resp_valid`).
+//      * EGC seam: `egc_cl_valid` (held level stable until `egc_cl_ready`), `egc_cl_ready`
+//        (1-cycle combinational accept pulse), `egc_cl_done` (1-cycle registered completion pulse;
+//        per beat on read bursts), `cl_rdata` (registered beat data valid with `*_cl_done`),
+//        `egc_cpu_ready`/`egc_cpu_resp_valid` (1-cycle pulses muxed onto `cpu_ready`/`cpu_resp_valid`).
+//      * GVRAM Port-A master: `gma_en`/`gma_we`/`gma_addr`/`gma_din`/`gma_be` combinational
+//        commands (`gma_we` never asserts without `gma_en`, sim-asserted); `gma_dout` 1-cycle
+//        synchronous read return.
+//    - Arbitration & ownership: priority is EGC > GRCG > plain (GRCG takes reads only in TCR
+//      mode and never takes line reads; EGC never takes line reads). `own_egc_q`/`own_grcg_q` latch
+//      the active owner while `!any_inflight` and hold for the transaction's life (sim-asserted);
+//      `b_owner_q` latches the backend owner on `G_IDLE` accept so `b_done_r` completions route
+//      strictly to the owning client without `!cc_ready` suppression (R5).
+//    - Speculative GRCG capture-vs-hold seam: `pq[0..3]` precompute GVRAM Port-A outputs for
+//      `{hold, cap-single, cap-burst-lo, cap-burst-hi}` and mux on `{grcg_cl_cap,
+//      grcg_cl_cap_burst, grcg_cl_cap_pair_high}` (verified cycle-for-cycle against non-speculative
+//      decode via sim-only `$fatal`). 2-word GRCG write bursts (`G_W2B`) write `grcg_cl_tile` on
+//      both beats.
+//    - Telemetry: `dbg_gfx_stats` (`{GRCG RMW, GRCG TDW, EGC, plain write}` 32-bit cycle counters),
+//      `dbg_walk_start`/`dbg_walk_cycle`, `dbg_gr/eg/pw_owned`, `dbg_access_page`, `any_inflight_o`.
+// 3. Latency & mode asymmetry:
+//    - Exact accept-to-ready/resp/done cycle counts (assuming `accept_ok=1` and `hold_busy=0`):
+//      * Plain single write (posted): `C_IDLE` accepts on cycle T -> `cpu_ready` (`c_store_ready_q`)
+//        pulses at T+1; backend `c_cl_valid` accepts at T+1 and walks 1 cycle per enabled byte lane
+//        (`cc_done` at T+1+N_lanes, or T+2 when `cpu_be==0`), then `C_MWAIT -> C_IDLE`.
+//      * Plain single read: `C_IDLE` accepts at T -> backend accepts at T+1 and walks 2 cycles per
+//        enabled lane (`G_IDLE -> G_RDC`, `cc_done` at T+1+2*N_lanes, or T+2 when `cpu_be==0`),
+//        enters `C_RESP` 1 cycle later, asserts `cpu_ready` in `C_RESP` once `!rd_hold`, and
+//        asserts 1-cycle `cpu_resp_valid` with `cpu_dout` 1 cycle later in `C_RESP2`.
+//      * Plain 16-byte line read: `C_IDLE` accepts at T -> `cpu_ready` (`c_line_ready_q`) pulses at
+//        T+1; each of the 16 column reads takes `C_VAL` (1) + `G_IDLE->G_RDC` (2) + `C_WAIT` (1) =
+//        4 cycles, emitting 4 beats of `cpu_line_word_valid` every 4th column, then `C_RESP -> C_RESP2`.
+//      * GRCG client (`grcg_cl_ready` at cycle T): single-word non-merge write takes 1 cycle/active
+//        lane (`grcg_cl_done` at T+N_lanes); RMW merge lane takes 2 cycles (`G_IDLE->G_RMWC`);
+//        2-word burst (`G_W2B`) asserts `grcg_cl_done` at T+2; TCR read burst (`G_RBC`, K=1..4
+//        columns) emits K consecutive `grcg_cl_done` pulses at T+2..T+1+K.
+//      * EGC client (`egc_cl_ready` at cycle T): single write asserts `egc_cl_done` at T+1; 2-word
+//        write burst (`G_W2B`) asserts `egc_cl_done` at T+2; single read (`G_RDC`) asserts
+//        `egc_cl_done` at T+2; multi-column read burst (`G_RBC`, K=1..4 columns) emits K consecutive
+//        `egc_cl_done` pulses at T+2..T+1+K.
+//    - Xe10 vs Fast pacing: `timing_xe10`, `gfx_scan_on`, and `xe10_mode` (registered 1 cycle)
+//      select Xe10 hold counts (with `grcg_rd_hold` stalling plain/TCR read ready until `hold_left`
+//      drains); EGC bypasses `hold_busy`, and inner beats of a line read or multi-request GRCG
+//      store run inside the initial hold period.
+//    - `G_W2B` beat-1 address wraps within the 15-bit page offset (`{b_addr_q[15], b_addr_q[14:0]+1}`).
+// 4. Packing & valid ranges:
+//    - `win_offset[1:0]` is ignored (byte lanes travel in `cpu_be`; line reads align to 16 bytes).
+//    - `cpu_din_z[k]` MUST equal `(cpu_din[8*k+:8]==8'h00)` and `cpu_din_f[k]` MUST equal `(==8'hFF)`
+//      whenever `cpu_valid || grcg_cl_cap` (sim-asserted).
+//    - Asserted sender preconditions (sim-only `$fatal`):
+//      * Write bursts (`cc_burst && cc_write && !m_mode`) require full-plane `ef_wbe == 4'hF`;
+//      * GRCG RMW bursts on `cc_ready` require `grcg_cl_wdata == 32'hFFFF_FFFF`;
+//      * EGC write bursts on `G_IDLE` accept require `egc_cl_wdata == egc_cl_wdata2[31:0]`;
+//      * `grcg_cl_cap` requires `cc_owns_grcg && !m_mode`, `grcg_cl_cap_addr[1:0] ==
+//        {grcg_cl_cap_burst && grcg_cl_cap_pair_high, 1'b0}`, `grcg_cl_cap_wdata ==
+//        (grcg_cl_cap_burst ? 32'hFFFF_FFFF : cpu_din)`, and `grcg_cl_cap_be == cpu_be`;
+//      * TCR read bursts require `grcg_cl_hold_tcr_be != 4'b0`;
+//      * Mid-walk stability: `ef_wr`, `w_base`, walk byte-enables, `grcg_cl_rmw`,
+//        `grcg_cl_plane_mask`, `grcg_cl_wdata`, `grcg_cl_tile`, and `G_W2B` beat-1 data MUST stay
+//        stable until completion; `G_RBC` bursts MUST NOT cross a 4-byte dword boundary.
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_gvram_arb #(
@@ -33,27 +117,25 @@ module pc9821_gvram_arb #(
     input wire grcg_tcr_gate,
     input wire egc_gate,
 
+    // GRCG column-access seam: capture phase (grcg_cl_cap=1, write-only, PRESENT_REG=0)
+    // vs held phase (grcg_cl_hold_valid=1). Write plane masks live on grcg_cl_*_plane_mask;
+    // TCR read-burst column-span byte-enables live separately on grcg_cl_hold_tcr_be.
     input  wire        grcg_cl_cap,
     input  wire        grcg_cl_arm,
     input  wire        grcg_cl_cap_rmw,
     input  wire        grcg_cl_cap_burst,
     input  wire        grcg_cl_cap_pair_high,
     input  wire [15:0] grcg_cl_cap_addr,
-    input  wire [3:0]  grcg_cl_cap_wbe,
+    input  wire [3:0]  grcg_cl_cap_plane_mask,
     input  wire [31:0] grcg_cl_cap_wdata,
-    /* verilator lint_off UNUSEDSIGNAL */
-    input  wire [63:0] grcg_cl_cap_wdata2,
-    /* verilator lint_on UNUSEDSIGNAL */
     input  wire [3:0]  grcg_cl_cap_be,
     input  wire        grcg_cl_hold_valid,
     input  wire        grcg_cl_hold_write,
     input  wire        grcg_cl_hold_burst,
     input  wire [15:0] grcg_cl_hold_addr,
-    input  wire [3:0]  grcg_cl_hold_wbe,
+    input  wire [3:0]  grcg_cl_hold_plane_mask,
+    input  wire [3:0]  grcg_cl_hold_tcr_be,
     input  wire [31:0] grcg_cl_hold_wdata,
-    /* verilator lint_off UNUSEDSIGNAL */
-    input  wire [63:0] grcg_cl_hold_wdata2,
-    /* verilator lint_on UNUSEDSIGNAL */
     input  wire [3:0]  grcg_cl_hold_be,
     input  wire        grcg_cl_hold_rmw,
     input  wire [3:0]  grcg_cl_hold_datum0,
@@ -72,9 +154,6 @@ module pc9821_gvram_arb #(
     input  wire        egc_cl_write,
     input  wire [15:0] egc_cl_addr,
     input  wire [31:0] egc_cl_wdata,
-    /* verilator lint_off UNUSEDSIGNAL */
-    input  wire [3:0]  egc_cl_datum0,
-    /* verilator lint_on UNUSEDSIGNAL */
     input  wire [3:0]  egc_cl_wbe,
     input  wire        egc_cl_burst,
     /* verilator lint_off UNUSEDSIGNAL */
@@ -106,9 +185,17 @@ module pc9821_gvram_arb #(
     output wire         dbg_gr_owned,
     output wire         dbg_eg_owned,
     output wire         dbg_pw_owned,
-    output wire         dbg_access_page
+    output wire         dbg_access_page,
+    output wire         any_inflight_o
 );
   import pc9821_xe10_timing_pkg::*;
+
+  generate
+    if (SYS_CLOCK_HZ <= 0) begin : g_bad_sysclk
+      pc9821_gvram_arb_requires_positive_sys_clock_hz u_err ();
+    end
+  endgenerate
+  localparam integer EFF_SYS_CLOCK_HZ = (SYS_CLOCK_HZ > 0) ? SYS_CLOCK_HZ : 50_000_000;
 
   wire        cc_valid;
   wire        cc_ready;
@@ -121,13 +208,12 @@ module pc9821_gvram_arb #(
   wire        grcg_cl_valid  = grcg_cl_cap | grcg_cl_hold_valid;
   wire        grcg_cl_write  = grcg_cl_cap ? 1'b1               : grcg_cl_hold_write;
   wire        grcg_cl_burst  = grcg_cl_cap ? grcg_cl_cap_burst  : grcg_cl_hold_burst;
-  wire [15:0] grcg_cl_addr   = grcg_cl_cap ? grcg_cl_cap_addr   : grcg_cl_hold_addr;
-  wire  [3:0] grcg_cl_wbe    = grcg_cl_cap ? grcg_cl_cap_wbe    : grcg_cl_hold_wbe;
+  wire [15:0] grcg_cl_addr       = grcg_cl_cap ? grcg_cl_cap_addr       : grcg_cl_hold_addr;
+  wire  [3:0] grcg_cl_plane_mask = grcg_cl_cap ? grcg_cl_cap_plane_mask : grcg_cl_hold_plane_mask;
   /* verilator lint_off UNUSEDSIGNAL */
-  wire [31:0] grcg_cl_wdata  = grcg_cl_cap ? grcg_cl_cap_wdata  : grcg_cl_hold_wdata;
-  wire [31:0] grcg_cl_wdata2_hi = grcg_cl_cap ? grcg_cl_cap_wdata2[63:32] : grcg_cl_hold_wdata2[63:32];
+  wire [31:0] grcg_cl_wdata      = grcg_cl_cap ? grcg_cl_cap_wdata      : grcg_cl_hold_wdata;
   /* verilator lint_on UNUSEDSIGNAL */
-  wire  [3:0] grcg_cl_be     = grcg_cl_cap ? grcg_cl_cap_be     : grcg_cl_hold_be;
+  wire  [3:0] grcg_cl_be         = grcg_cl_cap ? grcg_cl_cap_be         : grcg_cl_hold_be;
   wire        grcg_cl_rmw    = grcg_cl_cap ? grcg_cl_cap_rmw    : grcg_cl_hold_rmw;
 
   localparam [3:0] C_IDLE  = 4'd0,
@@ -144,6 +230,7 @@ module pc9821_gvram_arb #(
 
   wire        any_inflight = (gstate != G_IDLE) || m_mode || (cs != C_IDLE) ||
                              grcg_dbg_busy || egc_dbg_busy;
+  assign any_inflight_o = any_inflight;
   wire        cc_owns_egc_comb  = egc_gate && !cpu_line_read;
   wire        cc_owns_grcg_comb = !cc_owns_egc_comb &&
                                   ((cpu_write && grcg_expand_gate) ||
@@ -174,18 +261,26 @@ module pc9821_gvram_arb #(
   assign cc_addr  = cc_owns_plain ? c_cl_addr :
                     cc_owns_grcg  ? grcg_cl_addr : egc_cl_addr;
   assign cc_wbe   = cc_owns_plain ? c_cl_wbe :
-                    cc_owns_grcg  ? grcg_cl_wbe : egc_cl_wbe;
+                    cc_owns_grcg  ? grcg_cl_plane_mask : egc_cl_wbe;
   wire        cc_burst;
   assign cc_burst     = (cc_owns_egc && egc_cl_burst) || (cc_owns_grcg && grcg_cl_burst);
+
+  localparam [1:0] OWN_PLAIN = 2'd0,
+                   OWN_GRCG  = 2'd1,
+                   OWN_EGC   = 2'd2;
+  reg [1:0] b_owner_q;
 
   wire cc_plain_ready = cc_owns_plain && cc_ready;
   wire cc_grcg_ready  = cc_owns_grcg  && cc_ready;
   wire cc_egc_ready   = cc_owns_egc   && cc_ready;
-  wire cc_plain_done  = cc_owns_plain && cc_done;
-  wire cc_egc_done    = cc_owns_egc   && cc_done;
+  // Route registered b_done_r completions strictly to the backend transaction owner latched at
+  // G_IDLE accept (R5); cc_owns_* may switch on the cycle G_W2B finishes after EGC goes idle.
+  wire cc_plain_done  = (b_owner_q == OWN_PLAIN) && cc_done;
+  wire cc_grcg_done   = (b_owner_q == OWN_GRCG)  && cc_done;
+  wire cc_egc_done    = (b_owner_q == OWN_EGC)   && cc_done;
   assign grcg_cl_ready = cc_grcg_ready;
   assign egc_cl_ready  = cc_egc_ready;
-  assign grcg_cl_done  = cc_done;
+  assign grcg_cl_done  = cc_grcg_done;
   assign egc_cl_done   = cc_egc_done;
   assign own_grcg      = cc_owns_grcg;
   assign own_egc       = cc_owns_egc;
@@ -207,17 +302,17 @@ module pc9821_gvram_arb #(
   wire  [3:0] cpu_din_datum0 = cpu_din_z;
   wire  [3:0] cpu_din_datmid = ~cpu_din_z & ~cpu_din_f;
 
-  // docs/dev/gvram-timing.md (docs/probes GFX2, GFXB, XE10X RDLAT and MISAL).
-  localparam [15:0] GVRAM_RD_HOLD = 16'((SYS_CLOCK_HZ * 64'd478 + 64'd500_000_000) / 64'd1_000_000_000);
-  localparam [15:0] GVRAM_WR_HOLD = 16'((SYS_CLOCK_HZ * 64'd142 + 64'd500_000_000) / 64'd1_000_000_000);
-  localparam [15:0] GVRAM_GR_HOLD = 16'((SYS_CLOCK_HZ * 64'd104 + 64'd500_000_000) / 64'd1_000_000_000);
+  // Measured Xe10 GVRAM single-read hold period (~478 ns).
+  localparam [15:0] GVRAM_RD_HOLD = 16'((EFF_SYS_CLOCK_HZ * 64'd478 + 64'd500_000_000) / 64'd1_000_000_000);
+  localparam [15:0] GVRAM_WR_HOLD = 16'((EFF_SYS_CLOCK_HZ * 64'd142 + 64'd500_000_000) / 64'd1_000_000_000);
+  localparam [15:0] GVRAM_GR_HOLD = 16'((EFF_SYS_CLOCK_HZ * 64'd104 + 64'd500_000_000) / 64'd1_000_000_000);
 
-  // Line reads, one period per line: docs/dev/gvram-timing.md#line-reads-code-fetched-from-the-planes.
+  // Line reads (code fetched from GVRAM planes): four single-read periods per line.
   localparam [15:0] GVRAM_LINE_HOLD = 16'(4 * GVRAM_RD_HOLD);
   localparam integer XE10_CODE_LINE_NS = 2910;
-  localparam [15:0] XE10_LINE_HOLD = 16'((SYS_CLOCK_HZ * 64'(XE10_CODE_LINE_NS) + 64'd500_000_000) / 64'd1_000_000_000);
+  localparam [15:0] XE10_LINE_HOLD = 16'((EFF_SYS_CLOCK_HZ * 64'(XE10_CODE_LINE_NS) + 64'd500_000_000) / 64'd1_000_000_000);
 
-  // docs/dev/gvram-timing.md
+  // Nominal Xe10 CPU cycles per GVRAM memory access (for cycle-ratio scaling).
   localparam integer XE10_MEM_CPU_CYC = 8;
   localparam integer XE10_RD_PORT_PLAIN = 2;
   localparam integer XE10_RD_PORT_TCR   = 3;
@@ -242,7 +337,7 @@ module pc9821_gvram_arb #(
   localparam [15:0] HOLD_FAST_MAX = (GVRAM_RD_HOLD > GVRAM_WR_HOLD)
                                     ? ((GVRAM_RD_HOLD > GVRAM_GR_HOLD) ? GVRAM_RD_HOLD : GVRAM_GR_HOLD)
                                     : ((GVRAM_WR_HOLD > GVRAM_GR_HOLD) ? GVRAM_WR_HOLD : GVRAM_GR_HOLD);
-  localparam [15:0] HOLD_XE10_MAX = 16'((64'(SYS_CLOCK_HZ) * 64'(XE10_GV_MAX_NS_X10) + 64'd5_000_000_000) /
+  localparam [15:0] HOLD_XE10_MAX = 16'((64'(EFF_SYS_CLOCK_HZ) * 64'(XE10_GV_MAX_NS_X10) + 64'd5_000_000_000) /
                                          64'd10_000_000_000);
   localparam [15:0] HOLD_RD_MAX = (HOLD_FAST_MAX > HOLD_XE10_MAX) ? HOLD_FAST_MAX : HOLD_XE10_MAX;
   localparam [15:0] HOLD_LINE_MAX = (GVRAM_LINE_HOLD > XE10_LINE_HOLD) ? GVRAM_LINE_HOLD : XE10_LINE_HOLD;
@@ -263,7 +358,7 @@ module pc9821_gvram_arb #(
       wire [XE10_PER_CLASS*16-1:0] e;
       genvar ge;
       for (ge = 0; ge < XE10_PER_CLASS; ge = ge + 1) begin : g_e
-        localparam [63:0] C = (64'(SYS_CLOCK_HZ) * {48'd0, XE10_NS_X10[16 * (BASE + ge) +: 16]} + 64'd5_000_000_000) / 64'd10_000_000_000;
+        localparam [63:0] C = (64'(EFF_SYS_CLOCK_HZ) * {48'd0, XE10_NS_X10[16 * (BASE + ge) +: 16]} + 64'd5_000_000_000) / 64'd10_000_000_000;
         assign e[16 * ge +: 16] = 16'((C > SUB) ? (C - SUB) : 64'd0);
       end
       wire [HOLD_BITS-1:0] ld = HOLD_BITS'(e[16 * gv_sel_q +: 16]);
@@ -312,17 +407,17 @@ module pc9821_gvram_arb #(
     end
   end
 
-`ifdef VERILATOR
+  // synthesis translate_off
   reg cap_taken_q;
   always @(posedge clk) begin
     if (reset) cap_taken_q <= 1'b0;
     else begin
       if (cap_taken_q && gr_arm_pend)
-        $error("pc9821_gvram_arb: a capture accepted in its own cycle left gr_arm_pend set - the next request of that CPU store would re-arm a period already charged (R2/R3/R8)");
+        $fatal(1, "pc9821_gvram_arb: a capture accepted in its own cycle left gr_arm_pend set - the next request of that CPU store would re-arm a period already charged (R2/R3/R8)");
       cap_taken_q <= grcg_cl_cap && cc_ready;
     end
   end
-`endif
+  // synthesis translate_on
 
   wire        c_many       = (cs == C_MWAIT);
   wire        cc_lane_many = (cc_owns_plain && c_many && !c_line_mode) ||
@@ -432,12 +527,12 @@ module pc9821_gvram_arb #(
   wire [3:0]  lane_live_hold  = (cc_owns_grcg ? grcg_cl_hold_be : c_be) & ~lane_skip_hold;
   wire [3:0]  lane_live_cap   = cpu_be & ~(lane_rmw_cap ? cpu_din_datum0 : 4'd0);
   wire        cap_arm         = grcg_cl_cap && !m_mode;
-`ifdef VERILATOR
+  // synthesis translate_off
   always @(posedge clk) begin
     if (!reset && grcg_cl_cap && !(cc_owns_grcg && !m_mode))
-      $error("pc9821_gvram_arb: cl_cap high while !(cc_owns_grcg && !m_mode) - the capture arm is only valid under its owner with no walk in flight (cap_arm invariant, step 5)");
+      $fatal(1, "pc9821_gvram_arb: cl_cap high while !(cc_owns_grcg && !m_mode) - the capture arm is only valid under its owner with no walk in flight (cap_arm invariant, step 5)");
   end
-`endif
+  // synthesis translate_on
   wire [3:0]  lane_live       = cap_arm ? lane_live_cap : lane_live_hold;
 
   wire [2:0]  w_first_cap  = first_live(lane_live_cap);
@@ -477,28 +572,59 @@ module pc9821_gvram_arb #(
               (cap_arm ? (lane_rmw_cap  && cpu_din_datmid[w_first_cap[1:0]])
                        : (lane_rmw_hold && grcg_cl_hold_mergeable[w_lane_hold[1:0]]));
 
-  wire [1:0]  rb_c0     = ef_wbe[0] ? 2'd0 : ef_wbe[1] ? 2'd1 : ef_wbe[2] ? 2'd2 : 2'd3;
-  wire [1:0]  rb_c1     = ef_wbe[3] ? 2'd3 : ef_wbe[2] ? 2'd2 : ef_wbe[1] ? 2'd1 : 2'd0;
+  wire [3:0]  rb_span   = cc_owns_grcg ? grcg_cl_hold_tcr_be : egc_cl_wbe;
+  wire [1:0]  rb_c0     = rb_span[0] ? 2'd0 : rb_span[1] ? 2'd1 : rb_span[2] ? 2'd2 : 2'd3;
+  wire [1:0]  rb_c1     = rb_span[3] ? 2'd3 : rb_span[2] ? 2'd2 : rb_span[1] ? 2'd1 : 2'd0;
   wire [2:0]  rd_cnt    = {1'b0, rb_c1} - {1'b0, rb_c0} + 3'd1;
   wire cc_rd_burst = cc_burst && !cc_write && !m_mode;
 
   wire burst_fits = cc_burst && cc_write && !m_mode;
-`ifdef VERILATOR
+  // synthesis translate_off
   reg txn_live_q;
   always @(posedge clk) begin
-    if (cc_burst && cc_write && !m_mode && (ef_wbe != 4'hF))
-      $error("pc9821_gvram_arb: partial write burst (ef_wbe=%b) - the two-word path writes full words",
+    if (!reset && cc_burst && cc_write && !m_mode && (ef_wbe != 4'hF))
+      $fatal(1, "pc9821_gvram_arb: partial write burst (ef_wbe=%b) - the two-word path writes full words",
              ef_wbe);
     if (!reset && b_done_r && !txn_live_q)
-      $error("pc9821_gvram_arb: a done pulse with no transaction accepted or in flight the cycle before (check 1)");
+      $fatal(1, "pc9821_gvram_arb: a done pulse with no transaction accepted or in flight the cycle before (check 1)");
     if (!reset && b_done_r && cc_ready && any_inflight)
-      $error("pc9821_gvram_arb: a done masked by a same-cycle accept while a client is in flight - the waiting client wedges (check 2)");
+      $fatal(1, "pc9821_gvram_arb: same-cycle completion and accept while a client is in flight (check 2)");
+    if (!reset && b_done_r &&
+        (((b_owner_q == OWN_EGC)   != own_egc_q) ||
+         ((b_owner_q == OWN_GRCG)  != own_grcg_q) ||
+         ((b_owner_q == OWN_PLAIN) != (!own_egc_q && !own_grcg_q))))
+      $fatal(1, "pc9821_gvram_arb: completion owner b_owner_q=%0d disagrees with latched owner (egc=%b grcg=%b)",
+             b_owner_q, own_egc_q, own_grcg_q);
+    if (!reset && gma_we && !gma_en)
+      $fatal(1, "pc9821_gvram_arb: gma_we asserted without gma_en");
     if (!reset && cc_ready && ((gstate != G_IDLE) || m_mode))
-      $error("pc9821_gvram_arb: a client accepted mid-drain - the posted write's read-after-write ordering has no WCB to fall back on (check 3)");
+      $fatal(1, "pc9821_gvram_arb: a client accepted mid-drain - the posted write's read-after-write ordering has no WCB to fall back on (check 3)");
     if (!reset && cc_ready && cc_burst && cc_write && cc_owns_grcg && grcg_cl_rmw &&
         (grcg_cl_wdata != 32'hFFFF_FFFF))
-      $error("pc9821_gvram_arb: GRCG RMW burst with datum %08x - the burst path drops the merge, so a burst needs a 0xFF datum (check 4)",
+      $fatal(1, "pc9821_gvram_arb: GRCG RMW burst with datum %08x - the burst path drops the merge, so a burst needs a 0xFF datum (check 4)",
              grcg_cl_wdata);
+    if (!reset && (cpu_valid || grcg_cl_cap)) begin
+      if (cpu_din_z !== {(cpu_din[31:24] == 8'h00), (cpu_din[23:16] == 8'h00),
+                         (cpu_din[15:8]  == 8'h00), (cpu_din[7:0]   == 8'h00)})
+        $fatal(1, "pc9821_gvram_arb: cpu_din_z=%b disagrees with cpu_din=%08x", cpu_din_z, cpu_din);
+      if (cpu_din_f !== {(cpu_din[31:24] == 8'hFF), (cpu_din[23:16] == 8'hFF),
+                         (cpu_din[15:8]  == 8'hFF), (cpu_din[7:0]   == 8'hFF)})
+        $fatal(1, "pc9821_gvram_arb: cpu_din_f=%b disagrees with cpu_din=%08x", cpu_din_f, cpu_din);
+    end
+    if (!reset && grcg_cl_cap) begin
+      if (grcg_cl_cap_addr[1:0] !== {(grcg_cl_cap_burst && grcg_cl_cap_pair_high), 1'b0})
+        $fatal(1, "pc9821_gvram_arb: pq[1..3] cap_addr[1:0]=%b disagrees with {cap_burst && cap_pair_high, 0}=%b",
+               grcg_cl_cap_addr[1:0], {(grcg_cl_cap_burst && grcg_cl_cap_pair_high), 1'b0});
+      if (grcg_cl_cap_wdata !== (grcg_cl_cap_burst ? 32'hFFFF_FFFF : cpu_din))
+        $fatal(1, "pc9821_gvram_arb: pq[1..3] cap_wdata=%08x disagrees with speculative %08x",
+               grcg_cl_cap_wdata, grcg_cl_cap_burst ? 32'hFFFF_FFFF : cpu_din);
+      if (grcg_cl_cap_be !== cpu_be)
+        $fatal(1, "pc9821_gvram_arb: pq[1..3] cap_be=%b disagrees with cpu_be=%b",
+               grcg_cl_cap_be, cpu_be);
+    end
+    if (!reset && cc_owns_grcg && grcg_cl_hold_valid && !grcg_cl_hold_write &&
+        grcg_cl_hold_burst && (grcg_cl_hold_tcr_be == 4'b0000))
+      $fatal(1, "pc9821_gvram_arb: TCR read burst with empty grcg_cl_hold_tcr_be");
   end
 
   reg  in_flight_d, own_egc_d, own_grcg_d;
@@ -512,7 +638,7 @@ module pc9821_gvram_arb #(
       txn_live_q <= any_inflight || cc_ready;
       if (any_inflight && in_flight_d &&
           ((cc_owns_egc != own_egc_d) || (cc_owns_grcg != own_grcg_d)))
-        $error("pc9821_gvram_arb: the in-flight owner moved mid-transaction (egc %b->%b grcg %b->%b) - the owner latch must hold for the transaction's life",
+        $fatal(1, "pc9821_gvram_arb: the in-flight owner moved mid-transaction (egc %b->%b grcg %b->%b) - the owner latch must hold for the transaction's life",
                own_egc_d, cc_owns_egc, own_grcg_d, cc_owns_grcg);
       in_flight_d <= any_inflight;
       own_egc_d   <= cc_owns_egc;
@@ -521,23 +647,23 @@ module pc9821_gvram_arb #(
   end
 
   reg        gr_walk_d, grcg_cl_rmw_d;
-  reg  [3:0] grcg_cl_wbe_d;
+  reg  [3:0] grcg_cl_plane_mask_d;
   reg [31:0] grcg_cl_wdata_d;
   always @(posedge clk) begin
     if (reset) begin
-      gr_walk_d       <= 1'b0;
-      grcg_cl_rmw_d   <= 1'b0;
-      grcg_cl_wbe_d   <= 4'hF;
-      grcg_cl_wdata_d <= 32'd0;
+      gr_walk_d            <= 1'b0;
+      grcg_cl_rmw_d        <= 1'b0;
+      grcg_cl_plane_mask_d <= 4'hF;
+      grcg_cl_wdata_d      <= 32'd0;
     end else begin
       if (walk_gr && gr_walk_d &&
-          ((grcg_cl_rmw != grcg_cl_rmw_d) || (grcg_cl_wbe != grcg_cl_wbe_d) ||
+          ((grcg_cl_rmw != grcg_cl_rmw_d) || (grcg_cl_plane_mask != grcg_cl_plane_mask_d) ||
            (grcg_cl_wdata != grcg_cl_wdata_d)))
-        $error("pc9821_gvram_arb: the GRCG's cl_rmw/cl_wbe/cl_wdata moved mid-walk - it must hold them until its own cl_done (check 6)");
-      gr_walk_d       <= walk_gr;
-      grcg_cl_rmw_d   <= grcg_cl_rmw;
-      grcg_cl_wbe_d   <= grcg_cl_wbe;
-      grcg_cl_wdata_d <= grcg_cl_wdata;
+        $fatal(1, "pc9821_gvram_arb: the GRCG's cl_rmw/cl_plane_mask/cl_wdata moved mid-walk - it must hold them until its own cl_done (check 6)");
+      gr_walk_d            <= walk_gr;
+      grcg_cl_rmw_d        <= grcg_cl_rmw;
+      grcg_cl_plane_mask_d <= grcg_cl_plane_mask;
+      grcg_cl_wdata_d      <= grcg_cl_wdata;
     end
   end
 
@@ -556,25 +682,23 @@ module pc9821_gvram_arb #(
     end else begin
       if (m_mode && chk_m_mode_d) begin
         if (ef_wr !== chk_w_write_d)
-          $error("pc9821_gvram_arb: ef_wr moved mid-walk");
+          $fatal(1, "pc9821_gvram_arb: ef_wr moved mid-walk");
         if (w_base !== chk_w_base_d)
-          $error("pc9821_gvram_arb: w_base moved mid-walk");
+          $fatal(1, "pc9821_gvram_arb: w_base moved mid-walk");
         if ((cc_owns_grcg ? grcg_cl_hold_be : c_be) !== chk_w_be_d)
-          $error("pc9821_gvram_arb: walk byte-enables moved mid-walk");
+          $fatal(1, "pc9821_gvram_arb: walk byte-enables moved mid-walk");
         if (cc_owns_grcg && (grcg_cl_tile !== chk_w_tile_d))
-          $error("pc9821_gvram_arb: grcg_cl_tile moved mid-walk");
+          $fatal(1, "pc9821_gvram_arb: grcg_cl_tile moved mid-walk");
       end
       if (gstate == G_IDLE && cc_valid && accept_ok && !cc_lane_many && burst_fits) begin
-        chk_w2_hi_d <= cc_owns_grcg ? grcg_cl_wdata2_hi : egc_cl_wdata2[63:32];
+        chk_w2_hi_d <= cc_owns_grcg ? grcg_cl_tile : egc_cl_wdata2[63:32];
         if (cc_owns_egc && (egc_cl_wdata !== egc_cl_wdata2[31:0]))
-          $error("pc9821_gvram_arb: EGC write burst beat 0 egc_cl_wdata != egc_cl_wdata2[31:0]");
-        if (cc_owns_grcg && ((grcg_cl_cap ? grcg_cl_cap_wdata2[31:0] : grcg_cl_hold_wdata2[31:0]) !== grcg_cl_tile))
-          $error("pc9821_gvram_arb: GRCG write burst beat 0 wdata2[31:0] != grcg_cl_tile");
+          $fatal(1, "pc9821_gvram_arb: EGC write burst beat 0 egc_cl_wdata != egc_cl_wdata2[31:0]");
       end
       if (gstate == G_W2B && ((cc_owns_grcg ? grcg_cl_tile : egc_cl_wdata2[63:32]) !== chk_w2_hi_d))
-        $error("pc9821_gvram_arb: G_W2B beat-1 write data moved or disagrees with wdata2[63:32]");
+        $fatal(1, "pc9821_gvram_arb: G_W2B beat-1 write data moved or disagrees with beat-0 burst data");
       if (gstate == G_RBC && (rb_left_n != 3'd1) && (b_addr_q[1:0] == 2'b11))
-        $error("pc9821_gvram_arb: G_RBC increment crossed dword boundary (b_addr_q=%04x)", b_addr_q);
+        $fatal(1, "pc9821_gvram_arb: G_RBC increment crossed dword boundary (b_addr_q=%04x)", b_addr_q);
       chk_m_mode_d  <= m_mode || walk_first;
       if (walk_first) begin
         chk_w_write_d <= ef_wr;
@@ -584,7 +708,7 @@ module pc9821_gvram_arb #(
       end
     end
   end
-`endif
+  // synthesis translate_on
 
   assign dbg_walk_start = walk_first;
   assign dbg_walk_cycle = walk_act;
@@ -598,14 +722,14 @@ module pc9821_gvram_arb #(
       wire        a_valid  = CAP ? 1'b1               : grcg_cl_hold_valid;
       wire        a_write  = CAP ? 1'b1               : grcg_cl_hold_write;
       wire        a_burst  = CAP ? BURST              : grcg_cl_hold_burst;
-      wire [15:0] a_addr   = CAP ? {grcg_cl_cap_addr[15:2], PH, 1'b0} : grcg_cl_hold_addr;
-      wire  [3:0] a_wbe    = CAP ? grcg_cl_cap_wbe    : grcg_cl_hold_wbe;
-      wire [31:0] a_wdata  = CAP ? (BURST ? 32'hFFFF_FFFF : cpu_din) : grcg_cl_hold_wdata;
-      wire        a_rmw    = CAP ? grcg_cl_cap_rmw    : grcg_cl_hold_rmw;
-      wire        x_valid  = cc_owns_plain ? c_cl_valid : cc_owns_grcg ? a_valid  : egc_cl_valid;
-      wire        x_write  = cc_owns_plain ? cpu_write  : cc_owns_grcg ? a_write  : egc_cl_write;
-      wire [15:0] x_addr   = cc_owns_plain ? c_cl_addr  : cc_owns_grcg ? a_addr   : egc_cl_addr;
-      wire  [3:0] x_wbe    = cc_owns_plain ? c_cl_wbe   : cc_owns_grcg ? a_wbe    : egc_cl_wbe;
+      wire [15:0] a_addr       = CAP ? {grcg_cl_cap_addr[15:2], PH, 1'b0} : grcg_cl_hold_addr;
+      wire  [3:0] a_plane_mask = CAP ? grcg_cl_cap_plane_mask : grcg_cl_hold_plane_mask;
+      wire [31:0] a_wdata      = CAP ? (BURST ? 32'hFFFF_FFFF : cpu_din) : grcg_cl_hold_wdata;
+      wire        a_rmw        = CAP ? grcg_cl_cap_rmw : grcg_cl_hold_rmw;
+      wire        x_valid      = cc_owns_plain ? c_cl_valid : cc_owns_grcg ? a_valid      : egc_cl_valid;
+      wire        x_write      = cc_owns_plain ? cpu_write  : cc_owns_grcg ? a_write      : egc_cl_write;
+      wire [15:0] x_addr       = cc_owns_plain ? c_cl_addr  : cc_owns_grcg ? a_addr       : egc_cl_addr;
+      wire  [3:0] x_wbe        = cc_owns_plain ? c_cl_wbe   : cc_owns_grcg ? a_plane_mask : egc_cl_wbe;
       wire        x_burst  = (cc_owns_egc && egc_cl_burst) || (cc_owns_grcg && a_burst);
       wire        x_lane_many = (cc_owns_plain && c_many && !c_line_mode) ||
                                 (cc_owns_grcg && a_write && !a_burst);
@@ -714,16 +838,112 @@ module pc9821_gvram_arb #(
     gma_be   = grcg_cl_cap ? (grcg_cl_cap_burst ? (grcg_cl_cap_pair_high ? pq[3].p_be : pq[2].p_be) : pq[1].p_be) : pq[0].p_be;
   end
 
+  // synthesis translate_off
+  wire [3:0]  ns_cap_datum0 = {(grcg_cl_cap_wdata[31:24] == 8'h00),
+                               (grcg_cl_cap_wdata[23:16] == 8'h00),
+                               (grcg_cl_cap_wdata[15:8]  == 8'h00),
+                               (grcg_cl_cap_wdata[7:0]   == 8'h00)};
+  wire [3:0]  ns_cap_datmid = ~ns_cap_datum0 &
+                              ~{(grcg_cl_cap_wdata[31:24] == 8'hFF),
+                                (grcg_cl_cap_wdata[23:16] == 8'hFF),
+                                (grcg_cl_cap_wdata[15:8]  == 8'hFF),
+                                (grcg_cl_cap_wdata[7:0]   == 8'hFF)};
+  wire [3:0]  ns_live_cap   = grcg_cl_cap_be & ~(lane_rmw_cap ? ns_cap_datum0 : 4'd0);
+  wire [3:0]  ns_live_hold  = (cc_owns_grcg ? grcg_cl_hold_be : c_be) & ~lane_skip_hold;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [2:0]  ns_first_cap  = first_live(ns_live_cap);
+  wire [2:0]  ns_first_hold = first_live(ns_live_hold);
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire [1:0]  ns_lane_hold  = m_mode ? m_lane[1:0] : ns_first_hold[1:0];
+  wire [1:0]  ns_lane       = cap_arm ? ns_first_cap[1:0] : ns_lane_hold;
+  wire        ns_walk_first = (gstate == G_IDLE) && accept_ok && !m_mode && cc_valid && cc_lane_many &&
+                              (cap_arm ? (|ns_live_cap) : (|ns_live_hold));
+  wire        ns_walk_act   = m_mode || ns_walk_first;
+  wire        ns_walk_gr    = ns_walk_act && cc_owns_grcg;
+  wire [15:0] ns_ef_addr    = ns_walk_act ? {cc_addr[15:2], ns_lane} : cc_addr;
+  wire  [3:0] ns_ef_wbe     = ns_walk_gr   ? cc_wbe :
+                              !ns_walk_act ? cc_wbe :
+                              (4'h1 << cc_byte_lane);
+  wire        ns_gr_merge   = ns_walk_gr &&
+                              (cap_arm ? (lane_rmw_cap  && ns_cap_datmid[ns_first_cap[1:0]])
+                                       : (lane_rmw_hold && grcg_cl_hold_mergeable[ns_lane_hold]));
+  wire  [7:0] ns_ef_byte_nog = c_cl_wdata[{ns_lane, 3'b000} +: 8];
+  wire [31:0] ns_gr_emask   = { {8{cc_wbe[3]}}, {8{cc_wbe[2]}}, {8{cc_wbe[1]}}, {8{cc_wbe[0]}} };
+  wire  [7:0] ns_gr_d_m     = grcg_cl_wdata[{m_lane[1:0], 3'b000} +: 8];
+  wire [31:0] ns_gr_mask    = grcg_cl_rmw ? (ns_gr_emask & {4{ns_gr_d_m}}) : ns_gr_emask;
+  wire        ns_g_walk     = (gstate == G_IDLE) && ns_walk_act;
+  wire        ns_g_single   = (gstate == G_IDLE) && accept_ok && !m_mode && cc_valid && !cc_lane_many;
+  reg         ns_en, ns_we;
+  reg  [15:0] ns_addr;
+  reg  [31:0] ns_din;
+  reg   [3:0] ns_be;
+  always @* begin
+    ns_en   = 1'b0;
+    ns_we   = 1'b0;
+    ns_addr = b_addr_q;
+    ns_din  = 32'd0;
+    ns_be   = 4'hF;
+    case (gstate)
+      G_IDLE: begin
+        ns_addr = ns_ef_addr;
+        ns_din  = cc_owns_grcg  ? grcg_cl_tile :
+                  cc_owns_plain ? {4{ns_ef_byte_nog}} : egc_cl_wdata;
+        ns_be   = (burst_fits && !cc_lane_many) ? 4'hF : ns_ef_wbe;
+        if (ns_g_walk) begin
+          ns_en = 1'b1;
+          ns_we = ef_wr && !ns_gr_merge;
+        end else if (ns_g_single) begin
+          ns_en = 1'b1;
+          ns_we = cc_rd_burst ? 1'b0 : burst_fits ? 1'b1 : ef_wr;
+        end
+      end
+      G_RMWC: begin
+        ns_en   = 1'b1;
+        ns_we   = 1'b1;
+        ns_addr = b_addr_q;
+        ns_din  = (gma_dout & ~ns_gr_mask) | (grcg_cl_tile & ns_gr_mask);
+        ns_be   = 4'hF;
+      end
+      G_W2B: begin
+        ns_en   = 1'b1;
+        ns_we   = 1'b1;
+        ns_addr = b_addr_inc;
+        ns_din  = cc_owns_grcg ? grcg_cl_tile : egc_cl_wdata2[63:32];
+        ns_be   = 4'hF;
+      end
+      G_RBC: if (rb_left_n != 3'd1) begin
+        ns_en   = 1'b1;
+        ns_we   = 1'b0;
+        ns_addr = b_addr_inc;
+      end
+      default: ;
+    endcase
+  end
+  always @(posedge clk) begin
+    if (!reset &&
+        ({gma_en, gma_we, gma_addr, gma_din, gma_be} !==
+         {ns_en,  ns_we,  ns_addr,  ns_din,  ns_be}))
+      $fatal(1, "pc9821_gvram_arb: speculative pq[k] output {en=%b,we=%b,addr=%04x,din=%08x,be=%b} != non-speculative {en=%b,we=%b,addr=%04x,din=%08x,be=%b} (cap=%b,burst=%b,ph=%b,gstate=%0d)",
+             gma_en, gma_we, gma_addr, gma_din, gma_be,
+             ns_en,  ns_we,  ns_addr,  ns_din,  ns_be,
+             grcg_cl_cap, grcg_cl_cap_burst, grcg_cl_cap_pair_high, gstate);
+  end
+  // synthesis translate_on
+
   assign cc_rdata = b_rdata;
   assign cl_rdata = cc_rdata;
   assign cc_ready = cc_valid && accept_ok;
-  assign cc_done  = b_done_r && !cc_ready;
+  assign cc_done  = b_done_r;
+
+  wire [1:0] cc_accept_owner = cc_owns_egc  ? OWN_EGC  :
+                               cc_owns_grcg ? OWN_GRCG : OWN_PLAIN;
 
   always @(posedge clk) begin
     if (reset) begin
       gstate    <= G_IDLE;
       b_rdata   <= 32'd0;
       b_done_r  <= 1'b0;
+      b_owner_q <= OWN_PLAIN;
       b_addr_q  <= 16'd0;
       rb_left_n <= 3'd0;
       m_mode    <= 1'b0;
@@ -734,6 +954,7 @@ module pc9821_gvram_arb #(
       case (gstate)
         G_IDLE: begin
           if (cc_valid && accept_ok && cc_lane_many) begin
+            b_owner_q <= cc_accept_owner;
             b_rdata  <= 32'd0;
             b_addr_q <= ef_addr;
             if (w_first_lane == 3'd4) begin
@@ -761,6 +982,7 @@ module pc9821_gvram_arb #(
             end else gstate <= G_RDC;
           end
           else if (cc_valid && accept_ok) begin
+            b_owner_q <= cc_accept_owner;
             b_addr_q <= ef_addr;
             if (cc_rd_burst) begin
               rb_left_n <= rd_cnt;
@@ -822,16 +1044,16 @@ module pc9821_gvram_arb #(
   assign cpu_dout            = grcg_cpu_resp_valid ? grcg_cpu_dout :
                                egc_cpu_resp_valid  ? egc_cpu_dout : cc_rdata;
   assign cpu_line_word_valid = c_line_beat_q;
-`ifdef VERILATOR
+  // synthesis translate_off
   always @(posedge clk) begin
     if (!reset && plain_resp2 && !cc_owns_plain)
-      $error("pc9821_gvram_arb: cs == C_RESP2 without the plain owner - the response routing's first implication failed");
+      $fatal(1, "pc9821_gvram_arb: cs == C_RESP2 without the plain owner - the response routing's first implication failed");
     if (!reset && grcg_cpu_resp_valid && !cc_owns_grcg)
-      $error("pc9821_gvram_arb: a GRCG response strobe without the GRCG owner - the response routing's second implication failed");
+      $fatal(1, "pc9821_gvram_arb: a GRCG response strobe without the GRCG owner - the response routing's second implication failed");
     if (!reset && egc_cpu_resp_valid && (plain_resp2 || grcg_cpu_resp_valid))
-      $error("pc9821_gvram_arb: an EGC response strobe beside a plain or GRCG one - the response routing's third implication failed");
+      $fatal(1, "pc9821_gvram_arb: an EGC response strobe beside a plain or GRCG one - the response routing's third implication failed");
   end
-`endif
+  // synthesis translate_on
   assign cpu_line_word       = c_line_word_r;
 
   wire inc_gr = grcg_dbg_busy &&  grcg_dbg_write &&  grcg_dbg_rmw;

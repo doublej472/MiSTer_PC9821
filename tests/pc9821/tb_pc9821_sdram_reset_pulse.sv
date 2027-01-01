@@ -17,7 +17,7 @@ module tb_pc9821_sdram_reset_pulse;
   reg clk = 1'b0;
   always #(TCK_NS / 2.0) clk = ~clk;
 
-  // Pin clock and read return as tb_pc9821_sdram_strict.sv's rig sets them at 90 MHz (tools/fit/profile_gen.py IO_MODEL).
+  // Pin clock and read return as tb_pc9821_sdram_strict.sv's rig sets them at 90 MHz (tools/profile/profile_gen.py IO_MODEL).
   localparam real    PIN_LEAD_NS  = TCK_NS - 3.743;
   localparam real    DQ_RETURN_NS = 4.704;
 
@@ -62,10 +62,6 @@ module tb_pc9821_sdram_reset_pulse;
   wire [31:0] dout1, dout2, dout3;
   wire        resp_valid1, resp_valid2, resp_valid3;
   wire        burst_done1, burst_done2, burst_done3;
-  /* verilator lint_off UNUSEDSIGNAL */
-  wire [15:0] dq_cap_seen = dut.g_dq_ddio.dq_cap_h;
-  wire  [2:0] cmd_cell_seen = dut.g_out_ddio.cmd_cell;
-  /* verilator lint_on UNUSEDSIGNAL */
 
   sdram #(
       .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0),
@@ -76,7 +72,7 @@ module tb_pc9821_sdram_reset_pulse;
       .SDRAM_DQ(SDRAM_DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQM(SDRAM_DQM), .SDRAM_BA(SDRAM_BA),
       .SDRAM_nWE(SDRAM_nWE), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS),
       .SDRAM_nCS(SDRAM_nCS), .SDRAM_CKE(SDRAM_CKE),
-      .clk(clk), .resetn(resetn), .nce(nce), .refresh_allowed(refresh_allowed), .busy(busy),
+      .clk(clk), .resetn(resetn), .warm_reset(1'b0), .nce(nce), .refresh_allowed(refresh_allowed), .busy(busy),
       .sdram_size(sdram_size),
       .valid0(valid0), .ready0(ready0), .wr0(wr0), .addr0(addr0), .din0(din0),
       .din0_hi(din0_hi), .gath0(gath0), .gath0_extra(gath0_extra),
@@ -99,7 +95,8 @@ module tb_pc9821_sdram_reset_pulse;
       .Ba(SDRAM_BA), .Addr(SDRAM_A), .Dq(MODULE_DQ)
   );
 
-  assign MODULE_DQ = dut.dq_oen ? 16'hzzzz : dut.dq_out;
+  wire        ctl_wr_pin = ({SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} == 3'b100);
+  assign MODULE_DQ = ctl_wr_pin ? SDRAM_DQ : 16'hzzzz;
   wire        module_oe = model.u_chip0.dq_oe | model.u_chip1.dq_oe;
   reg  [15:0] ret_dq = 16'h0000;
   reg         ret_oe = 1'b0;
@@ -113,7 +110,7 @@ module tb_pc9821_sdram_reset_pulse;
     ret_oe = dq_line[0].oe;
     void'(dq_line.pop_front());
   end
-  assign SDRAM_DQ = (ret_oe && dut.dq_oen) ? ret_dq : 16'hzzzz;
+  assign SDRAM_DQ = (ret_oe && !ctl_wr_pin) ? ret_dq : 16'hzzzz;
 
   // ==== CHECKS ====
   // The power-up sequence on the module's pins, per chip select, restarted by every clock edge
@@ -174,11 +171,20 @@ module tb_pc9821_sdram_reset_pulse;
     end
   endtask
 
-  // Wait for the cycle the 200 us hold completes (rst_done's first high cycle) and return the clocks waited.
+  // The 200 us power-up hold is exactly (FREQ/1000)*200/1000 = 18000 clocks from resetn release;
+  // rst_done rises on clock 18001, and the first PRECHARGE ALL appears on pins 2 clocks later.
+  localparam integer HOLD_DONE_CYC = (FREQ / 1000) * 200 / 1000 + 1;
+  integer since_rst_rel = 0;
+  always @(posedge clk) begin
+    if (!resetn) since_rst_rel <= 0;
+    else         since_rst_rel <= since_rst_rel + 1;
+  end
+
+  // Wait for the cycle the 200 us hold completes (the clock before the first power-up command) and return clocks waited.
   task automatic wait_hold_done(output integer n);
     begin
       n = 0;
-      while (!(dut.rst_done && !dut.rst_done_p1) && n < 40_000) begin @(negedge clk); n = n + 1; end
+      while ((since_rst_rel < HOLD_DONE_CYC) && (n < 40_000)) begin @(negedge clk); n = n + 1; end
       if (n >= 40_000) $fatal(1, "TB_PC9821_SDRAM_RESET_PULSE: FAIL (the hold never completed)");
     end
   endtask

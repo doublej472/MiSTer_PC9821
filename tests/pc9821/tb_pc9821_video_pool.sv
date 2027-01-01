@@ -151,9 +151,11 @@ module tb_pc9821_video_pool;
   integer    d_stale, d_good, e_stale, e_good, mism, cmp_n, mism_win;
   real       t_sw, t_rst_end, t_d_first, t_e_first, t_last_mism, t_d_dbl, t_e_dbl;
   integer    d_dbl_vs_bad, d_dbl_rise;
-  reg        d_dbl_q = 1'b0, e_dbl_q = 1'b0;
-  wire       src_vs = dut.f_vs;
+  integer    d_overlap = 0, e_overlap = 0;
+  reg        d_dbl_q = 1'b0, e_dbl_q = 1'b0, d_vs_q = 1'b1;
   always @(posedge clk_vid) begin
+    if (d_dbl && d_il) d_overlap++;
+    if (e_dbl && e_il) e_overlap++;
     if (win && d_ce && d_de) begin
       if ({d_r, d_g} == win_c[23:8]) begin
         d_good++;
@@ -171,10 +173,13 @@ module tb_pc9821_video_pool;
     end
     d_dbl_q <= d_dbl;
     e_dbl_q <= e_dbl;
+    d_vs_q  <= d_vs;
     if (win && d_dbl && !d_dbl_q) begin
       d_dbl_rise++;
       if (t_d_dbl < 0.0) t_d_dbl = $realtime;
-      if (src_vs) d_dbl_vs_bad++;
+      // While !d_dbl && !d_il, public vs_out passes source VSYNC through unchanged;
+      // d_vs_q is the source VSYNC on the cycle doubling activates.
+      if (d_vs_q || d_vs) d_dbl_vs_bad++;
     end
     if (win && e_dbl && !e_dbl_q && t_e_dbl < 0.0) t_e_dbl = $realtime;
     if (d_all != e_all) begin
@@ -257,6 +262,8 @@ module tb_pc9821_video_pool;
     cmp_on = 1'b0;
     check(mism == 0 && cmp_n > 9 * 700_000,
           $sformatf("steady state: the pooled output equals the separate-RAM output on every video clock, Doubled and 15 kHz (%0d clocks, %0d differ)", cmp_n, mism));
+    check(d_overlap == 0 && e_overlap == 0,
+          $sformatf("V-RTL-20: dbl_active && il_active never overlap across mode switches (pooled %0d, separate %0d)", d_overlap, e_overlap));
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "TB_PC9821_VIDEO_POOL: %0d check(s) failed", errors);

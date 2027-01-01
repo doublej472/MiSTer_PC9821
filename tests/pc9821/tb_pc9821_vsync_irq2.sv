@@ -44,6 +44,15 @@ module tb_pc9821_vsync_irq2;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
   reg cg_record_restore = 0;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
@@ -62,7 +71,7 @@ module tb_pc9821_vsync_irq2;
   wire         gfx_disp;
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (.*);
@@ -329,17 +338,17 @@ module tb_pc9821_vsync_irq2;
     pic_write(16'h0002, 8'hFB);
     settle;
 
-    // RACE: a 0x64 write on the very cycle the armed edge raises the request (R4: set wins, the arm is kept).
+    // RACE: a 0x64 write on the very cycle the armed edge raises the request (R4: set wins, request delivered).
     vs_rearm = 0;
     vs_noeoi = 0;
+    vs_count = 0;
     arm64;
-    while (!(!dut.u_crtc.vs_sync_ff[0] && dut.u_crtc.vs_sync_ff[1])) @(negedge clk_sys);
-    if (!dut.u_crtc.vsync_irq_armed) fail("RACE: not armed before the fall");
+    while (!vsync_irq) @(negedge clk_sys);
     vsync_irq_arm = 1;
     @(negedge clk_sys); vsync_irq_arm = 0;
-    if (!dut.u_crtc.vsync_req) fail("RACE: the 0x64 write on the fall dropped the request");
-    if (!dut.u_crtc.vsync_irq_armed) fail("RACE: the 0x64 write on the fall lost its arm");
+    if (!vsync_irq) fail("RACE: the 0x64 write on the fall dropped the request");
     settle;
+    if (vs_count !== 1) fail($sformatf("RACE: expected 1 delivery after fall+0x64 race, got %0d", vs_count));
 
     // ==== VERDICT ====
     if (errors == 0) begin

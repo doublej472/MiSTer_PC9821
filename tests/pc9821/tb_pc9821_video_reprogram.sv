@@ -59,7 +59,7 @@ module tb_pc9821_video_reprogram;
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n), .pixel_ce(pix_ce),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
       .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
@@ -275,5 +275,10 @@ module tb_pc9821_video_reprogram;
     if (errors != 0) $fatal(1, "TB_PC9821_VIDEO_REPROGRAM: FAIL (%0d errors)", errors);
     $display("TB_PC9821_VIDEO_REPROGRAM: PASS");
     $finish;
+  end
+
+  initial begin
+    repeat (100_000_000) @(posedge clk_sys);
+    $fatal(1, "TB_PC9821_VIDEO_REPROGRAM: watchdog expired");
   end
 endmodule

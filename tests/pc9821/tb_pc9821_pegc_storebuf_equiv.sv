@@ -80,12 +80,18 @@ module tb_pc9821_pegc_storebuf_equiv;
   endfunction
 
   integer total = 0;
+  // Sample acceptance at posedge clk so in_* stays held until the posedge that accepts it (not mutated at the preceding negedge).
+  reg need_new = 1'b1;
+  always @(posedge clk) begin
+    if (reset) need_new <= 1'b1;
+    else       need_new <= !in_valid || d_ready;
+  end
   always @(negedge clk) if (!reset) begin
     cycles = cycles + 1;
     rnd = $random(seed);
     rdy_rnd <= (ph == 2) ? (rnd[1:0] == 0) : (rnd[2:0] != 0);
     in_rd_block <= (rnd[9:4] == 0);
-    if (!in_valid || d_ready) new_req;
+    if (need_new) new_req;
   end
 
   // ==== CHECKS ====

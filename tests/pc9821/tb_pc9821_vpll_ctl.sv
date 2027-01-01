@@ -21,15 +21,31 @@ module tb_pc9821_vpll_ctl;
   wire mgmt_write;
   wire [5:0]  mgmt_address;
   wire [31:0] mgmt_writedata;
-  wire pll_rst, vclk_31, busy;
+  wire pll_rst, vclk_31, vclk_15, busy;
 
   // ==== DUT ====
   pc9821_vpll_ctl #(.SETTLE(SETTLE), .STABLE(0), .TIMEOUT(TIMEOUT), .RST_CLKS(RST_CLKS)) dut (
     .clk(clk), .want_31k(want_31k), .want_15k(1'b0), .pll_locked(pll_locked),
     .mgmt_waitrequest(waitreq),
     .mgmt_write(mgmt_write), .mgmt_address(mgmt_address), .mgmt_writedata(mgmt_writedata),
-    .pll_rst(pll_rst), .vclk_31(vclk_31), .vclk_15(), .busy(busy)
+    .pll_rst(pll_rst), .vclk_31(vclk_31), .vclk_15(vclk_15), .busy(busy)
   );
+
+  // V-RTL-19: busy must be stably high (>= 3 clk cycles) BEFORE vclk_31/vclk_15 changes.
+  reg [1:0] vclk_prev = 2'b00;
+  integer   busy_hi_clks = 0;
+  integer   vclk_early_bad = 0;
+  always @(posedge clk) begin
+    if ({vclk_31, vclk_15} != vclk_prev) begin
+      if (busy_hi_clks < 3) begin
+        $display("FAIL: vclk mode changed %0b->%0b after only %0d busy cycle(s) (want >= 3)",
+                 vclk_prev, {vclk_31, vclk_15}, busy_hi_clks);
+        vclk_early_bad <= vclk_early_bad + 1;
+      end
+      vclk_prev <= {vclk_31, vclk_15};
+    end
+    busy_hi_clks <= busy ? (busy_hi_clks + 1) : 0;
+  end
 
   integer n_writes = 0, wcnt = 0, gap = 0, n_rst = 0, bad_frac = 0, c_writes = 0;
   reg [5:0]  log_addr [0:255];
@@ -135,16 +151,18 @@ module tb_pc9821_vpll_ctl;
 
     @(posedge clk); want_31k = 1'b1;
     repeat (5) @(posedge clk);
-    expect_true(busy && vclk_31, "busy and vclk_31 rise with the 31 kHz request");
+    expect_true(busy && !vclk_31, "busy rises before vclk_31 changes on the 31 kHz request");
     wait_idle();
+    expect_true(vclk_31, "vclk_31 settles to 1 after the 31 kHz relock");
     expect_sequence(w0, "31 kHz");
     expect_31k("31 kHz");
 
     w0 = n_writes;
     @(posedge clk); want_31k = 1'b0;
     repeat (5) @(posedge clk);
-    expect_true(busy && !vclk_31, "busy rises and vclk_31 falls with the 24 kHz request");
+    expect_true(busy && vclk_31, "busy rises before vclk_31 falls on the 24 kHz request");
     wait_idle();
+    expect_true(!vclk_31, "vclk_31 settles to 0 after the 24 kHz relock");
     expect_sequence(w0, "24 kHz");
     expect_24k("24 kHz again");
 
@@ -195,6 +213,7 @@ module tb_pc9821_vpll_ctl;
 
     expect_true(bad_frac == 0, $sformatf("%0d K write(s) outside the legal fraction 0.05..0.95", bad_frac));
     expect_true(c_writes == 0, $sformatf("%0d C counter write(s), want none", c_writes));
+    expect_true(vclk_early_bad == 0, $sformatf("%0d vclk change(s) occurred before busy was stably high (>= 3 clks)", vclk_early_bad));
 
     // ==== VERDICT ====
     if (fails != 0) $fatal(1, "TB_PC9821_VPLL_CTL: %0d check(s) failed", fails);

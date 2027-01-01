@@ -160,27 +160,52 @@ module tb_pc9821_calendar_protocol;
     if (stream[51:48] !== 4'b0001)
       fail("bits 48-51 are not the reference's 1,0,0,0 (NP2kai reg[1]=0x01; TRS.TXT 1000)");
 
-    // ---- B. register hold (opcode 0) must disarm the output walk NP2kai io/upd4990.c:29-30 sets regsft = 0
-    // on a hold, and the module's own header says only SHIFT arms the walk-out. A behavioral cdat check cannot
-    // separate the two here: NP2kai's DATA-write path rewrites reg[pos] before the STB, so its post-hold cdat
-    // is the corrupted bit either way.
-    send_serial(4'd3);
-    send_serial(4'd1);
-    if (dut.shifting !== 1'b1)
-      fail("SHIFT (opcode 1) did not arm the output walk");
-    send_serial(4'd0);
-    if (dut.shifting !== 1'b0)
-      fail("register-hold (opcode 0) left the output walk armed (NP2kai regsft=0)");
+    // ---- B. register hold (opcode 0) must disarm the output walk (NP2kai io/upd4990.c:29-30 sets regsft = 0
+    // on a hold, and only SHIFT arms the walk-out). Observe strictly via cdat:
+    //   1) After TIMEREAD + SHIFT, clocking walks out bits [1:0] of sec=0x56 (0 then 1).
+    //   2) After HOLD (opcode 0), cdat drops to the 1 Hz wave (0) and 16 data clocks must NOT shift sreg:
+    //      re-arming SHIFT (without TIMEREAD) must resume at bit 6 of the payload (2 clocked + 4 during
+    //      send_serial(0)), not 16 bits later.
+    begin : hold_disarms_walk
+      reg [1:0] first2;
+      reg [7:0] after_hold;
+      integer i;
+      send_serial(4'd3);
+      send_serial(4'd1);
+      first2[0] = cdat; clk_bit;
+      first2[1] = cdat; clk_bit;
+      if (first2 !== 2'b10)
+        fail("SHIFT (opcode 1) did not arm the output walk (expected sec[1:0]=2'b10)");
+      send_serial(4'd0);
+      if (cdat !== 1'b0)
+        fail("register-hold (opcode 0) did not switch cdat to 1 Hz wave (expected 0)");
+      for (i = 0; i < 16; i = i + 1)
+        send_data_bit(1'b1);
+      // Re-arm SHIFT without TIMEREAD and read 8 bits: payload 48'h2695_1212_3456 >> 6 -> low byte is {8'h34[5:0], 8'h56[7:6]} = 8'hD1.
+      send_serial(4'd1);
+      after_hold = 8'h00;
+      for (i = 0; i < 8; i = i + 1) begin
+        after_hold[i] = cdat;
+        clk_bit;
+      end
+      if (after_hold !== 8'hD1)
+        fail("register-hold (opcode 0) left the output walk armed (clocks during HOLD shifted sreg)");
+    end
 
-    // ---- C. a serial opcode with bit 3 set is not an alias of opcodes 0-3 0xA is NP2kai's 30-second
-    // interrupt command: no case matches, so it does nothing.
+    // ---- C. a serial opcode with bit 3 set is not an alias of opcodes 0-3: 0xA is the uPD4990A's
+    // 30-second interval command (KIT14-XE10-CALS2.TXT:234, KIT15-XE10-CALS3.TXT:52), so it must not
+    // alias TIMESET (0x2) or disturb the calendar counters or CDAT HOLD mode.
     send_serial(4'd1);
     send_time(8'h00, 8'h00, 8'h00, 8'h01, 8'h11, 8'h01);
-    send_serial(4'hA);                                  // NP2kai: no-op
+    send_serial(4'hA);                                  // uPD4990A: 30 s interval mode
+    send_serial(4'h0);                                  // HOLD: CDAT returns to 1 Hz wave (0 right after load)
+    if (cdat !== 1'b0)
+      fail("serial opcode 0xA disturbed HOLD CDAT state");
     read_clock(s, m, h, d, mw, y);
     if (s !== 8'h56 || m !== 8'h34 || h !== 8'h12 ||
         d !== 8'h12 || mw !== 8'h95 || y !== 8'h26)
       fail("serial opcode 0xA aliased to TIMESET: the counters moved off the framework time");
+    send_serial(4'h4);                                  // restore default 64 Hz TP mode
 
   // ==== VERDICT ====
     if (errors == 0) begin

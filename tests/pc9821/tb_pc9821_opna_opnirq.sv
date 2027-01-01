@@ -47,7 +47,7 @@ module tb_pc9821_opna_opnirq;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(extend), .joystick(6'b111111),
@@ -260,6 +260,31 @@ module tb_pc9821_opna_opnirq;
     samp("TB/01", 8'h02, 8'h02, 1'b0);
     wb(8'h29, 8'h03); d1;
     samp("TB/03", 8'h02, 8'h02, 1'b1);
+    quiet;
+
+    // KIT13-XE10-OPNIRQ.TXT:60-67 (TM1D, TM1F): masking Timer A in 0x110 (0x1D or 0x1F) holds the flag clear and IRQ low.
+    base;
+    samp("TM1D/B", 8'h00, 8'h00, 1'b0);
+    wx(8'h10, 8'h1D); wb(8'h29, 8'h1F); ts; d1;
+    samp("TM1D/S", 8'h00, 8'h00, 1'b0);
+    quiet;
+    base;
+    samp("TM1F/B", 8'h00, 8'h00, 1'b0);
+    wx(8'h10, 8'h1F); wb(8'h29, 8'h1F); ts; d1;
+    samp("TM1F/S", 8'h00, 8'h00, 1'b0);
+    quiet;
+
+    // Reset clears OPNA timer flags and IRQ masks so post-reboot /OPNIRQ samples match a fresh boot
+    // (docs/probes/KIT13-XE10-OPNIRQ.TXT, pc9821_system.sv:1025-1029).
+    sf("RST", 8'h1F);
+    samp("RST/PRE", 8'h01, 8'h01, 1'b1);
+    reset = 1'b1; extend = 1'b0;
+    repeat (40) @(posedge clk);
+    reset = 1'b0;
+    repeat (2000) @(posedge clk);
+    samp("RST/CL", 8'h00, 8'hFF, 1'b0);
+    extend = 1'b1;
+    samp("RST/OP", 8'h00, 8'h00, 1'b0);
     quiet;
 
     // ==== VERDICT ====

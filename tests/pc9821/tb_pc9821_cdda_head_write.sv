@@ -12,40 +12,66 @@ module tb_pc9821_cdda_head_write;
 
   reg         wr = 0, flush = 0;
   reg  [31:0] data = 0;
-  /* verilator lint_off UNUSEDSIGNAL */   // the request, played and CLK_AUDIO outputs are not what this bench measures
-  wire        req, req4, played, ce;
-  wire [15:0] l, r;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        req, req4, played, ce, div_tog;
+  wire [15:0] l, r, div_cnt;
   /* verilator lint_on UNUSEDSIGNAL */
 
   cdda #(.CLK_AUDIO_RATE(352800)) dut (
       .CLK(CLK), .CDDA_REQ(req), .CDDA_REQ4(req4), .CDDA_PLAYED(played), .CDDA_FLUSH(flush),
       .CDDA_WR(wr), .CDDA_DATA(data),
-      .VOLUME_L(4'hF), .VOLUME_R(4'hF), .CLK_AUDIO(CLK_AUDIO), .AUDIO_CE(ce), .AUDIO_L(l), .AUDIO_R(r));
+      .VOLUME_L(4'hF), .VOLUME_R(4'hF), .CLK_AUDIO(CLK_AUDIO), .AUDIO_CE(ce), .AUDIO_L(l), .AUDIO_R(r),
+      .DIV_TOG(div_tog), .DIV_CNT(div_cnt));
+
+  // Track DIV_TOG falling edges sampled in the CLK domain to confirm the coincident write/tick phase.
+  reg div_tog_q = 1'b0;
+  reg div_tog_fell_on_wr = 1'b0;
+  always @(posedge CLK) begin
+    div_tog_q <= div_tog;
+    if (wr && div_tog_q && !div_tog) div_tog_fell_on_wr <= 1'b1;
+  end
 
   // ==== CHECKS ====
   integer errors = 0, coincident = 0;
 
   // ==== STIMULUS ====
   initial begin : run
-    integer p, n, wcyc, guard;
+    integer p, ce_seen, guard;
     reg [31:0] s;
     reg [31:0] got;
+    reg        found;
     repeat (50) @(negedge CLK);
     for (p = 0; p < 64; p = p + 1) begin
+      // Flush and wait for AUDIO_L/R to clear to zero on AUDIO_CE so no residual sample carries over.
       @(negedge CLK); flush = 1;
+      guard = 0;
+      while (guard < 4) begin
+        @(negedge CLK_AUDIO);
+        if (ce && l == 16'd0 && r == 16'd0) guard = 4;
+        else if (ce) guard = guard + 1;
+      end
       @(negedge CLK); flush = 0;
       repeat (p) @(negedge CLK);
+      div_tog_fell_on_wr = 1'b0;
       s = {16'hA000 | 16'(p), 16'h5000 | 16'(p)};
       data = s; wr = 1;
       @(negedge CLK); wr = 0;
-      // the first tick that takes a sample advances read_addr; audio_l/r then hold that sample
-      wcyc = 0; guard = 0;
-      while (dut.filled_cnt == 0 && guard < 10) begin @(negedge CLK); guard = guard + 1; end
-      n = 0;
-      while (dut.filled_cnt != 0 && n < 400) begin @(negedge CLK); n = n + 1; end
-      if (n == 2) coincident = coincident + 1;
-      got = {dut.audio_r, dut.audio_l};
-      if (dut.filled_cnt != 0) begin
+      if (div_tog_fell_on_wr) coincident = coincident + 1;
+      // Wait up to 4 AUDIO_CE ticks for the single written sample to emerge on AUDIO_L/R.
+      found = 1'b0;
+      got = 32'd0;
+      ce_seen = 0;
+      while (!found && ce_seen < 4) begin
+        @(negedge CLK_AUDIO);
+        if (ce) begin
+          ce_seen = ce_seen + 1;
+          if ({r, l} !== 32'd0) begin
+            got = {r, l};
+            found = 1'b1;
+          end
+        end
+      end
+      if (!found) begin
         $display("FAIL phase %0d: the written sample was never played", p);
         errors = errors + 1;
       end

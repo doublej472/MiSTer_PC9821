@@ -97,7 +97,7 @@ module tb_pc9821_dma_regs;
   wire        dma_mem_load_we;
   wire [3:0]  dma_mem_be;
   wire        dma_mem_req, dma_mem_we;
-  wire        dma_mem_ready = 1'b0;
+  reg         dma_mem_ready = 1'b0;
   wire [31:0] dma_mem_dout = 32'd0;
   wire        dma_mem_resp_valid = 1'b0;
 /* verilator lint_on UNUSEDSIGNAL */
@@ -112,7 +112,7 @@ module tb_pc9821_dma_regs;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0;
@@ -132,7 +132,7 @@ module tb_pc9821_dma_regs;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -151,7 +151,37 @@ module tb_pc9821_dma_regs;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
+    end
+  endtask
+
+  // Observe a channel's live 31-bit physical DMA address purely via dma_mem_addr by triggering a
+  // single 1-byte DMA write (device-to-memory) with idle active-low DREQ lines (command 0x00).
+  task automatic probe_ch_addr(input [1:0] ch, output [31:0] addr_out);
+    integer g;
+    reg [7:0] dummy_stat;
+    begin
+      wr(16'h001F, 8'h0F);
+      wr(16'h0017, 8'h44 | {6'd0, ch});
+      wr(16'h0019, 8'h00);
+      wr(16'h0003 + 16'(4 * ch), 8'h00);
+      wr(16'h0003 + 16'(4 * ch), 8'h00);
+      wr(16'h0011, 8'h00);
+      wr(16'h0015, {6'd0, ch});
+      g = 0;
+      while (!dma_mem_req && g < 200) begin
+        @(negedge clk);
+        g = g + 1;
+      end
+      addr_out = dma_mem_addr;
+      @(negedge clk);
+      dma_mem_ready = 1'b1;
+      @(negedge clk);
+      dma_mem_ready = 1'b0;
+      repeat (4) @(negedge clk);
+      wr(16'h0011, 8'h40);
+      wr(16'h001F, 8'h0F);
+      rd1(16'h0011, dummy_stat);
     end
   endtask
 
@@ -236,21 +266,24 @@ module tb_pc9821_dma_regs;
     rd_is(16'h0003, 8'h00, "14b ...and its high byte");
 
     // 0x19 clear-byte-pointer: NP2kai dmac_o19 `dmac.lh = DMA16_LOW` (io/dmac.c:196-200); its read is 0xFF (docs/probes/RDBACK.TXT:158 `0019 clear-byte-pointer before/after = FF after=FF`).
-    repeat (2) @(negedge clk);
-    dut.u_dma.lh = 1'b1;
-    wr(16'h0001, 8'h11);
-    wr(16'h0001, 8'h22);
-    wr(16'h0019, 8'h00);
-    rd_is(16'h0019, 8'hFF, "15 0x19 is write-only, reads FF");
-    wr(16'h0001, 8'h44);
-    rd_is(16'h0001, 8'h11, "16 the write after 0x19 landed LOW");
-    rd_is(16'h0001, 8'h44, "17 ...and the low half holds 44");
-    repeat (2) @(negedge clk);
-    dut.u_dma.lh = 1'b0;
-    wr(16'h0019, 8'h00);
-    wr(16'h0001, 8'h66);
-    rd_is(16'h0001, 8'h11, "17a 0x19 with the flip-flop already LOW leaves it LOW: the next write lands LOW");
-    rd_is(16'h0001, 8'h66, "17b ...and the low half holds 66");
+    begin : flipflop_0x19
+      reg [7:0] tmp_lh;
+      // Set byte flip-flop HIGH via public port (clear-ff then 1 read toggles lh -> 1).
+      wr(16'h0019, 8'h00);
+      rd1(16'h0001, tmp_lh);
+      wr(16'h0001, 8'h11);
+      wr(16'h0001, 8'h22);
+      wr(16'h0019, 8'h00);
+      rd_is(16'h0019, 8'hFF, "15 0x19 is write-only, reads FF");
+      wr(16'h0001, 8'h44);
+      rd_is(16'h0001, 8'h11, "16 the write after 0x19 landed LOW");
+      rd_is(16'h0001, 8'h44, "17 ...and the low half holds 44");
+      // Flip-flop is already LOW here; a second 0x19 leaves it LOW.
+      wr(16'h0019, 8'h00);
+      wr(16'h0001, 8'h66);
+      rd_is(16'h0001, 8'h11, "17a 0x19 with the flip-flop already LOW leaves it LOW: the next write lands LOW");
+      rd_is(16'h0001, 8'h66, "17b ...and the low half holds 66");
+    end
 
     // NP2kai dmac_o01/dmac_o03: channel `(port >> 2) & 3`, half from the shared `dmac.lh` (io/dmac.c:128-157); dmac_o1b io/dmac.c:202-215.
     begin : every_register
@@ -277,28 +310,64 @@ module tb_pc9821_dma_regs;
     end
 
     // Bank port map: NP2kai `((port >> 1) + 1) & 3` (io/dmac.c:236-237); qemu hw/dma/pc98-dma.c:6,269-272
-    // ("page registers at 0x21/0x23/0x25/0x27 (mapping ch1,2,3,0)"); RDBACK writes one byte to all four (docs/probes/RDBACK.TXT:153-156).
+    // ("page registers at 0x21/0x23/0x25/0x27 (mapping ch1,2,3,0)"); port 0x0439 bit 2 gates the upper nibble on
+    // WRITE (docs/probes/LNX-XE10-DMABK_439.TXT: with 0x0439=B0 all 8 bits write and read back; setting 0x0439=B4
+    // keeps existing upper bits on read, while writing under B4 clears bits 7:4 in the latch, matching DOS-mode
+    // KIT14-XE10-DMABK.TXT and RDBACK.TXT:153-156).
+    wr(16'h0439, 8'hB0);
     wr(16'h0021, 8'hA5);
-    if (dut.u_dma.ch_addr[1][23:16] !== 8'hA5) begin
-      $display("FAIL 18 0x21 is channel 1's bank: ch_addr[1][23:16]=%02x, want A5",
-               dut.u_dma.ch_addr[1][23:16]);
-      errors = errors + 1;
+    begin : bank_probe1
+      reg [31:0] a0, a1;
+      probe_ch_addr(2'd1, a1);
+      probe_ch_addr(2'd0, a0);
+      if (a1[23:16] !== 8'hA5) begin
+        $display("FAIL 18 0x21 is channel 1's bank: dma_mem_addr[23:16]=%02x, want A5", a1[23:16]);
+        errors = errors + 1;
+      end
+      if (a0[23:16] !== 8'h00) begin
+        $display("FAIL 18 0x21 must leave channel 0's bank alone: dma_mem_addr[23:16]=%02x", a0[23:16]);
+        errors = errors + 1;
+      end
+      wr(16'h0027, 8'h3C);
+      probe_ch_addr(2'd0, a0);
+      if (a0[23:16] !== 8'h3C) begin
+        $display("FAIL 18 0x27 is channel 0's bank: dma_mem_addr[23:16]=%02x, want 3C", a0[23:16]);
+        errors = errors + 1;
+      end
     end
-    if (dut.u_dma.ch_addr[0][23:16] !== 8'h00) begin
-      $display("FAIL 18 0x21 must leave channel 0's bank alone: ch_addr[0][23:16]=%02x",
-               dut.u_dma.ch_addr[0][23:16]);
-      errors = errors + 1;
+    rd_is(16'h0021, 8'hA5, "19 0x21 reads all 8 bits when 0x0439 bit 2 is clear (LNX-XE10-DMABK_439.TXT)");
+    rd_is(16'h0027, 8'h3C, "20 0x27 reads all 8 bits when 0x0439 bit 2 is clear (LNX-XE10-DMABK_439.TXT)");
+    // Toggling 0x0439 bit 2 high without rewriting banks keeps the latched upper nibble on read.
+    wr(16'h0027, 8'hFF);
+    wr(16'h0023, 8'hFF);
+    wr(16'h0021, 8'h5A);
+    wr(16'h0025, 8'h5A);
+    wr(16'h0439, 8'hB4);
+    rd_is(16'h0027, 8'hFF, "20a setting 0x0439 bit 2 does not mask 0x27 readback (DMABK_439 BIT2_SET_RD_ONLY)");
+    rd_is(16'h0023, 8'hFF, "20a setting 0x0439 bit 2 does not mask 0x23 readback (DMABK_439 BIT2_SET_RD_ONLY)");
+    rd_is(16'h0021, 8'h5A, "20a setting 0x0439 bit 2 does not mask 0x21 readback (DMABK_439 BIT2_SET_RD_ONLY)");
+    rd_is(16'h0025, 8'h5A, "20a setting 0x0439 bit 2 does not mask 0x25 readback (DMABK_439 BIT2_SET_RD_ONLY)");
+    // Writing with 0x0439 bit 2 set zeroes bits 7:4 in the latch, persisting after bit 2 is cleared.
+    wr(16'h0027, 8'hA5);
+    wr(16'h0023, 8'h3C);
+    rd_is(16'h0027, 8'h05, "20b 0x27 write under 0x0439=B4 masks upper nibble (DMABK_439 BIT2_SET_WR_THEN_CLR)");
+    rd_is(16'h0023, 8'h0C, "20b 0x23 write under 0x0439=B4 masks upper nibble (DMABK_439 BIT2_SET_WR_THEN_CLR)");
+    begin : bank_probe2
+      reg [31:0] a0, a2;
+      probe_ch_addr(2'd0, a0);
+      probe_ch_addr(2'd2, a2);
+      if (a0[23:16] !== 8'h05 || a2[23:16] !== 8'h0C) begin
+        $display("FAIL 20b masked bank write must store 05/0C in ch_addr (got %02x/%02x)",
+                 a0[23:16], a2[23:16]);
+        errors = errors + 1;
+      end
     end
-    wr(16'h0027, 8'h3C);
-    if (dut.u_dma.ch_addr[0][23:16] !== 8'h3C) begin
-      $display("FAIL 18 0x27 is channel 0's bank: ch_addr[0][23:16]=%02x, want 3C",
-               dut.u_dma.ch_addr[0][23:16]);
-      errors = errors + 1;
-    end
-    rd_is(16'h0021, 8'h05, "19 0x21 reads back the capture's low nibble");
-    rd_is(16'h0027, 8'h0C, "20 0x27 reads its own channel's low nibble");
-    // Every bank port reads its marker's low nibble: docs/probes/KIT14-XE10-DMABK.TXT:26 `X DMABK P0021 af=00 5A:0A
-    // F0:00 10:00 80:00 FF:0F 0F:0F` and the same on 0x23, 0x25 and 0x27.
+    wr(16'h0439, 8'hB0);
+    rd_is(16'h0027, 8'h05, "20c upper nibble stays 0 after clearing 0x0439 bit 2 (DMABK_439 BIT2_SET_WR_THEN_CLR)");
+    rd_is(16'h0023, 8'h0C, "20c upper nibble stays 0 after clearing 0x0439 bit 2 (DMABK_439 BIT2_SET_WR_THEN_CLR)");
+    // Every bank port under DOS (0x0439=B4) stores and reads its marker's low nibble:
+    // docs/probes/KIT14-XE10-DMABK.TXT:26 `X DMABK P0021 af=00 5A:0A F0:00 10:00 80:00 FF:0F 0F:0F`.
+    wr(16'h0439, 8'hB4);
     begin : dmabk
       integer bp, bm;
       reg [7:0] mk [0:5];
@@ -306,8 +375,9 @@ module tb_pc9821_dma_regs;
       for (bp = 0; bp < 4; bp = bp + 1)
         for (bm = 0; bm < 6; bm = bm + 1) begin
           wr(16'h0021 + 16'(2 * bp), mk[bm]);
-          rd_is(16'h0021 + 16'(2 * bp), {4'h0, mk[bm][3:0]}, "20b a bank port reads its marker's low nibble (DMABK)");
+          rd_is(16'h0021 + 16'(2 * bp), {4'h0, mk[bm][3:0]}, "20d a bank port under 0x0439=B4 stores/reads low nibble (DMABK)");
         end
+      wr(16'h0439, 8'hB0);
       wr(16'h0021, 8'hA5);
       wr(16'h0023, 8'h00);
       wr(16'h0025, 8'h00);
@@ -316,11 +386,6 @@ module tb_pc9821_dma_regs;
     // 0x29: NP2kai `dmac.dmach + (dat & 3)` (io/dmac.c:260-263); qemu `regs[data & 3]` (hw/dma/pc98-dma.c:269-272);
     // the read packs four bounds, channel n in bits 2n+1:2n (docs/probes/XE10Z-XE10.TXT:205).
     wr(16'h0029, 8'h0D);
-    if (dut.u_dma.ch_bound[1] !== 2'd3) begin
-      $display("FAIL 21 0x29 write 0D is channel 1's bound 3: ch_bound[1]=%0d",
-               dut.u_dma.ch_bound[1]);
-      errors = errors + 1;
-    end
     rd_is(16'h0029, 8'h0C, "22 0x29 after w0D reads channel 1's bound in bits 3:2 (XE10Z-XE10.TXT:205)");
     wr(16'h0029, 8'h0C);
     rd_is(16'h0029, 8'h0F, "23 0x29 channel-0 write 0C adds bound 3 in bits 1:0 (probes/RDBACK.TXT:157)");
@@ -334,17 +399,26 @@ module tb_pc9821_dma_regs;
     // 0x0E05-0x0E0B hold address bits 31:24 of channels 0-3; a bank write clears them, an address byte does not (NP2kai
     // io/dmac.c dmac_oe05, dmac_o21).
     wr(16'h0E05, 8'h01); wr(16'h0E07, 8'h02); wr(16'h0E09, 8'h03); wr(16'h0E0B, 8'h04);
-    for (int c = 0; c < 4; c++)
-      if (dut.u_dma.ch_addr[c][30:24] !== 7'(c + 1)) begin
-        $display("FAIL 26 the high byte of channel %0d is %02x, want %02x", c, dut.u_dma.ch_addr[c][30:24], c + 1);
-        errors = errors + 1;
+    begin : hi_probe
+      reg [31:0] pa, p1, p2, p3;
+      for (int c = 0; c < 4; c++) begin
+        probe_ch_addr(c[1:0], pa);
+        if (pa[30:24] !== 7'(c + 1)) begin
+          $display("FAIL 26 the high byte of channel %0d is %02x, want %02x", c, pa[30:24], c + 1);
+          errors = errors + 1;
+        end
       end
-    wr(16'h0009, 8'h00); wr(16'h0009, 8'h10);
-    if (dut.u_dma.ch_addr[2][30:24] !== 7'd3) begin $display("FAIL 27 an address write cleared the high byte"); errors = errors + 1; end
-    wr(16'h0023, 8'h00);
-    if (dut.u_dma.ch_addr[2][30:24] !== 7'd0) begin $display("FAIL 28 the bank write kept the high byte"); errors = errors + 1; end
-    if (dut.u_dma.ch_addr[1][30:24] !== 7'd2 || dut.u_dma.ch_addr[3][30:24] !== 7'd4) begin
-      $display("FAIL 29 the channel 2 bank write changed another channel"); errors = errors + 1;
+      wr(16'h0009, 8'h00); wr(16'h0009, 8'h10);
+      probe_ch_addr(2'd2, p2);
+      if (p2[30:24] !== 7'd3) begin $display("FAIL 27 an address write cleared the high byte"); errors = errors + 1; end
+      wr(16'h0023, 8'h00);
+      probe_ch_addr(2'd2, p2);
+      probe_ch_addr(2'd1, p1);
+      probe_ch_addr(2'd3, p3);
+      if (p2[30:24] !== 7'd0) begin $display("FAIL 28 the bank write kept the high byte"); errors = errors + 1; end
+      if (p1[30:24] !== 7'd2 || p3[30:24] !== 7'd4) begin
+        $display("FAIL 29 the channel 2 bank write changed another channel"); errors = errors + 1;
+      end
     end
     // The read-back is the byte written with bits 6:4 set, bit 7 kept, and a bank write leaves it
     // (docs/probes/LNX-XE10-DMAHI.TXT: 0x0E09 <- 01 reads 71 before and after 0x23 <- 00, <- 81 reads F1,

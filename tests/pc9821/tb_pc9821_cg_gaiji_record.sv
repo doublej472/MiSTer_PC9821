@@ -38,7 +38,7 @@ module tb_pc9821_cg_gaiji_record;
   reg font_ld_we = 0;
   wire vsync_active, disp_on;
   wire [6:0] cfg_ram_mib = 7'd16;
-  wire       cfg_seed_en = 1'b1;
+  reg        cfg_seed_en = 1'b1;
   reg        cfg_seed_reload = 1'b0;
   wire gfx_disp;
   wire vsync_irq_arm = 1'b0;
@@ -55,6 +55,15 @@ module tb_pc9821_cg_gaiji_record;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
   reg cg_record_restore = 0;
   wire gfx_egc_gate;
   wire [15:0] dbg_sad;
@@ -63,7 +72,7 @@ module tb_pc9821_cg_gaiji_record;
   wire [15:0] dbg_wk_skips;
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (.*);
@@ -117,6 +126,17 @@ module tb_pc9821_cg_gaiji_record;
     end
   endtask
 
+  task automatic win_read(input [4:0] ofs, output [7:0] data);
+    begin
+      @(negedge clk_sys);
+      cg_win_byte_sel = {1'b0, ofs[0], ofs[4:1]}; cg_win_rd = 1;
+      @(negedge clk_sys);
+      #1 data = cg_win_dout;
+      @(negedge clk_sys);
+      cg_win_rd = 0;
+    end
+  endtask
+
   reg [7:0] g_left [0:15];
   reg [7:0] g_right[0:15];
   task automatic bios_define_char(input [7:0] code_lo, input [7:0] code_hi);
@@ -137,21 +157,40 @@ module tb_pc9821_cg_gaiji_record;
     end
   endtask
 
+  integer frame_ends = 0;
+  reg [9:0] act_line = 10'd0;
+  reg       de_q     = 1'b0;
+  always @(posedge clk_sys) begin
+    if (!rst_n_sys) begin
+      frame_ends <= 0;
+      act_line   <= 10'd0;
+      de_q       <= 1'b0;
+    end else begin
+      de_q <= de_out;
+      if (vsync_edge) begin
+        frame_ends <= frame_ends + 1;
+        act_line   <= 10'd0;
+      end else if (de_q && !de_out) begin
+        act_line <= act_line + 10'd1;
+      end
+    end
+  end
+
   task automatic sample_pair(input integer pair, input [3:0] raster,
                              output [7:0] o_l, output [7:0] o_r);
     integer k;
     begin
-      while (dut.u_crtc.vline != {6'd0, raster}) @(negedge clk_sys);
+      while (!(de_out && (act_line == {6'd0, raster}))) @(negedge clk_sys);
       o_l = 8'h00; o_r = 8'h00;
       for (k = 0; k < 16; k = k + 1) begin
-        while ({22'd0, dut.u_crtc.hdot} != (16*pair + k)) @(negedge clk_sys);
+        while (!(de_out && (act_line == {6'd0, raster}) &&
+                 ({22'd0, pix_dot} == (16*pair + k)))) @(negedge clk_sys);
         if (k < 8) o_l[7-k] = lit; else o_r[7-(k-8)] = lit;
       end
     end
   endtask
 
-  integer frame_ends = 0;
-  always @(posedge clk_sys) if (rst_n_sys && dut.u_crtc.frame_end) frame_ends <= frame_ends + 1;
+  reg [7:0] rec_aa, rec_55;
 
   // ==== CHECKS ====
   initial begin
@@ -162,7 +201,16 @@ module tb_pc9821_cg_gaiji_record;
     repeat (2) @(posedge clk_sys);
     cg_record_restore = 1'b0;
     repeat (60) @(posedge clk_sys);
-    if (dut.u_cg.u_cg_ram.ram[13'h818] !== 8'hAA || dut.u_cg.u_cg_ram.ram[13'h819] !== 8'h55)
+    // Verify the restored AA/55 record marker directly in the backing CG store via public window
+    // readback with the configuration overlay temporarily disabled (`cfg_seed_en = 0`).
+    cfg_seed_en = 1'b0;
+    write_io(8'hA1, 8'h20);
+    write_io(8'hA3, 8'h56);
+    write_io(8'hA5, 8'h00);
+    win_read(5'd17, rec_aa);
+    win_read(5'd19, rec_55);
+    cfg_seed_en = 1'b1;
+    if (rec_aa !== 8'hAA || rec_55 !== 8'h55)
       fail("precondition: the record is not in the store at code 0x2056 (rows 8/9 != AA55)");
 
     for (i = 0; i < 2000; i = i + 1) begin

@@ -99,23 +99,32 @@ to 4 first. It does not change how fast a game's own menus step.
 
 Up to four MiSTer controllers are supported. Set **Controller** in the core's menu:
 
-| Mode | Controller 1 D-pad / Left stick | Controller 1 Button 1 / 2 | Extra `J` buttons (Return, Space, Esc, Shift, Z, X, Mouse L, Mouse R) | Controller 2–4 |
+| Mode | Controller 1 D-pad / Left stick | Controller 1 `A` / `B` | Other buttons (`X`, `Y`, `L`, `R`, `Select`, `Start`, `L2`, `R2`) | Controller 2–4 |
 |---|---|---|---|---|
-| `Joypad` (default) | Game Port 1 | Game Port 1 B1 / B2 | Return, Space, Esc, Shift, Z, X, Mouse L, Mouse R | Controller 2 → Game Port 2 |
-| `Keypad` | Keypad `8` `4` `6` `2` | `Z` / `X` | Return, Space, Esc, Shift, Keypad `5`, `GRPH`, Mouse L, Mouse R | Controller 2 → Game Port 2 |
-| `Arrows` | PC-98 arrow keys | `Z` / `X` | Return, Space, Esc, Shift, Keypad `5`, `GRPH`, Mouse L, Mouse R | Controller 2 → Game Port 2 |
-| `Mouse` | Mouse cursor | Mouse Left / Right | Return, Space, Esc, Shift, `Z`, `X`, Mouse L, Mouse R | Controller 2 → Game Port 2 |
+| `Joypad` (default) | Game Port 1 | Game Port 1 B1 / B2 | Space, Shift, Z, X, Esc, Return, Mouse L, Mouse R | Unused in default mode (use `Remapped` to map to keys) |
+| `Keypad` | Keypad `8` `4` `6` `2` | `Z` / `X` | Space, Shift, Keypad `5`, `GRPH`, Esc, Return, Mouse L, Mouse R | Unused in default mode (use `Remapped` to map to keys) |
+| `Arrows` | PC-98 arrow keys | `Z` / `X` | Space, Shift, Keypad `5`, `GRPH`, Esc, Return, Mouse L, Mouse R | Unused in default mode (use `Remapped` to map to keys) |
+| `Mouse` | Mouse cursor | Mouse Left / Right | Space, Shift, `Z`, `X`, Esc, Return, Mouse L, Mouse R | Unused in default mode (use `Remapped` to map to keys) |
 | `Remapped` | From loaded `.kmp` (`JOY1:`) | From loaded `.kmp` | From loaded `.kmp` | Controllers 2–4 from `.kmp` (`JOY2:`–`JOY4:`) |
 
-Bind the extra buttons once in MiSTer's **Define PC9821 buttons** screen (F12, then Right). Switching modes
-while holding a button releases the old key before pressing the new one.
+When **Controller** is set to `Mouse`, a **Mouse speed** (`Normal`, `Slow`, `Fast`) option appears directly
+below it in the OSD to adjust the synthetic cursor speed (in `Remapped` mode, speed comes from the loaded
+`.kmp`'s `FLAG:mouse_speed` instead).
+
+In the shipped core, only **Game Port 1** directions and **B1/B2** are wired to the guest (via OPNA port `0x0E`,
+matching a standard PC-9801-86). For 2-player games on two controllers, use `Remapped` mode with a `.kmp`
+preset such as `touhou3-2p` that maps both controllers to keyboard keys.
+
+Standard MiSTer controllers (`A`, `B`, `X`, `Y`, `L`, `R`, `Select`, `Start`, `L2`, `R2`) auto-map from your
+global MiSTer controller setup; you can still override them in **Define PC9821 buttons** (F12, then Right).
+Switching modes while holding a button releases the old key before pressing the new one.
 
 ## Custom keymaps (`.kmp`)
 
 A `.kmp` file (1,280 bytes) stores two complete layers — **Base** and **Shift** — across **all** inputs
 (PS/2 keyboard, Controllers 1–4, and Mouse buttons/wheel/movement), mapping any input to any PC-98 output:
 keyboard scan codes (including `VF3`-`VF5`, `APP`, `STOP`, `HELP`, `GRPH`, `NFER`, `XFER`, `KANA`), Game
-Port 1 (`JOY1_*`), Game Port 2 (`JOY2_*`), PC-98 mouse buttons (`MOUSE_L/R/M`), PC-98 mouse movement
+Port 1 (`JOY1_UP/DOWN/LEFT/RIGHT/B1/B2`), PC-98 mouse buttons (`MOUSE_L/R/M`), PC-98 mouse movement
 (`MOUSE_MOVE_UP/DOWN/LEFT/RIGHT`), or unified mode-shift controls (`TOGGLE_SHIFT`, `HOLD_SHIFT`).
 
 ### Quick start
@@ -172,7 +181,7 @@ tables. Decode any `.kmp` file back to text with `python3 tools/images/mkkeymap.
 | `wasd-keypad` | Maps `Q W E A S D Z C` + `Space` to the 8-way PC-98 numeric keypad (`KP7`-`KP9`, `KP4`-`KP6`, `KP1`-`KP3`) |
 | `mouse-left` | Swaps physical left and right mouse buttons |
 | `mouse-wheel` | Maps mouse scroll wheel to `ROLL UP` / `ROLL DOWN` and side buttons `B4`/`B5` to `ESC`/`RETURN` |
-| `controller-only` | 1P controller hybrid: analog stick moves PC-98 mouse, D-pad drives `KP8/2/4/6`, `B10` holds Shift layer |
+| `controller-only` | 1P controller hybrid: analog stick moves PC-98 mouse, D-pad drives `KP8/2/4/6`, `R2` holds Shift layer |
 | `touhou3-2p` | 2-player single-keyboard games on 2 controllers (`JOY1` → 1P `KP8/2/4/6` + `Z/X`, `JOY2` → 2P `R/F/D/G` + `Q/W`) |
 
 ### Rule syntax
@@ -189,8 +198,8 @@ instead of the Base layer.
 | `FLAG:shift_chord = <MOD> + <KEY> \| none` | Two-key toggle chord for the Shift layer (default `RCTRL + SLASH`) |
 | `FLAG:shift_default = off \| on` | Start with the Shift layer active when the `.kmp` loads (default `off`) |
 | `FLAG:shift_toast = numpad \| shift` | OSD toast wording: `Numpad: On/Off` (default) or `Shift layer: On/Off` |
-| `FLAG:joy1_stick = gameport \| digital \| mouse` | Controller 1 left analog stick mode in `Remapped` mode (default `gameport`) |
-| `FLAG:joy2_stick = gameport \| digital \| mouse` | Controller 2 left analog stick mode in `Remapped` mode (default `gameport`) |
+| `FLAG:joy1_stick = gameport \| digital \| mouse` | Controller 1 left analog stick mode in `Remapped` mode (`digital` drives `JOY1:UP/DOWN/LEFT/RIGHT`, `mouse` drives PC-98 mouse; `gameport` analog axes are not read by the shipped core, where `GAMEPORT_118` is disabled) |
+| `FLAG:joy2_stick = gameport \| digital \| mouse` | Controller 2 left analog stick mode in `Remapped` mode (`digital` or `mouse`; `gameport` analog axes are not read by the shipped core) |
 | `FLAG:mouse_speed = normal \| slow \| fast` | Synthetic mouse movement speed (from analog stick or `MOUSE_MOVE_*` targets) |
 | `FLAG:mouse_move = mouse \| remap` | Physical mouse movement: pass through to PC-98 mouse (default) or emit `MOUSE:MOVE_R/L/D/U` events |
 
@@ -198,8 +207,9 @@ Targets usable on **any** input (keyboard, controller 1–4, or mouse):
 
 - **PC-98 keys**: `A`-`Z`, `0`-`9`, `F1`-`F10`, `VF1`-`VF5`, `KP0`-`KP9`, `RETURN`, `ESC`, `SHIFT`, `GRPH`,
   `STOP`, `HELP`, `COPY`, `NFER`, `XFER`, `KANA`, or raw `0x00`-`0x7F`
-- **Game Port 1 & 2**: `JOY1_UP`, `JOY1_DOWN`, `JOY1_LEFT`, `JOY1_RIGHT`, `JOY1_B1`-`JOY1_B4` (`JOY_*`
-  aliases `JOY1_*`); `JOY2_UP`, `JOY2_DOWN`, `JOY2_LEFT`, `JOY2_RIGHT`, `JOY2_B1`, `JOY2_B2`
+- **Game Port 1**: `JOY1_UP`, `JOY1_DOWN`, `JOY1_LEFT`, `JOY1_RIGHT`, `JOY1_B1`, `JOY1_B2` (`JOY_*`
+  aliases `JOY1_*`). (`JOY1_B3`/`JOY1_B4` and `JOY2_*` are accepted by `mkkeymap.py` for the optional
+  PC-9801-118 game port, which is disabled in the shipped core.)
 - **PC-98 mouse**: `MOUSE_L`, `MOUSE_R`, `MOUSE_M` (buttons); `MOUSE_MOVE_UP`, `MOUSE_MOVE_DOWN`,
   `MOUSE_MOVE_LEFT`, `MOUSE_MOVE_RIGHT` (120 Hz cursor movement)
 - **Mode shift**: `TOGGLE_SHIFT` (alias `TOGGLE_NUMPAD`), `HOLD_SHIFT` (alias `HOLD_NUMPAD`)

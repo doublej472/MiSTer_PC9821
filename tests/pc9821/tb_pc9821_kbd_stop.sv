@@ -163,21 +163,24 @@ module tb_pc9821_kbd_stop;
 
   task expect_silent(input integer cycles, input [8*48-1:0] who);
     begin
+      a0 = 1;
       for (i = 0; i < cycles; i = i + 1) begin
         @(posedge clk);
         #1;
-        if (irq || dut.status_reg[1]) begin
-          $display("FAIL: %0s produced a byte the stream must not contain (rx=%02x) @ %0t",
-                   who, dut.rx_latch, $time);
-          errors = errors + 1;
+        if (irq || dout[1]) begin
           @(negedge clk);
           a0 = 0;
           cs = 1;
           rd = 1;
+          #1 value = dout;
+          $display("FAIL: %0s produced a byte the stream must not contain (rx=%02x) @ %0t",
+                   who, value, $time);
+          errors = errors + 1;
           @(posedge clk);
           @(negedge clk);
           cs = 0;
           rd = 0;
+          a0 = 1;
         end
       end
     end

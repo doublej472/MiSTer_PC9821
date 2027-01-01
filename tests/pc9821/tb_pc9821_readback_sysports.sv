@@ -116,7 +116,7 @@ module tb_pc9821_readback_sysports;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0, cases = 0;
@@ -137,7 +137,7 @@ module tb_pc9821_readback_sysports;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -156,7 +156,7 @@ module tb_pc9821_readback_sysports;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -321,7 +321,15 @@ module tb_pc9821_readback_sysports;
     rd_is(16'h0011, 8'hF0, "P12 0x11 power-up: command 00 reads F0");
     wr(16'h0011, 8'h40);
     rd_is(16'h0011, 8'h00, "P12 0x11 with command 40 is the machine's 00");
-    dut.u_dma.stat = 4'hB;
+    // Trigger TC on channels 0, 1, 3 (mask 4'hB) via 1-byte verify transfers on idle active-low DREQ lines.
+    wr(16'h001F, 8'h0F);
+    wr(16'h0017, 8'h40); wr(16'h0019, 8'h00); wr(16'h0003, 8'h00); wr(16'h0003, 8'h00);
+    wr(16'h0017, 8'h41); wr(16'h0019, 8'h00); wr(16'h0007, 8'h00); wr(16'h0007, 8'h00);
+    wr(16'h0017, 8'h43); wr(16'h0019, 8'h00); wr(16'h000F, 8'h00); wr(16'h000F, 8'h00);
+    wr(16'h0011, 8'h00);
+    wr(16'h001F, 8'h04);
+    repeat (40) @(negedge clk);
+    wr(16'h0011, 8'h40);
     rd_is(16'h0011, 8'h0B, "P12 0x11 returns the TC bits");
     rd_is(16'h0011, 8'h00, "P12 ...and the read cleared them");
 
@@ -361,15 +369,20 @@ module tb_pc9821_readback_sysports;
     rd_is(16'h0025, 8'h00, "P14 0x25 at reset (the DOS-prompt 0E is guest traffic)");
     rd_is(16'h0027, 8'h00, "P14 0x27 at reset");
     rd_is(16'h0029, 8'h00, "P14 0x29 as found at the DOS prompt");
-    wr(16'h0021, 8'hA5); rd_is(16'h0021, 8'h05, "P14 0x21 wrote A5 reads 05");
-    wr(16'h0023, 8'hA5); rd_is(16'h0023, 8'h05, "P14 0x23 wrote A5 reads 05");
-    wr(16'h0025, 8'hA5); rd_is(16'h0025, 8'h05, "P14 0x25 wrote A5 reads 05");
-    wr(16'h0027, 8'hA5); rd_is(16'h0027, 8'h05, "P14 0x27 wrote A5 reads 05");
+    // With 0x0439 bit 2 clear (LNX-XE10-DMABK_439.TXT, Linux / reset), all 8 bits write and read back.
+    wr(16'h0021, 8'hA5); rd_is(16'h0021, 8'hA5, "P14 0x21 wrote A5 with 0x0439 bit 2 clear reads A5");
+    // Under DOS the ITF writes 0x0439=B4 (bit 2 set), which zeroes bits 7:4 on bank writes (RDBACK.TXT:153-156).
+    wr(16'h0439, 8'hB4);
+    wr(16'h0021, 8'hA5); rd_is(16'h0021, 8'h05, "P14 0x21 wrote A5 under 0x0439=B4 reads 05");
+    wr(16'h0023, 8'hA5); rd_is(16'h0023, 8'h05, "P14 0x23 wrote A5 under 0x0439=B4 reads 05");
+    wr(16'h0025, 8'hA5); rd_is(16'h0025, 8'h05, "P14 0x25 wrote A5 under 0x0439=B4 reads 05");
+    wr(16'h0027, 8'hA5); rd_is(16'h0027, 8'h05, "P14 0x27 wrote A5 under 0x0439=B4 reads 05");
     rd_is(16'h0021, 8'h05, "P14 the four are separate latches (0x21 unchanged)");
     rd_is(16'h0025, 8'h05, "P14 ...and 0x25 kept its own byte");
-    wr(16'h0021, 8'hF0); rd_is(16'h0021, 8'h00, "P14 write F0 reads 00: high nibble dropped");
-    wr(16'h0021, 8'hFF); rd_is(16'h0021, 8'h0F, "P14 write FF reads 0F");
+    wr(16'h0021, 8'hF0); rd_is(16'h0021, 8'h00, "P14 write F0 under 0x0439=B4 reads 00: high nibble dropped");
+    wr(16'h0021, 8'hFF); rd_is(16'h0021, 8'h0F, "P14 write FF under 0x0439=B4 reads 0F");
     wr(16'h0021, 8'h0B); rd_is(16'h0021, 8'h0B, "P14 write 0B reads 0B (low nibble kept)");
+    wr(16'h0439, 8'h00);
     // 0x29 is the BOUND selector, `(dat >> 2) & 3` stored in the channel `dat & 3`
     wr(16'h0029, 8'h04); rd_is(16'h0029, 8'h01, "P14 0x29 write 04 reads 01 (the machine's row)");
     wr(16'h0029, 8'h08); rd_is(16'h0029, 8'h02, "P14 0x29 write 08 reads 02 (the machine's row)");

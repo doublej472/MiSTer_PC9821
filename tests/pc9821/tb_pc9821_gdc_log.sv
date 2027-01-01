@@ -180,6 +180,104 @@ module tb_pc9821_gdc_log;
       end
     end
 
+    // Cell-0 zero-attribute write immediately after reset must NOT be dropped by the initial sentinel.
+    begin : cell0_zero
+      integer p0;
+      @(negedge clk); rst_n = 1'b0; repeat (4) @(negedge clk); rst_n = 1'b1;
+      repeat (20) @(negedge clk);
+      drain();
+      p0 = ncap;
+      // Write cell 0 = 0x00, cell 1 = 0x00 (contiguous same value -> coalesced), cell 2 = 0x01.
+      @(negedge clk); tram_addr = 14'h2000; tram_din = 8'h00; tram_we = 1'b1;
+      @(negedge clk); tram_we = 1'b0;
+      repeat (12) @(negedge clk);
+      @(negedge clk); tram_addr = 14'h2002; tram_din = 8'h00; tram_we = 1'b1;
+      @(negedge clk); tram_we = 1'b0;
+      repeat (12) @(negedge clk);
+      @(negedge clk); tram_addr = 14'h2004; tram_din = 8'h01; tram_we = 1'b1;
+      @(negedge clk); tram_we = 1'b0;
+      drain();
+      if (ncap - p0 != 18)
+        fail($sformatf("cell-0 zero attr: %0d bytes, expected 2 records (18)", ncap - p0));
+      else begin
+        if (cap[p0] !== 8'hA5 || cap[p0+1] !== 8'h19 ||
+            {cap[p0+4], cap[p0+5]} !== 16'h0FFF || {cap[p0+6], cap[p0+7]} !== 16'd0 || cap[p0+8] !== 8'h00)
+          fail("cell-0 zero attr run 1: not {prev FFF, start 0, 00}");
+        if (cap[p0+9] !== 8'hA5 || cap[p0+10] !== 8'h19 ||
+            {cap[p0+13], cap[p0+14]} !== 16'd1 || {cap[p0+15], cap[p0+16]} !== 16'd2 || cap[p0+17] !== 8'h01)
+          fail("cell-0 zero attr run 2: not {prev 1, start 2, 01}");
+      end
+    end
+
+    // Simultaneous io_wr + tram_we collisions:
+    // 1) While idle: IO wins priority over TRAM, and colliding TRAM increments 0x1E LOST by 1.
+    // 2) While busy: both IO and TRAM drop on the same cycle, incrementing 0x1E LOST by 2.
+    begin : collide_chk
+      integer p0;
+      drain();
+      p0 = ncap;
+      @(negedge clk);
+      io_addr = 16'h00A2; io_din = 8'h0C; io_wr = 1'b1;
+      tram_addr = 14'h2010; tram_din = 8'h33; tram_we = 1'b1;
+      @(negedge clk);
+      io_wr = 1'b0; tram_we = 1'b0;
+      drain();
+      if (ncap - p0 != 14)
+        fail($sformatf("idle io+tram collision: %0d bytes, expected 14 (IO + LOST)", ncap - p0));
+      else begin
+        if (cap[p0] !== 8'hA5 || cap[p0+1] !== 8'h13 || cap[p0+6] !== 8'h0C)
+          fail($sformatf("idle io+tram collision rec 0: type %02x val %02x, want 13/0C", cap[p0+1], cap[p0+6]));
+        if (cap[p0+7] !== 8'hA5 || cap[p0+8] !== 8'h1E || cap[p0+13] !== 8'd1)
+          fail($sformatf("idle io+tram collision rec 1: type %02x val %02x, want 1E/01", cap[p0+8], cap[p0+13]));
+      end
+
+      p0 = ncap;
+      @(negedge clk);
+      io_addr = 16'h00A2; io_din = 8'h0D; io_wr = 1'b1;
+      @(negedge clk);
+      // Next cycle: DUT is busy shifting the 0x0D record; fire both io_wr and tram_we together.
+      io_addr = 16'h00A2; io_din = 8'h0C; io_wr = 1'b1;
+      tram_addr = 14'h2020; tram_din = 8'h44; tram_we = 1'b1;
+      @(negedge clk);
+      io_wr = 1'b0; tram_we = 1'b0;
+      drain();
+      if (ncap - p0 != 14)
+        fail($sformatf("busy io+tram collision: %0d bytes, expected 14 (IO + LOST=2)", ncap - p0));
+      else begin
+        if (cap[p0] !== 8'hA5 || cap[p0+1] !== 8'h13 || cap[p0+6] !== 8'h0D)
+          fail($sformatf("busy io+tram collision rec 0: type %02x val %02x, want 13/0D", cap[p0+1], cap[p0+6]));
+        if (cap[p0+7] !== 8'hA5 || cap[p0+8] !== 8'h1E || cap[p0+13] !== 8'd2)
+          fail($sformatf("busy io+tram collision rec 1: type %02x val %02x, want 1E/02", cap[p0+8], cap[p0+13]));
+      end
+    end
+
+    // Reset asserted mid-record: the in-flight record completes intact, followed by one 0x1F ALIVE.
+    begin : reset_inflight_chk
+      integer p0;
+      drain();
+      p0 = ncap;
+      @(negedge clk);
+      io_addr = 16'h00A2; io_din = 8'h0C; io_wr = 1'b1;
+      @(negedge clk);
+      io_wr = 1'b0;
+      // Cycle 2 of the 7-byte record (busy==1): assert rst_n=0 mid-record.
+      @(negedge clk);
+      rst_n = 1'b0;
+      repeat (4) @(negedge clk);
+      rst_n = 1'b1;
+      drain();
+      if (ncap - p0 != 14)
+        fail($sformatf("reset mid-record: %0d bytes, expected 14 (completed IO + ALIVE)", ncap - p0));
+      else begin
+        if (cap[p0] !== 8'hA5 || cap[p0+1] !== 8'h13 || cap[p0+6] !== 8'h0C)
+          fail($sformatf("reset mid-record rec 0: sync %02x type %02x val %02x, want A5/13/0C",
+                        cap[p0], cap[p0+1], cap[p0+6]));
+        if (cap[p0+7] !== 8'hA5 || cap[p0+8] !== 8'h1F || cap[p0+13] !== 8'h5A)
+          fail($sformatf("reset mid-record rec 1: sync %02x type %02x val %02x, want A5/1F/5A",
+                        cap[p0+7], cap[p0+8], cap[p0+13]));
+      end
+    end
+
     // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_GDC_LOG: PASS");

@@ -1,6 +1,7 @@
 // tb_pc9821_ata_cmd_race - a COMMAND write landing in the SAME clk_sys cycle as
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // A0x64E COMMAND write landing in the SAME clk as the block_done completion that retires the old transfer must not vanish against the stale transfer state: the dispatch guard reads pre-update BSY/xfer_state, so post-fix the dispatch takes over against the POST-retire device exactly as if the completion had been observed a cycle earlier (the serialized NP2kai order), while a command write in a NON-completing busy cycle waits for the outstanding sector, reading 0xD0, and then replaces the READ with no further sector requested (the Xe10's docs/probes/XAUTO-XE10-IDEK.TXT C2B_EC: one IDENTIFY page, no sector). The retiring handler's read-ahead re-issue is folded out of the takeover so the adapter serves exactly the requests the surviving transfers own.
@@ -26,19 +27,21 @@ module tb_pc9821_ata_cmd_race;
   wire        irq;
   wire [ 7:0] dbg_state;
   wire [31:0] dbg_cmd;
+  wire [15:0] dbg_sec;
 
   integer errors = 0;
   integer n;
   reg [7:0] value;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -56,7 +59,8 @@ module tb_pc9821_ata_cmd_race;
       .block_rd_data(block_rd_data),
       .irq(irq),
       .dbg_state(dbg_state),
-      .dbg_cmd(dbg_cmd)
+      .dbg_cmd(dbg_cmd),
+      .dbg_sec(dbg_sec)
   );
 
   // ==== CHECKS ====
@@ -148,7 +152,8 @@ module tb_pc9821_ata_cmd_race;
       ad_busy = 0;
       ad_reqs = 0;
       write_byte(16'h0432, 8'h00);
-      if (dut.status_reg !== 8'h50) fail("reset_drive: not READY at scenario start");
+      read_byte(16'h074C, value);
+      if (value !== 8'h50) fail("reset_drive: not READY at scenario start");
     end
   endtask
 
@@ -168,7 +173,7 @@ module tb_pc9821_ata_cmd_race;
     integer k;
     begin
       k = 0;
-      while (dut.xfer_state !== want && k < 16) begin
+      while ((dbg_state[4:2] !== want || (want == 3'd2 && dbg_state[1])) && k < 160) begin
         @(negedge clk);
         k = k + 1;
       end
@@ -189,17 +194,16 @@ module tb_pc9821_ata_cmd_race;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
-    repeat (4) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     read_sectors_lba(8'h02, 8'h10);
     wait_issued;
     if (ad_reqs != 1) fail("S1 setup: the READ never reached the block adapter");
-    if (dut.xfer_state !== 3'd1) fail("S1 setup: expected X_WAIT_BLOCK");
+    if (dbg_state[4:2] !== 3'd1) fail("S1 setup: expected X_WAIT_BLOCK");
     cmd_write_with_done(8'hEC);
     poll_state(3'd2);
-    if (dut.xfer_state !== 3'd2)
+    if (dbg_state[4:2] !== 3'd2)
       fail("S1: the IDENTIFY command write was dropped against the stale transfer state");
     read_byte(16'h0640, value);
     if (value !== 8'h4A)
@@ -222,7 +226,7 @@ module tb_pc9821_ata_cmd_race;
       fail("S2: a command write mid-transfer sent a request before the outstanding sector");
     fire_done;
     poll_state(3'd2);
-    if (dut.xfer_state !== 3'd2)
+    if (dbg_state[4:2] !== 3'd2)
       fail("S2: the command written while BSY did not replace the READ");
     read_byte(16'h0640, value);
     if (value !== 8'h4A)
@@ -236,16 +240,133 @@ module tb_pc9821_ata_cmd_race;
     fire_done;
     repeat (3) @(negedge clk);
     drain_sector;
-    if (dut.xfer_state !== 3'd0) fail("S3 setup: the drained transfer did not retire");
+    if (dbg_state[4:2] !== 3'd0) fail("S3 setup: the drained transfer did not retire");
     write_byte(16'h064E, 8'hEC);
     poll_state(3'd2);
-    if (dut.xfer_state !== 3'd2) fail("S3: IDENTIFY after a normal completion failed");
+    if (dbg_state[4:2] !== 3'd2) fail("S3: IDENTIFY after a normal completion failed");
     read_byte(16'h0640, value);
     if (value !== 8'h4A) fail("S3: IDENTIFY word 0 wrong after the race fix");
     reset_drive;
     read_sectors_lba(8'h01, 8'h70);
     wait_issued;
     if (ad_reqs != 1) fail("S3: READ SECTORS after the takeover path did not issue");
+
+    // S4: X_WAIT_WRITE block_done + media command (0x20) on same cycle must settle u_chs/u_lba_room.
+    reset_drive;
+    write_byte(16'h0644, 8'h01);
+    write_byte(16'h0646, 8'h10);
+    write_byte(16'h0648, 8'h00);
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064C, 8'hE0);
+    write_byte(16'h064E, 8'h30); // WRITE SECTORS
+    poll_state(3'd4);
+    for (n = 0; n < 256; n = n + 1) begin
+      write_byte(16'h0640, 8'h55);
+      write_byte(16'h0641, 8'hAA);
+    end
+    wait_issued;
+    if (dbg_state[4:2] !== 3'd5) fail("S4 setup: expected X_WAIT_WRITE");
+    ad_reqs = 0;
+    cmd_write_with_done(8'h20); // media READ colliding with X_WAIT_WRITE block_done
+    wait_issued;
+    if (ad_reqs != 1) fail("S4: media READ colliding with X_WAIT_WRITE retire did not dispatch");
+
+    // S5: X_DRAIN with cmd_pend=0x20 + TF write immediately before block_done must settle u_chs/u_lba_room.
+    reset_drive;
+    read_sectors_lba(8'h02, 8'h20);
+    wait_issued;
+    write_byte(16'h064E, 8'h20); // deferred into X_DRAIN cmd_pend
+    repeat (4) @(negedge clk);
+    if (dbg_state[4:2] !== 3'd6 || !dbg_state[1]) fail("S5 setup: expected X_DRAIN + BSY");
+    ad_reqs = 0;
+    // Write sector_number (TF mutation) right before block_done fires.
+    write_byte(16'h0646, 8'h25);
+    fire_done;
+    wait_issued;
+    if (ad_reqs != 1 || block_lba !== 32'h25)
+      fail("S5: X_DRAIN deferred READ after TF write failed or used stale LBA");
+
+    // S6: 0x91 IDP immediately followed by CHS READ (0x20) must wait for idp_stride -> u_chs -> u_lba_room.
+    reset_drive;
+    write_byte(16'h0644, 8'h10); // 16 sectors/track
+    write_byte(16'h064C, 8'hA3); // 4 heads (max=3)
+    write_byte(16'h064E, 8'h91); // INITIALIZE DEVICE PARAMETERS
+    write_byte(16'h0644, 8'h01);
+    write_byte(16'h0646, 8'h01);
+    write_byte(16'h0648, 8'h01); // cyl=1 -> LBA = 1 * (4*16) + 0 = 64
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064C, 8'hA0); // CHS mode
+    ad_reqs = 0;
+    write_byte(16'h064E, 8'h20);
+    wait_issued;
+    if (ad_reqs != 1 || block_lba !== 32'd64)
+      fail("S6: CHS READ immediately after 0x91 used wrong LBA (expected 64)");
+
+    // S7: X_WAIT_WRITE block_done with block_error=1 + 0xEC IDENTIFY takeover must NOT leak error_reg/abort.
+    reset_drive;
+    write_byte(16'h0644, 8'h01);
+    write_byte(16'h0646, 8'h10);
+    write_byte(16'h0648, 8'h00);
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064C, 8'hE0);
+    write_byte(16'h064E, 8'h30);
+    poll_state(3'd4);
+    for (n = 0; n < 256; n = n + 1) begin
+      write_byte(16'h0640, 8'h11);
+      write_byte(16'h0641, 8'h22);
+    end
+    wait_issued;
+    @(negedge clk);
+    io_addr = 16'h064E; io_din = 8'hEC; io_wr = 1'b1;
+    block_done = 1'b1; block_error = 1'b1; ad_busy = 1'b0;
+    @(posedge clk);
+    @(negedge clk);
+    io_wr = 1'b0; block_done = 1'b0; block_error = 1'b0;
+    poll_state(3'd2);
+    if (dbg_state[4:2] !== 3'd2 || dbg_sec[7:0] !== 8'h00)
+      fail("S7: errored X_WAIT_WRITE leaked err_abort_en/error_reg into 0xEC takeover");
+
+    // S8: X_WAIT_WRITE block_done + coincident guest write to 0x0644 (tf_reg==4):
+    // completion decrement/zero must win over the guest write so sector_count stays consistent with sectors_left.
+    reset_drive;
+    write_byte(16'h0644, 8'h02);
+    write_byte(16'h0646, 8'h10);
+    write_byte(16'h0648, 8'h00);
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064C, 8'hE0);
+    write_byte(16'h064E, 8'h30); // 2-sector WRITE SECTORS
+    poll_state(3'd4);
+    for (n = 0; n < 256; n = n + 1) begin
+      write_byte(16'h0640, 8'h33);
+      write_byte(16'h0641, 8'h44);
+    end
+    wait_issued;
+    if (dbg_state[4:2] !== 3'd5) fail("S8a setup: expected X_WAIT_WRITE");
+    @(negedge clk);
+    io_addr = 16'h0644; io_din = 8'h55; io_wr = 1'b1;
+    block_done = 1'b1; block_error = 1'b0; ad_busy = 1'b0;
+    @(posedge clk);
+    @(negedge clk);
+    io_wr = 1'b0; block_done = 1'b0;
+    read_byte(16'h0644, value);
+    if (dbg_state[4:2] !== 3'd4 || value !== 8'h01)
+      fail("S8a: X_WAIT_WRITE block_done + 0x0644 write diverged sector_count from sectors_left (expected 0x01)");
+    // Second (final) sector: block_done + coincident 0x0644 write must zero sector_count.
+    for (n = 0; n < 256; n = n + 1) begin
+      write_byte(16'h0640, 8'h66);
+      write_byte(16'h0641, 8'h77);
+    end
+    wait_issued;
+    if (dbg_state[4:2] !== 3'd5) fail("S8b setup: expected X_WAIT_WRITE");
+    @(negedge clk);
+    io_addr = 16'h0644; io_din = 8'h77; io_wr = 1'b1;
+    block_done = 1'b1; block_error = 1'b0; ad_busy = 1'b0;
+    @(posedge clk);
+    @(negedge clk);
+    io_wr = 1'b0; block_done = 1'b0;
+    read_byte(16'h0644, value);
+    if (dbg_state[4:2] !== 3'd0 || value !== 8'h00)
+      fail("S8b: final X_WAIT_WRITE block_done + 0x0644 write failed to zero sector_count (expected 0x00)");
 
     // ==== VERDICT ====
     if (errors == 0) begin

@@ -41,6 +41,25 @@ module tb_pc9821_pic_cmd;
       .dbg_imr(dbg_imr), .dbg_irr(dbg_irr), .dbg_isr(dbg_isr)
   );
 
+  // Second instance with falling-edge withdraw enabled for LTIM+WD verification.
+  reg        wd_cs = 0, wd_wr = 0, wd_rd = 0, wd_a0 = 0, wd_inta = 0;
+  reg  [7:0] wd_din = 0, wd_ir_in = 0;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [7:0] wd_dout, wd_imr;
+  wire [2:0] wd_irq, wd_acked_irq;
+  wire       wd_hi7;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire [7:0] wd_vec, wd_irr, wd_isr;
+  wire       wd_int_out, wd_any, wd_acked_valid;
+
+  pc9821_pic #(.BASE_VEC(8'h08), .CASCADE_IRQ(-1), .WD_MASK(8'h01), .WD_UNMASKED(8'h01)) dut_wd (
+      .clk(clk), .rst_n(rst_n), .cs(wd_cs), .wr(wd_wr), .rd(wd_rd), .a0(wd_a0),
+      .din(wd_din), .dout(wd_dout), .ir_in(wd_ir_in), .int_out(wd_int_out),
+      .int_vec(wd_vec), .int_irq(wd_irq), .int_hi7(wd_hi7), .int_any(wd_any),
+      .late7_ok(1'b1), .int_acked_irq(wd_acked_irq), .int_acked_valid(wd_acked_valid),
+      .inta(wd_inta), .dbg_imr(wd_imr), .dbg_irr(wd_irr), .dbg_isr(wd_isr)
+  );
+
   integer errors = 0;
 
   // ==== CHECKS ====
@@ -99,6 +118,27 @@ module tb_pc9821_pic_cmd;
       write_dat(8'h80);
       write_dat(8'h1D);
       write_dat(mask);
+    end
+  endtask
+
+  task automatic wd_write_cmd(input [7:0] v);
+    begin
+      @(negedge clk); wd_cs = 1; wd_wr = 1; wd_rd = 0; wd_a0 = 0; wd_din = v;
+      @(negedge clk); wd_cs = 0; wd_wr = 0;
+    end
+  endtask
+
+  task automatic wd_write_dat(input [7:0] v);
+    begin
+      @(negedge clk); wd_cs = 1; wd_wr = 1; wd_rd = 0; wd_a0 = 1; wd_din = v;
+      @(negedge clk); wd_cs = 0; wd_wr = 0;
+    end
+  endtask
+
+  task automatic wd_ack;
+    begin
+      @(negedge clk); wd_inta = 1;
+      @(negedge clk); wd_inta = 0;
     end
   endtask
 
@@ -327,6 +367,45 @@ module tb_pc9821_pic_cmd;
     repeat (4) @(negedge clk);
     check(int_out == 1'b0, "edge mode after LTIM: a held line re-requested");
     ir_in = 8'h00;
+
+    // ---- Fail-first LTIM + WD: falling edge on a WD-enabled line in level mode (ICW1 LTIM=1)
+    //      must NOT arm late-withdraw recovery; an INTA after the level drops must answer spurious
+    //      (ICW2 | 7, int_acked_valid=0, ISR=0) per Intel 8259A datasheet & QEMU i8259.c:197-199.
+    wd_ir_in = 8'h00;
+    wd_write_cmd(8'h19); // ICW1: LTIM=1, SNGL=0, IC4=1
+    wd_write_dat(8'h08); // ICW2: base 0x08
+    wd_write_dat(8'h00); // ICW3
+    wd_write_dat(8'h0D); // ICW4: 8086 mode
+    wd_write_dat(8'hFE); // OCW1: unmask IR0
+    wd_ir_in = 8'h01;
+    repeat (4) @(negedge clk);
+    check(wd_int_out == 1'b1 && wd_any == 1'b1, "LTIM+WD: held IR0 did not assert INT/int_any");
+    wd_ir_in = 8'h00;    // Level drops before INTA
+    repeat (2) @(negedge clk);
+    check(wd_irr == 8'h00 && wd_int_out == 1'b0, "LTIM+WD: IRR/INT did not follow IR0 low");
+    check(wd_any == 1'b0, "LTIM+WD: falling edge armed late_oh in level mode (int_any stayed 1)");
+    wd_ack();
+    repeat (2) @(negedge clk);
+    check(wd_vec == 8'h0F, "LTIM+WD: INTA after dropped level returned non-spurious vector (want 0x0F)");
+    check(wd_acked_valid == 1'b0, "LTIM+WD: INTA after dropped level set int_acked_valid=1");
+    check(wd_isr == 8'h00, "LTIM+WD: INTA after dropped level set ISR bit for deasserted level");
+
+    // Control: edge-triggered mode (ICW1 LTIM=0) with WD_UNMASKED=0x01 still recovers late INTA.
+    wd_write_cmd(8'h11); // ICW1: LTIM=0, SNGL=0, IC4=1
+    wd_write_dat(8'h08);
+    wd_write_dat(8'h00);
+    wd_write_dat(8'h0D);
+    wd_write_dat(8'hFE);
+    wd_ir_in = 8'h01;
+    repeat (4) @(negedge clk);
+    wd_ir_in = 8'h00;    // Falling edge withdraws IRR and arms late_oh in edge mode
+    repeat (2) @(negedge clk);
+    check(wd_irr == 8'h00 && wd_any == 1'b1, "Edge+WD control: falling edge did not arm late_oh");
+    wd_ack();
+    repeat (2) @(negedge clk);
+    check(wd_vec == 8'h08 && wd_acked_valid == 1'b1 && wd_isr == 8'h01,
+          "Edge+WD control: late-withdraw INTA did not recover IR0 vector/ISR");
+    wd_write_cmd(8'h20);
 
     // ==== VERDICT ====
     if (errors == 0) begin

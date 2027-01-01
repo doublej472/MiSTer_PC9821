@@ -29,6 +29,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+PINNED_COMMIT = "09e56f54b6d36b23a154fd3390d3f36160fce661"
 LOCAL_FILES = frozenset({
     "jtopna.v",
     "jt12/hdl/jt08.v",  # LOCAL CHANGE: prescaler (mask_div 0), 20-bit junction, SSG law, flag-reset seam; LOCAL PATCH: cen_nx, rst_nx
@@ -70,14 +71,16 @@ def walk(base: Path) -> dict[str, Path]:
     return out
 
 
-def pinned_commit(doc: Path) -> str | None:
+def pinned_commit(doc: Path | None) -> str | None:
+    if doc is None or not doc.is_file():
+        return PINNED_COMMIT
     m = re.search(r"commit\s+`([0-9a-f]{40})`", doc.read_text(encoding="utf-8"))
     return m.group(1) if m else None
 
 
-def compare(up_base: Path, tree: Path, doc: Path, local: frozenset[str]) -> list[str]:
+def compare(up_base: Path, tree: Path, doc: Path | None, local: frozenset[str]) -> list[str]:
     up, ven = walk(up_base), walk(tree)
-    scope = doc.read_text(encoding="utf-8")
+    scope = doc.read_text(encoding="utf-8") if (doc is not None and doc.is_file()) else None
     problems: list[str] = []
     differing = {f for f in ven.keys() & up.keys() if ven[f].read_bytes() != up[f].read_bytes()}
     for f in sorted(differing - local):
@@ -90,23 +93,25 @@ def compare(up_base: Path, tree: Path, doc: Path, local: frozenset[str]) -> list
         text = ven[f].read_text(encoding="utf-8", errors="replace")
         if not MARKER_RE.search(text):
             problems.append(f"UNMARKED delta: {f} differs from upstream but carries no LOCAL CHANGE/FIX/PATCH marker or cross-reference")
-        if f not in scope and Path(f).name not in scope:
+        if scope is not None and f not in scope and Path(f).name not in scope:
             problems.append(f"UNDOCUMENTED: {f} is not named in {doc.name}")
-    n = len(local)
-    words = {10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen", 16: "sixteen",
-             17: "seventeen", 18: "eighteen", 19: "nineteen", 20: "twenty"}
-    if f"**{words.get(n, n)}** files" not in scope:
-        problems.append(f"{doc.name} does not state the recorded count ({words.get(n, n)}) of modified files")
+    if scope is not None:
+        n = len(local)
+        words = {10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen", 16: "sixteen",
+                 17: "seventeen", 18: "eighteen", 19: "nineteen", 20: "twenty"}
+        if f"**{words.get(n, n)}** files" not in scope:
+            problems.append(f"{doc.name} does not state the recorded count ({words.get(n, n)}) of modified files")
     return problems
 
 
-def selftest(tree: Path, doc: Path) -> int:
+def selftest(tree: Path, doc: Path | None) -> int:
     fails = 0
+    if doc is None:
+        print("  selftest note: opna-vendoring.md absent - checking embedded LOCAL_FILES manifest + synthetic doc")
     with tempfile.TemporaryDirectory(prefix="opna-selftest-") as tmp:
         tmp = Path(tmp)
         base = tmp / "up"
         shutil.copytree(tree, base)
-        t0 = tmp / "t"
         local = frozenset(LOCAL_FILES)
         for f in local:
             p = base / f
@@ -117,12 +122,12 @@ def selftest(tree: Path, doc: Path) -> int:
         else:
             print("  selftest control: recorded list over a clean copy -> passes")
 
-        def case(name: str, up_edit, tree_rel: str | None, tree_edit, expect: str, lst=local):
+        def case(name: str, up_edit, tree_rel: str | None, tree_edit, expect: str, lst=local, case_doc=doc):
             nonlocal fails
             u, t = tmp / f"u-{name}", tmp / f"t-{name}"
             shutil.copytree(base, u); shutil.copytree(tree, t)
             up_edit(u); tree_edit(t)
-            got = compare(u, t, doc, lst)
+            got = compare(u, t, case_doc, lst)
             if any(expect in g for g in got):
                 print(f"  selftest {name}: caught ({expect})")
             else:
@@ -142,26 +147,41 @@ def selftest(tree: Path, doc: Path) -> int:
                  (tree / "jt49/hdl/jt49_exp.v").read_bytes()), None, nop, "STALE list entry")
         case("D-foreign-file", nop, None,
              lambda d: (d / "jt12/hdl/foreign_extra.v").write_text("module x; endmodule\n"), "FOREIGN file")
+        syn_doc = tmp / "opna-vendoring.md"
+        syn_doc.write_text(f"commit `{PINNED_COMMIT}`\n**sixteen** files\n" + "\n".join(sorted(local)) + "\n",
+                           encoding="utf-8")
+        case("E-doc-count-mismatch", nop, None, nop, "does not state the recorded count", case_doc=syn_doc)
     return 1 if fails else 0
 
 
 def main() -> int:
     root = repo_root()
+    docs_root = Path(os.environ.get("PC9821_DOCS", str(root.parent / "PC9821_docs")))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tree", default=str(root / "src" / "opna"))
-    ap.add_argument("--doc", default=str(root / "docs/dev/opna-vendoring.md"))
+    ap.add_argument("--doc", default=None,
+                    help="optional docs/dev/opna-vendoring.md for cross-check (default: $PC9821_DOCS/docs/dev/opna-vendoring.md if present)")
     ap.add_argument("--upstream", default=os.environ.get("OPNA_UPSTREAM"),
                     help="PC88_MiSTer checkout at the pinned commit (or $OPNA_UPSTREAM)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
-    tree, doc = Path(a.tree), Path(a.doc)
+    tree = Path(a.tree)
+    if a.doc is not None:
+        doc_cand = Path(a.doc)
+        if not doc_cand.is_file():
+            print(f"OPNA VENDOR DIFF: SKIP - doc not found at {doc_cand}")
+            return 2
+        doc: Path | None = doc_cand
+    else:
+        default_doc = docs_root / "docs/dev/opna-vendoring.md"
+        doc = default_doc if default_doc.is_file() else None
     if a.selftest:
         rc = selftest(tree, doc)
         print("OPNA VENDOR DIFF SELFTEST:", "PASS" if rc == 0 else "FAIL")
         return rc
     if not a.upstream or not Path(a.upstream).is_dir():
         print("OPNA VENDOR DIFF: SKIP - no PC88_MiSTer checkout (--upstream DIR or $OPNA_UPSTREAM at the"
-              " commit docs/dev/opna-vendoring.md pins); nothing was checked")
+              f" pinned commit {PINNED_COMMIT[:12]}); nothing was checked")
         return 2
     up = Path(a.upstream)
     pin = pinned_commit(doc)

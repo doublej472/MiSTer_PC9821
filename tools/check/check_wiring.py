@@ -28,6 +28,113 @@ def load_generator():
     return mod
 
 
+def strip_comments_sv(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _match_paren(text, open_idx):
+    depth = 0
+    for j in range(open_idx, len(text)):
+        c = text[j]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+    return -1
+
+
+def parse_module_ports(text):
+    """Parse ANSI port lists from SV text, handling import clauses and nested parens in #(...)."""
+    out = {}
+    clean = strip_comments_sv(text)
+    for m in re.finditer(r"^\s*module\s+([A-Za-z_]\w*)\b", clean, re.M):
+        mname = m.group(1)
+        if mname in out:
+            continue
+        i = m.end()
+        while True:
+            im = re.match(r"\s*import\b[^;]*;", clean[i:])
+            if not im:
+                break
+            i += im.end()
+        pm = re.match(r"\s*#\s*\(", clean[i:])
+        if pm:
+            close_p = _match_paren(clean, i + pm.end() - 1)
+            if close_p < 0:
+                continue
+            i = close_p + 1
+        lm = re.match(r"\s*\(", clean[i:])
+        if not lm:
+            continue
+        open_l = i + lm.end() - 1
+        close_l = _match_paren(clean, open_l)
+        if close_l < 0:
+            continue
+        head = clean[open_l + 1:close_l]
+        ports, ansi = [], False
+        for seg in head.split(","):
+            seg = re.sub(r"\[[^\]]*\]", " ", seg)
+            seg = seg.split("=", 1)[0]
+            words = re.findall(r"[A-Za-z_]\w*", seg)
+            if not words:
+                continue
+            if words[0] in ("input", "output", "inout"):
+                ansi = True
+                words = words[1:]
+            words = [w for w in words if w not in ("wire", "reg", "logic", "signed", "unsigned", "var")]
+            ports += words
+        out[mname] = ports if ansi else None
+    return out
+
+
+_MOD_PORTS_CACHE = None
+
+
+def module_ports(name):
+    global _MOD_PORTS_CACHE
+    if _MOD_PORTS_CACHE is None:
+        _MOD_PORTS_CACHE = {}
+        for path in sorted((ROOT / "src").rglob("*.sv")):
+            for mname, ports in parse_module_ports(path.read_text(errors="ignore")).items():
+                _MOD_PORTS_CACHE.setdefault(mname, ports)
+    return _MOD_PORTS_CACHE.get(name)
+
+
+def selftest():
+    fails = []
+    sample = """
+module nested_params import my_pkg::*; #(
+    parameter integer SYS_CLOCK_HZ = 0,
+    parameter [31:0] DIV = (SYS_CLOCK_HZ > 0) ? (SYS_CLOCK_HZ / 32'd120) : 32'd1,
+    parameter [15:0] CNT = 16'(SYS_CLOCK_HZ / 29600)
+) (
+    input  wire        clk,
+    input  wire        reset,
+    output reg  [7:0]  dout = 8'd0
+);
+endmodule
+"""
+    got = parse_module_ports(sample).get("nested_params")
+    if got != ["clk", "reset", "dout"]:
+        fails.append(f"nested_params parsed as {got!r}, want ['clk', 'reset', 'dout']")
+    for mname, want in (("pc9821_input_remap", "clk"), ("pc9821_kbd", "rst_n"), ("pc9821_fdc", "reset")):
+        ports = module_ports(mname)
+        if not ports or want not in ports:
+            fails.append(f"live module {mname} ports={ports!r} missing {want!r}")
+    if fails:
+        for f in fails:
+            print("SELFTEST FAIL:", f)
+        return 1
+    print("check_wiring selftest: PASS (nested parens, import clause, and 3 live modules parsed)")
+    return 0
+
+
+if "--selftest" in sys.argv[1:]:
+    sys.exit(selftest())
+
 print("== the bench table ==")
 gen = load_generator()
 TABLE = gen.BENCHES
@@ -71,20 +178,36 @@ rc, names, err = sh("bench_list")
 listed = names.split()
 check(rc == 0 and len(listed) == EXPECTED_BENCHES, f"bench_list returns {EXPECTED_BENCHES} names (got {len(listed)})")
 bench_files = {}
+# Query every bench's sources and claim in one bash process (1,000+ separate forks cost ~55 s).
+batch_script = (
+    "source tests/pc9821/bench_sources.sh || exit 2\n"
+    "for n in $(bench_list); do\n"
+    "  s=$(bench_sources \"$n\"); s_rc=$?\n"
+    "  c=$(bench_claim \"$n\"); c_rc=$?\n"
+    "  printf '%s\\0%s\\0%s\\0%s\\0%s\\0' \"$n\" \"$s_rc\" \"$s\" \"$c_rc\" \"$c\"\n"
+    "done\n"
+)
+q = subprocess.run(["bash", "-c", batch_script], capture_output=True, text=True, cwd=ROOT)
+check(q.returncode == 0 and not q.stderr.strip(),
+      "batched bench_sources.sh query succeeded cleanly"
+      + (f" (rc={q.returncode}, stderr={q.stderr.strip()[:120]!r})" if q.returncode or q.stderr.strip() else ""))
+parts = q.stdout.split("\0")
+rows = {}
+for i in range(0, len(parts) - 4, 5):
+    rows[parts[i]] = (int(parts[i + 1]), parts[i + 2].strip(), int(parts[i + 3]), parts[i + 4].strip())
 for n in listed:
-    rc, srcs, err = sh(f'bench_sources {n}')
+    src_rc, srcs, clm_rc, claim = rows.get(n, (1, "", 1, ""))
     files = srcs.split()
     bench_files[n] = files
-    check(rc == 0 and bool(files), f"bench_sources {n} returns a file list")
+    check(src_rc == 0 and bool(files), f"bench_sources {n} returns a file list")
     check(not any(("[" in f or "'" in f) for f in files),
           f"bench_sources {n} returns shell words, not a Python list repr")
     check(all((ROOT / f).exists() for f in files),
           f"bench_sources {n}: every listed file exists")
-    rc, claim, err = sh(f'bench_claim {n}')
-    check(rc == 0 and len(claim.split()) >= 5 and "['" not in claim and "']" not in claim,
+    check(clm_rc == 0 and len(claim.split()) >= 5 and "['" not in claim and "']" not in claim,
           f"bench_claim {n} returns a sentence, not a list repr "
           f"(a bracket in prose, like [4:1], is fine)")
-    check(claim == TABLE[n][1].strip() and not err,
+    check(claim == TABLE[n][1].strip(),
           f"bench_claim {n} returns the table's claim verbatim (no shell expansion)")
 print("== the two source lists are used by the tiers they belong to ==")
 for n in listed:
@@ -108,9 +231,12 @@ check("gen_bench_sources" in bench_src,
 check("PC9821_Z486_RTL" not in bench_live,
       "the unit-bench build does NOT also pass the whole-system list (that is what "
       "compiled every shared file twice)")
-for runner in ["run_boot.sh", "run_userdisk.sh", "run_portharness.sh"]:
+for runner in ["run_boot.sh", "run_userdisk.sh"]:
     rt = (ROOT / "tests/pc9821" / runner).read_text()
     check("PC9821_Z486_RTL" in rt, f"{runner} still builds from the whole-system list")
+ph_rt = (ROOT / "tests/pc9821/run_portharness.sh").read_text()
+check("pc9821_iobus.sv" in ph_rt and "PC9821_Z486_RTL" not in ph_rt,
+      "run_portharness.sh builds the focused pc9821_iobus list (not the whole-system list)")
 
 gen_sh = (ROOT / "tests/pc9821/bench_sources.sh")
 check(gen_sh.exists(), "tests/pc9821/bench_sources.sh exists")
@@ -121,36 +247,6 @@ if gen_sh.exists():
         check(f"    {name})" in text, f"bench_sources.sh has an entry for {name}")
 
 print("== every wildcard-instantiated DUT port resolves in its testbench ==")
-def strip_comments_sv(text):
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
-
-def module_ports(name):
-    for path in (ROOT / "src").rglob("*.sv"):
-        text = strip_comments_sv(path.read_text(errors="ignore"))
-        m = re.search(r"^module\s+" + re.escape(name) + r"\b", text, re.M)
-        if not m:
-            continue
-        rest = text[m.end():]
-        if rest.lstrip().startswith("#"):
-            rest = rest[rest.index("(") + 1:]
-            rest = rest[rest.index(")") + 1:]
-        head = rest[rest.index("(") + 1:]
-        head = head[:head.index(");")]
-        ports, ansi = [], False
-        for seg in head.split(","):
-            seg = re.sub(r"\[[^\]]*\]", " ", seg)
-            words = re.findall(r"[A-Za-z_]\w*", seg)
-            if not words:
-                continue
-            if words[0] in ("input", "output", "inout"):
-                ansi = True
-                words = words[1:]
-            words = [w for w in words if w not in ("wire", "reg", "logic", "signed", "unsigned", "var")]
-            ports += words
-        return ports if ansi else None
-    return None
-
 wc_files = [p for p in sorted((ROOT / "tests/pc9821").glob("*.sv"))]
 checked_ports = 0
 for p in wc_files:
@@ -325,12 +421,19 @@ check('"verilator"' in bench_src,
 
 print("== the core's own reset does not leave the core ==")
 top = (ROOT / "z486_mister.sv").read_text()
+osd_live = strip_comments_sv((ROOT / "src/pc9821/core/pc9821_osd.sv").read_text())
+top_osd_inst = re.search(r"\bpc9821_osd\b(?:\s*#\s*\([^;]*?\))?\s+\w+\s*\(((?:(?!\);).)*)\);",
+                         strip_comments_sv(top), re.S)
 check(re.search(r"assign\s+BUTTONS\s*=\s*2'b00\s*;", top) is not None,
       "z486_mister.sv drives BUTTONS = 2'b00 (the core simulates no button press)")
 check("core_soft_reset_req" not in top,
       "z486_mister.sv does not export the CPU's shutdown request as a button")
-check(re.search(r"wire\s+reset_req\s*=\s*buttons\[1\]\s*\|\s*status\[0\]", top) is not None,
-      "the framework's own reset_req = buttons[1] | status[0] still starts the core's reset wire")
+check(re.search(r"wire\s+reset_req\s*=\s*buttons\[1\]\s*\|\s*hps_reset_req\b", top) is not None
+      and re.search(r"\bassign\s+hps_reset_req\s*=\s*status\[0\]\s*;", osd_live) is not None
+      and top_osd_inst is not None
+      and re.search(r"\.status\s*\(\s*status\s*\)", top_osd_inst.group(1)) is not None
+      and re.search(r"\.hps_reset_req\s*\(\s*hps_reset_req\s*\)", top_osd_inst.group(1)) is not None,
+      "the framework's own reset_req = buttons[1] | hps_reset_req (status[0] via pc9821_osd) still starts the core's reset wire")
 
 check(re.search(r"\)\s*de10_guest_memory\s*\((?:(?!\);).)*?\.reset\(\s*clk_lost_r\[2\]\s*\),\s*"
                 r"\.warm_reset\(\s*rst_top\[T_SDRAM\]\s*&&\s*!pack_load_hold\s*\)", top, re.S) is not None,
@@ -411,17 +514,20 @@ check(slave is not None, "pc9821_system.sv wires the slave PIC as a .slave_irq({
 if slave:
     terms = [re.sub(r"\s+", "", t) for t in slave.group(1).split(",")]
     want = [{"cal_irq"}, {"1'b0"}, {"mouse_irq"}, {"int5_irq"}, {"fdc_irq"},
-            {"fdc_irq10"}, {"ata_irq", "cd_irq"}, {"1'b0"}]
+            {"fdc_irq10"}, {"ide_irq"}, {"1'b0"}]
     got = [set(t.split("|")) for t in terms]
     check(got == want,
-          f"the slave PIC's IR7..IR0 are calendar, -, mouse, INT5 (OPNA+PCM86), FDC, FDC-2DD, IDE|CD, - "
+          f"the slave PIC's IR7..IR0 are calendar, -, mouse, INT5 (OPNA+PCM86), FDC, FDC-2DD, IDE (ATA+CD), - "
           f"(found {terms})")
-share = re.search(r"\bpc9821_irq_share\s+\w+\s*\(((?:(?!\);).)*)\);", system_src, re.S)
-check(share is not None
-      and re.search(r"\.irq_a\s*\(\s*opna_irq\s*\)", share.group(1)) is not None
-      and re.search(r"\.irq_b\s*\(\s*pcm86_irq\s*\)", share.group(1)) is not None
-      and re.search(r"\.irq\s*\(\s*int5_irq\s*\)", share.group(1)) is not None,
+shares = re.findall(r"\bpc9821_irq_share\s+\w+\s*\(((?:(?!\);).)*)\);", system_src, re.S)
+check(any(re.search(r"\.irq_a\s*\(\s*opna_irq\s*\)", s) is not None
+          and re.search(r"\.irq_b\s*\(\s*pcm86_irq\s*\)", s) is not None
+          and re.search(r"\.irq\s*\(\s*int5_irq\s*\)", s) is not None for s in shares),
       "pc9821_system.sv's pc9821_irq_share takes opna_irq and pcm86_irq and drives int5_irq")
+check(any(re.search(r"\.irq_a\s*\(\s*ata_irq\s*\)", s) is not None
+          and re.search(r"\.irq_b\s*\(\s*cd_irq\s*\)", s) is not None
+          and re.search(r"\.irq\s*\(\s*ide_irq\s*\)", s) is not None for s in shares),
+      "pc9821_system.sv's pc9821_irq_share takes ata_irq and cd_irq and drives ide_irq")
 # The battery's benches on pc9821_system do not notice most of these when they are cut (IR2 and IR6:
 # docs/dev/interrupts.md).
 for port, net, what in (
@@ -475,15 +581,15 @@ check(all(s in link_body for s in (".mpu_tx(mpu_uart_tx)", ".uart_midi(uart_midi
       "presence and the user port")
 gamma = re.search(r"gamma_fast\s+gamma\s*\(((?:(?!\);).)*)\);", top_live, re.S)
 gamma_body = re.sub(r"\s+", "", gamma.group(1)) if gamma else ""
-check(all(s in link_body for s in (".clk_vid(clk_vid)", ".vid_ce(vid_ce)", ".vid_vs(gamma_vs)", ".vid_de(gamma_de)",
+check(all(s in link_body for s in (".clk_vid(clk_vid)", ".vid_ce(vid_ce)", ".vid_vs(clean_vs)", ".vid_de(clean_de)",
                                    ".rgb_in({clean_r,clean_g,clean_b})", ".rgb_out(mt32_rgb)",
                                    ".info_req(mt32_info_req)", ".info(mt32_info)"))
       and ".RGB_in(mt32_rgb)" in gamma_body and "#(.SYS_CLOCK_HZ(CLOCK_RATE_HZ))" in re.sub(r"\s+", "", top_live)
       and re.search(r"\.info_req\s*\(\s*info_req\s*\)", top_live) is not None
       and re.search(r"\.input_info_req\s*\(\s*input_info_req\s*\)", top_live) is not None
       and "mt32_info_req" in top_live and "input_info_req" in top_live,
-      "the MT32-Pi display mixes at gamma_fast's RGB_in, counted on gamma_fast's VS/DE output in the video "
-      "clock (ao486_MiSTer ao486.sv), its hold timed by the clk_sys rate, and its popup arbitrates with input "
+      "the MT32-Pi display mixes at gamma_fast's RGB_in, counted on aligned clean_vs/clean_de in the video "
+      "clock, its hold timed by the clk_sys rate, and its popup arbitrates with input "
       "toasts onto hps_io's info bus")
 
 uo = re.findall(r"assign\s+USER_OUT\s*=\s*([^;]*);", top_live)
@@ -492,9 +598,9 @@ check(not uo and len(re.findall(r"\.user_out\s*\(\s*USER_OUT\s*\)", top_live)) =
 
 print("== the Memory switch and Boot order fields drive the memory-switch hold on port 0x31 ==")
 _sys_live = re.sub(r"//[^\n]*", "", (ROOT / "src/pc9821/core/pc9821_system.sv").read_text())
-check(re.search(r"\.msw_hold\(msw_keep\s*\|\|\s*\(\(cfg_fdd_mode\s*!=\s*3'd0\)\s*&&\s*"
-                r"\(cfg_fdd_mode\s*!=\s*3'd7\)\)\)", _sys_live) is not None,
-      "pc9821_system connects iobus msw_hold to msw_keep || ((cfg_fdd_mode != 0) && (cfg_fdd_mode != 7))")
+check(re.search(r"\.msw_hold\(msw_keep\s*\|\|\s*\(\(boot_order_sel\s*!=\s*3'd0\)\s*&&\s*"
+                r"\(boot_order_sel\s*!=\s*3'd7\)\)\)", _sys_live) is not None,
+      "pc9821_system connects iobus msw_hold to msw_keep || ((boot_order_sel != 0) && (boot_order_sel != 7))")
 check(re.search(r"\.text_lines_20\(text_lines_20\)", _sys_live) is not None,
       "pc9821_system connects the Text lines field to the iobus")
 check(len(re.findall(r"\.setup_cfg\(setup_cfg\)", _sys_live)) == 2,
@@ -504,9 +610,9 @@ check(re.search(r"\.floppy_mode\(floppy_mode\)", _sys_live) is not None,
 check(re.search(r"wire\s*\[23:0\]\s*setup_cfg;", _sys_live) is not None,
       "pc9821_system's setup_cfg carries the three seed bytes (24 bits)")
 _top_live = re.sub(r"//[^\n]*", "", (ROOT / "z486_mister.sv").read_text())
-check(re.search(r"\.osd_floppy_mode\(status\[72:71\]\)", _top_live) is not None
-      and re.search(r"\.floppy_mode\s*\(floppy_mode\)", _top_live) is not None,
-      "z486_mister decodes status[72:71] in pc9821_osd and passes floppy_mode to pc9821_system")
+check(re.search(r"\bassign\s+floppy_mode\s*=\s*status\[72:71\]\s*;", osd_live) is not None
+      and len(re.findall(r"\.floppy_mode\s*\(\s*floppy_mode\s*\)", _top_live)) == 2,
+      "pc9821_osd decodes status[72:71] to floppy_mode and z486_mister passes floppy_mode to pc9821_system")
 
 print()
 for n in NOTE:

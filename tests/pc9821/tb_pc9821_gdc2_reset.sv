@@ -13,6 +13,9 @@ module tb_pc9821_gdc2_reset;
   reg [7:0] io_addr = 8'hA0, io_din = 0;
   wire [7:0] io_dout;
   wire gfx_disp;
+  wire gfx_win_off;
+  reg [9:0] vline = 10'd0;
+  localparam [9:0] VTOTAL = 10'd520;
 
   wire        mem_valid, mem_write;
   wire [14:0] mem_offset;
@@ -24,12 +27,11 @@ module tb_pc9821_gdc2_reset;
   pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
-      .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),
-      .vline(10'd0), .vtotal(10'd0), .m_vbp(6'd25), .display_page(1'b0),
+      .vline(vline), .vtotal(VTOTAL), .m_vbp(6'd25), .display_page(1'b0),
       .pegc_256(1'b0), .gdc_5m(1'b0), .stat_blank(1'b0), .stat_vsync(1'b0),
-      .gfx_disp(gfx_disp),
+      .gfx_disp(gfx_disp), .gfx_win_off(gfx_win_off),
       /* verilator lint_off PINCONNECTEMPTY */
-      .gfx_line_addr(), .gfx_walk_page(), .gfx_win_off(), .gfx_grph_on(),
+      .gfx_line_addr(), .gfx_walk_page(), .gfx_grph_on(),
       .mem_route_egc(), .mem_route_grcg(), .mem_page(), .mem_plane(),
       /* verilator lint_on PINCONNECTEMPTY */
       .egc_mem_gate(1'b0), .grcg_cg_gate(1'b0), .access_page(1'b0),
@@ -124,11 +126,58 @@ module tb_pc9821_gdc2_reset;
     end
   endtask
 
+  // Measure the live ZOOM register via a 1x1 GCHRD ((zoom+1)^2 dots).
+  task automatic probe_zoom_dots(output integer dots);
+    integer w_start, lat_save, g;
+    reg [7:0] s;
+    begin
+      lat_save = lat;
+      lat = 0;
+      w_start = writes;
+      cmd(8'h23);
+      cmd(8'h78); repeat (8) par(8'hFF);
+      csrw(16'h4000, 8'h00);
+      cmd(8'h4C); par(8'h10); par(8'h00); par(8'h00);
+      par(8'h01); par(8'h00); par(8'h01); par(8'h00);
+      par(8'hFF); par(8'h3F); par(8'hFF); par(8'h3F);
+      cmd(8'h68);
+      g = 0;
+      status(s);
+      while (!s[3] && g < 1000) begin status(s); g = g + 1; end
+      idle;
+      dots = writes - w_start;
+      lat = lat_save;
+    end
+  endtask
+
+  // Snapshot SYNC vertical window at w_start (vline == VTOTAL - 2) and measure active window on gfx_win_off.
+  task automatic probe_sync_window(output integer active_start, output integer active_len);
+    integer y;
+    begin
+      // Advance monotonically from current vline through VTOTAL-1 -> 0 to snapshot at VTOTAL-2.
+      for (y = vline; y < VTOTAL; y = y + 1) begin
+        @(negedge clk_sys); vline = y[9:0];
+      end
+      @(negedge clk_sys); vline = 10'd0;
+      active_start = -1;
+      active_len = 0;
+      for (y = 0; y < VTOTAL; y = y + 1) begin
+        @(negedge clk_sys); vline = y[9:0];
+        #1;
+        if (!gfx_win_off) begin
+          if (active_start < 0) active_start = y;
+          active_len = active_len + 1;
+        end
+      end
+      @(negedge clk_sys); vline = 10'd0;
+    end
+  endtask
+
   // ==== CHECKS ====
   reg [7:0] st;
   reg [39:0] cur;
   reg [7:0] rc;
-  integer w0, wl, n, phase, c;
+  integer w0, wl, n, phase, c, zdots, astart, alen;
   reg [15:0] xe, xm;
   initial begin
     repeat (4) @(negedge clk_sys);
@@ -161,7 +210,6 @@ module tb_pc9821_gdc2_reset;
         w0 = writes;
         repeat (2000) @(negedge clk_sys);
         check(writes == w0, "no dot is drawn after RESET");
-        check(dut.gdc2_zoom == 4'd5, "the bytes queued before RESET never run");
         check(gfx_disp == (rc == 8'h09), "00 and 01 blank the display, 09 does not");
         // EAD and MASK stay where the line stopped, one dot past the last one drawn: docs/probes/KIT14-XE10-GRST.TXT:27
         // `R00_FIGD s1=04 p0=A7B5 tr=- ip=1 csrr=E4 6E F0 80 00 d=71` (CSRW 6EE0 dAD 0, 71 dots).
@@ -170,6 +218,10 @@ module tb_pc9821_gdc2_reset;
         xm = 16'h0001 << (n % 16);
         csrr(cur);
         check(cur == {xe[7:0], xe[15:8], 8'hF0, xm[7:0], xm[15:8]}, "RESET leaves EAD and MASK one dot past the last drawn");
+        if (phase[0]) begin
+          probe_zoom_dots(zdots);
+          check(zdots == 36, "the bytes queued before RESET never run (zoom stays 5 -> 6x6 dots)");
+        end
       end
 
       // RESET with nothing drawing keeps the cursor and MASK: docs/probes/KIT14-XE10-GRST.TXT:31
@@ -199,11 +251,17 @@ module tb_pc9821_gdc2_reset;
       cmd(rc);
       par(8'h02); par(8'h4E); par(8'h4B); par(8'h0C); par(8'h83); par(8'h06); par(8'hE0); par(8'h95);
       idle;
-      check(dut.gdc2_vect[1] == 8'h11 && dut.gdc2_vect[2] != 8'h02, "RESET ends VECTW's parameters");
-      check(dut.gdc2_sal == 10'h1E0 && dut.gdc2_svbp == 6'h25, "the bytes after RESET load as SYNC");
+      // VECTW received DC low byte 0x11 and high byte stayed 0x00 (18 units), not 0x02 (530 units).
+      w0 = writes;
+      cmd(8'h20); par(8'hFF); par(8'hFF);
+      idle;
+      check((writes - w0) == 18, "RESET ends VECTW's parameters (DC stayed 0x0011 -> 18 writes)");
+      probe_sync_window(astart, alen);
+      check((astart == 12) && (alen == 480), "the bytes after RESET load as SYNC (svbp=0x25, sal=0x1E0)");
       par(8'h77);
       idle;
-      check(dut.gdc2_sal == 10'h1E0 && dut.gdc2_svbp == 6'h25, "a ninth byte is dropped");
+      probe_sync_window(astart, alen);
+      check((astart == 12) && (alen == 480), "a ninth byte is dropped");
       cmd(8'h0F); par(8'h02); par(8'h26); par(8'h03); par(8'h11); par(8'h83); par(8'h07); par(8'h90); par(8'h65);
 
       // SYNC bytes that follow a RESET in mid-draw.
@@ -212,7 +270,8 @@ module tb_pc9821_gdc2_reset;
       cmd(rc);
       par(8'h02); par(8'h4E); par(8'h4B); par(8'h0C); par(8'h83); par(8'h06); par(8'hE0); par(8'h95);
       idle;
-      check(dut.gdc2_sal == 10'h1E0 && dut.gdc2_svbp == 6'h25, "SYNC bytes after a RESET in mid-draw load");
+      probe_sync_window(astart, alen);
+      check((astart == 12) && (alen == 480), "SYNC bytes after a RESET in mid-draw load");
       cmd(8'h0F); par(8'h02); par(8'h26); par(8'h03); par(8'h11); par(8'h83); par(8'h07); par(8'h90); par(8'h65);
       idle;
     end
@@ -220,23 +279,26 @@ module tb_pc9821_gdc2_reset;
     // R1 (#44a): RESET landing on the exact final-unit completion cycle of WDAT must keep the
     // stepped cursor/mask (must not latch d_kill and overwrite CSRR backwards on the next cycle).
     begin : r1_wdat_done
-      integer guard;
+      integer guard, dly;
       lat = 0;
-      csrw(16'h4000, 8'h00);
-      cmd(8'h4A); par(8'h01); par(8'h00); // MASK = 0x0001
-      cmd(8'h4C); par(8'h02); par(8'h00); par(8'h00); // dir 2 (+x), DC=0 (1 dot)
-      cmd(8'h20); par(8'hFF); par(8'hFF); // WDAT word replace
-      guard = 0;
-      while (!(dut.d_unit_end_w && (dut.d_left == 14'd0) && !dut.d_kill) && guard < 2000) begin
-        @(negedge clk_sys); guard = guard + 1;
+      for (dly = 0; dly < 8; dly = dly + 1) begin
+        csrw(16'h4000, 8'h00);
+        cmd(8'h4A); par(8'h01); par(8'h00); // MASK = 0x0001
+        cmd(8'h4C); par(8'h02); par(8'h00); par(8'h00); // dir 2 (+x), DC=0 (1 dot)
+        cmd(8'h20); par(8'hFF); par(8'hFF); // WDAT word replace
+        guard = 0;
+        while (!(mem_valid && mem_ready && mem_write) && guard < 2000) begin
+          @(negedge clk_sys); guard = guard + 1;
+        end
+        check(guard < 2000, "R1 setup: observed WDAT write handshake on public mem port");
+        repeat (dly) @(negedge clk_sys);
+        io_addr = 8'hA2; io_din = 8'h09; io_wr = 1;
+        @(negedge clk_sys); io_wr = 0; io_addr = 8'hA0;
+        repeat (4) @(negedge clk_sys);
+        csrr(cur);
+        check(cur == 40'h0040F00200, "R1 RESET on/after WDAT completion keeps stepped mask 0x0002 (no revert)");
+        idle;
       end
-      check(dut.d_unit_end_w && (dut.d_left == 14'd0), "R1 setup: reached WDAT final-unit completion cycle");
-      io_addr = 8'hA2; io_din = 8'h09; io_wr = 1;
-      @(negedge clk_sys); io_wr = 0; io_addr = 8'hA0;
-      repeat (4) @(negedge clk_sys);
-      csrr(cur);
-      check(cur == 40'h0040F00200, "R1 RESET on WDAT completion keeps stepped mask 0x0002 (no revert)");
-      idle;
     end
 
     // R2 (#44b): RESET landing on d_load_w (pend_valid==1 in D_IDLE) must not launch a GVRAM write.
@@ -250,32 +312,70 @@ module tb_pc9821_gdc2_reset;
       // Last param byte sets pend_valid on posedge; put RESET on the very next cycle (d_load_w==1).
       @(negedge clk_sys); io_addr = 8'hA0; io_din = 8'hFF; io_wr = 1;
       @(negedge clk_sys);
-      check(dut.pend_valid && (dut.d_state == 4'd0), "R2 setup: pend_valid in D_IDLE on RESET cycle");
+      io_wr = 0; io_addr = 8'hA0; #1;
+      check(io_dout[3] && !mem_valid, "R2 setup: DRAWING set before mem_valid on RESET cycle");
       io_addr = 8'hA2; io_din = 8'h09; io_wr = 1;
       @(negedge clk_sys); io_wr = 0; io_addr = 8'hA0;
       repeat (30) @(negedge clk_sys);
       check(writes == w0, "R2 RESET on d_load_w launches no GVRAM write");
-      check(!dut.d_kill, "R2 RESET on d_load_w leaves d_kill clear");
+      line(3);
+      idle;
+      check((writes - w0) == 3, "R2 follow-up line runs cleanly (no latched kill)");
       idle;
     end
 
     // R3 (#45): RESET landing on cf_pop_v==1 must not execute the flushed FIFO byte.
     begin : r3_cfpop
-      integer guard;
+      integer guard, t_drain;
       lat = 3;
+      // Measure exact drain latency from DRAWING drop to FIFO_EMPTY rise for 2 queued bytes.
+      cmd(8'h46); par(8'h05);
+      idle;
+      line(2);
+      cmd(8'h46); par(8'h0A);
+      guard = 0;
+      status(st);
+      while (st[3] && guard < 2000) begin status(st); guard = guard + 1; end
+      t_drain = 0;
+      while (!st[2] && t_drain < 200) begin status(st); t_drain = t_drain + 1; end
+      check(t_drain >= 2, "R3 setup: observed queued FIFO drain cycles after DRAWING");
+      idle;
+      // Now fire RESET on the final pop cycle (t_drain - 1 cycles after DRAWING drops).
       cmd(8'h46); par(8'h05); // zoom = 5
       idle;
       line(2);
       cmd(8'h46); par(8'h0A); // queued in FIFO while line draws
       guard = 0;
-      while (!(dut.cf_pop_v && (dut.cf_q == 9'h00A)) && guard < 2000) begin
-        @(negedge clk_sys); guard = guard + 1;
-      end
-      check(dut.cf_pop_v && (dut.cf_q == 9'h00A), "R3 setup: reached cf_pop_v for queued zoom param 0x0A");
+      status(st);
+      while (st[3] && guard < 2000) begin status(st); guard = guard + 1; end
+      repeat (t_drain - 1) @(negedge clk_sys);
+      io_addr = 8'hA0; #1;
+      check(!io_dout[2], "R3 setup: FIFO still draining final byte on RESET cycle");
       io_addr = 8'hA2; io_din = 8'h09; io_wr = 1;
       @(negedge clk_sys); io_wr = 0; io_addr = 8'hA0;
       repeat (10) @(negedge clk_sys);
-      check(dut.gdc2_zoom == 4'd5, "R3 RESET on cf_pop_v suppresses flushed FIFO zoom param 0x0A");
+      probe_zoom_dots(zdots);
+      check(zdots == 36, "R3 RESET on cf_pop_v suppresses flushed FIFO zoom param 0x0A (zoom stays 5)");
+      idle;
+    end
+
+    // R4 (R41): RESET landing on the exact RDAT mem_resp cycle must leave read FIFO empty.
+    begin : r4_rdat_resp
+      integer guard;
+      lat = 2;
+      csrw(16'h4000, 8'h00);
+      cmd(8'h4C); par(8'h02); par(8'h01); par(8'h00); // dir 2, DC=1 (1 word; DC=0 reads nothing)
+      cmd(8'hA0); // RDAT word read
+      guard = 0;
+      while (!mem_resp && guard < 2000) begin
+        @(negedge clk_sys); guard = guard + 1;
+      end
+      check(mem_resp, "R4 setup: reached RDAT mem_resp cycle");
+      io_addr = 8'hA2; io_din = 8'h09; io_wr = 1;
+      @(negedge clk_sys); io_wr = 0; io_addr = 8'hA0;
+      repeat (6) @(negedge clk_sys);
+      status(st);
+      check(!st[0] && st[2], "R4 RESET on RDAT mem_resp leaves read FIFO empty (DATA_READY=0, FIFO_EMPTY=1)");
       idle;
     end
 

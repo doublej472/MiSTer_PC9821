@@ -114,7 +114,7 @@ module tb_pc9821_artic_word;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== CHECKS ====
@@ -124,27 +124,81 @@ module tb_pc9821_artic_word;
     begin
       @(negedge clk);
       cpu_addr  = {16'd0, port_[15:2], 2'b00};
-      cpu_be    = 4'b1100;
+      cpu_be    = port_[1] ? 4'b1100 : 4'b0011;
       cpu_write = 0;
       cpu_valid = 1;
       @(posedge clk);
       while (!cpu_ready) @(posedge clk);
       @(negedge clk);
-      got = cpu_dout[31:16];
+      got = port_[1] ? cpu_dout[31:16] : cpu_dout[15:0];
       cpu_valid = 0; cpu_be = 0; cpu_write = 0;
       repeat (2) @(posedge clk);
+    end
+  endtask
+
+  task automatic write_byte(input [15:0] port_, input [7:0] val);
+    begin
+      @(negedge clk);
+      cpu_addr  = {16'd0, port_[15:2], 2'b00};
+      cpu_be    = 4'b0001 << port_[1:0];
+      cpu_din   = {4{val}};
+      cpu_write = 1;
+      cpu_valid = 1;
+      @(posedge clk);
+      while (!cpu_ready) @(posedge clk);
+      @(negedge clk);
+      cpu_valid = 0; cpu_be = 0; cpu_write = 0;
+      repeat (2) @(posedge clk);
+    end
+  endtask
+
+  task automatic write_word(input [15:0] port_, input [15:0] val);
+    begin
+      @(negedge clk);
+      cpu_addr  = {16'd0, port_[15:2], 2'b00};
+      cpu_be    = port_[1] ? 4'b1100 : 4'b0011;
+      cpu_din   = {val, val};
+      cpu_write = 1;
+      cpu_valid = 1;
+      @(posedge clk);
+      while (!cpu_ready) @(posedge clk);
+      @(negedge clk);
+      cpu_valid = 0; cpu_be = 0; cpu_write = 0;
+      repeat (2) @(posedge clk);
+    end
+  endtask
+
+  // Real Xe10 capture: byte and word writes to ARTIC 0x5C..0x5F are ignored and leave the 307.2 kHz
+  // counter advancing monotonically (docs/probes/LNX-XE10-ARTIC_WR.TXT:112-232, e.g. :181 `O 0x5fe7`
+  // -> :186 `O 0x6095` across `outw 0x5C 0x0000`).
+  task automatic check_artic_write_ignored(input string tag, input bit is_word,
+                                           input [15:0] port_, input [15:0] val);
+    reg [15:0] lo0, hi0, lo1, hi1, dlo, dhi;
+    begin
+      read_word(16'h005C, lo0);
+      read_word(16'h005E, hi0);
+      if (is_word) write_word(port_, val);
+      else         write_byte(port_, val[7:0]);
+      repeat (50_000) @(posedge clk); // ~1 ms at 50 MHz -> ~307 ticks (~1.2 hi units)
+      read_word(16'h005C, lo1);
+      read_word(16'h005E, hi1);
+      dlo = lo1 - lo0;
+      dhi = hi1 - hi0;
+      if (!(dlo inside {[16'd280:16'd360]}) || !(dhi inside {[16'd1:16'd2]})) begin
+        $display("  FAIL %s (port 0x%04x val 0x%04x): lo %04x->%04x (d=%0d) hi %04x->%04x (d=%0d)",
+                 tag, port_, val, lo0, lo1, dlo, hi0, hi1, dhi);
+        werrors = werrors + 1;
+      end
     end
   endtask
 
   initial begin
     repeat (6) @(posedge clk);
     reset = 0;
-    repeat (6) @(posedge clk);
-    @(negedge clk);
-    dut.artic_cnt = 32'h00A5_C300;
+    repeat (500000) @(posedge clk);
     read_word(16'h005E, wa1);
-    if (wa1 !== 16'hA5C3) begin
-      $display("  FAIL: the word read at 0x5E right after the preload returned %04x, not cnt[23:8] = a5c3", wa1);
+    if (wa1 === 16'd0 || (wa1 !== dbg_artic_hi && wa1 + 16'd1 !== dbg_artic_hi)) begin
+      $display("  FAIL: the word read at 0x5E returned %04x, disagrees with dbg_artic_hi = %04x", wa1, dbg_artic_hi);
       werrors = werrors + 1;
     end
     $display("  word read 0x5E -> D[31:16] = %04x", wa1);
@@ -166,9 +220,26 @@ module tb_pc9821_artic_word;
     end else begin
       $display("  ax advanced %04x -> %04x -> %04x", wa1, wa2, wa3);
     end
+
+    // Byte and word write classes from docs/probes/LNX-XE10-ARTIC_WR.TXT.
+    check_artic_write_ignored("OUTB_5C_00",   1'b0, 16'h005C, 16'h0000);
+    check_artic_write_ignored("OUTB_5D_00",   1'b0, 16'h005D, 16'h0000);
+    check_artic_write_ignored("OUTB_5E_00",   1'b0, 16'h005E, 16'h0000);
+    check_artic_write_ignored("OUTB_5F_00",   1'b0, 16'h005F, 16'h0000);
+    check_artic_write_ignored("OUTB_5C_FF",   1'b0, 16'h005C, 16'h00FF);
+    check_artic_write_ignored("OUTW_5C_0000", 1'b1, 16'h005C, 16'h0000);
+    check_artic_write_ignored("OUTW_5E_0000", 1'b1, 16'h005E, 16'h0000);
+    check_artic_write_ignored("OUTW_5C_A55A", 1'b1, 16'h005C, 16'hA55A);
+    check_artic_write_ignored("OUTW_5E_5AA5", 1'b1, 16'h005E, 16'h5AA5);
+
     // ==== VERDICT ====
     if (werrors == 0) $display("TB_PC9821_ARTIC_WORD: PASS");
     else $fatal(1, "TB_PC9821_ARTIC_WORD: FAIL (%0d)", werrors);
     $finish;
+  end
+
+  initial begin
+    repeat (5_000_000) @(posedge clk);
+    $fatal(1, "TB_PC9821_ARTIC_WORD: watchdog expired");
   end
 endmodule

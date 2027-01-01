@@ -9,6 +9,7 @@ module tb_pc9821_atapi_msf;
   reg clk = 0;
   always #5 clk = ~clk;
 
+  reg         rst_n = 1;
   reg         start = 0;
   reg         bcd = 0;
   reg  [47:0] bytes = 0;
@@ -17,7 +18,7 @@ module tb_pc9821_atapi_msf;
   reg         chk = 0;
 
   pc9821_atapi_msf_seq dut (
-      .clk(clk), .start(start), .bcd(bcd), .bytes(bytes),
+      .clk(clk), .rst_n(rst_n), .start(start), .bcd(bcd), .bytes(bytes),
       .busy(busy), .pos(pos), .len(len), .chk_en(chk));
 
   // ==== CHECKS ====
@@ -111,6 +112,24 @@ module tb_pc9821_atapi_msf;
     run(0, 48'h0); run(1, 48'h0);
     run(0, {8'd0, 8'd0, 8'd233, 8'd0, 8'd0, 8'd232});
     run(0, {8'd74, 8'd59, 8'd255, 8'd74, 8'd59, 8'd255});
+
+    // Reset mid-walk: busy drops cleanly on !rst_n and a subsequent walk completes normally.
+    @(negedge clk); bcd = 0; bytes = 48'hFFFFFFFFFFFF; start = 1;
+    @(negedge clk); start = 0;
+    repeat (5) @(negedge clk);
+    if (!busy) begin
+      errors = errors + 1;
+      $display("  reset-mid-walk setup: busy was 0 after 5 cycles of longest walk");
+    end
+    rst_n = 0;
+    @(negedge clk);
+    if (busy || pos !== 20'd0 || len !== 20'd0) begin
+      errors = errors + 1;
+      $display("  reset-mid-walk: busy=%0b pos=%0d len=%0d after !rst_n, want 0/0/0", busy, pos, len);
+    end
+    rst_n = 1;
+    @(negedge clk);
+    run(1, {msf(1, 5000), msf(1, 200)});
 
     // ==== VERDICT ====
     $display("  %0d walks, longest %0d clk_sys", runs, maxcyc);

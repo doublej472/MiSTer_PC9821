@@ -12,10 +12,11 @@ In these tables the default value comes first.
 | **Load BIOS ROM** | | Loads a BIOS pack by hand. Not normally needed: `boot0.rom` loads at every start. |
 | **Mount HDD**, **HDD2**, **CD-ROM**, **FDD1**, **FDD2** | | Inserts [an image](images.md) or [ejects it](images.md#ejecting-an-image). The `` ` `` key lists recent files. |
 | **IDE bank 1** | `CD-ROM`, `HDD2` | Connects the CD-ROM drive or a [second hard disk](images.md#a-second-hard-disk). |
-| **RAM Size** | `16M`, `32M`, `64M`, `96M`, `1M`, `2M`, `4M`, `8M` | Memory, up to [your SDRAM board's limit](setup.md#what-you-need). Applies at reset. |
+| **RAM Size** | `16M`, `32M`, `64M`, `96M`, `1M`, `2M`, `4M`, `8M` | Memory, up to [your SDRAM board's limit](setup.md#what-you-need). Applies at reset. (`1M` is kept in the list for hardware testing and cannot boot the Xe10 BIOS; use `2M` or larger.) |
 | **CPU Speed** | `Full`, `33 MHz` to `0.5 MHz` | Slows the CPU for software that runs too fast. Speeds are approximate. |
 | **CPU IO port timing** | `Fast`, `Xe10` | `Xe10` uses the real machine's port and graphics-memory speed. Try it if software still runs too fast. |
 | **Controller** | `Joypad`, `Keypad`, `Arrows`, `Mouse`, `Remapped` | Maps Controller 1 to the [PC-98 joypad, keypad, arrows, or mouse](input.md#joypad-and-controller-only-play); `Remapped` applies loaded `.kmp` bindings for Controllers 1–4. |
+| **Mouse speed** | `Normal`, `Slow`, `Fast` | Cursor speed for Controller 1's D-pad and left stick in `Mouse` mode. Shown only while **Controller** is `Mouse`. |
 | **Load Keymap** | | Loads a 1,280-byte 2-layer [`.kmp` keymap](input.md#custom-keymaps-kmp) for keyboard, controller (1–4), and mouse remapping. |
 | **Reset keymap** | | Restores the built-in US keyboard, default `Right Ctrl + /` numpad Shift layer, and default mouse/controller bindings. |
 | **DIP Switch** | | Opens the [DIP Switch page](#dip-switch-page). |

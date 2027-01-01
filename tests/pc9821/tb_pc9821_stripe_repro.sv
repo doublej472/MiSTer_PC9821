@@ -101,10 +101,9 @@ module tb_pc9821_stripe_repro;
 
   reg         fmem_ready = 1, fmem_resp_valid = 0;
   reg  [31:0] fmem_dout = 32'd0;
-  wire [31:0] fmem_addr, fmem_din;
-  wire        fmem_valid, fmem_write;
-  wire [3:0]  fmem_be;
-  wire [7:0]  fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
 
   reg  [31:0] mem3_dout = 32'd0;
   reg         mem3_ready = 0, mem3_resp_valid = 0;
@@ -173,10 +172,9 @@ module tb_pc9821_stripe_repro;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -189,26 +187,29 @@ module tb_pc9821_stripe_repro;
   reg        mode2_16color = 1'b1;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
-  sdram_sync_bridge #(
+  sdram_backend #(
       .SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)
   ) bridge (
-      .clk(clk), .resetn(~reset),
+      .clk(clk), .reset(reset), .warm_reset(1'b0),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
-      .valid0(mem_valid), .ready0(mem_ready), .wr0(mem_write),
-      .addr0(mem_addr[26:0]), .din0(mem_din), .din0_hi(mem_din_hi), .gath0(mem_gath), .gath0_extra(mem_gath_extra),
-      .dout0(mem_dout), .be0(mem_be), .resp_valid0(mem_resp_valid),
-      .burst_cnt0(mem_burstcount[3:0]),
-      .valid1(1'b0), .ready1(), .wr1(1'b0), .addr1(27'd0), .din1(32'd0),
-      .dout1(), .be1(4'd0), .resp_valid1(), .burst_cnt1(4'd0),
-      .valid2(mem3_valid), .ready2(mem3_ready), .wr2(mem3_write),
-      .addr2(mem3_addr[26:0]), .din2(mem3_din),
-      .dout2(mem3_dout), .be2(mem3_be), .resp_valid2(mem3_resp_valid),
-      .burst_cnt2(mem3_burstcount[3:0]),
-      .SDRAM_DQ(DQ), .SDRAM_A(SDRAM_A), .SDRAM_BA(SDRAM_BA), .SDRAM_DQM(SDRAM_DQM),
-      .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS),
-      .SDRAM_CKE(CKE)
+      .mem0_valid(mem_valid), .mem0_ready(mem_ready), .mem0_write(mem_write),
+      .mem0_addr(mem_addr[26:0]), .mem0_din(mem_din), .mem0_din_hi(mem_din_hi), .mem0_gath(mem_gath), .mem0_gath_extra(mem_gath_extra),
+      .mem0_dout(mem_dout), .mem0_be(mem_be), .mem0_resp_valid(mem_resp_valid),
+      .mem0_burst(mem_burstcount[3:0]),
+      .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+      .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+      .mem2_valid(mem3_valid), .mem2_ready(mem3_ready), .mem2_write(mem3_write),
+      .mem2_addr(mem3_addr[26:0]), .mem2_din(mem3_din),
+      .mem2_dout(mem3_dout), .mem2_be(mem3_be), .mem2_resp_valid(mem3_resp_valid),
+      .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+      .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
+      .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_ba(SDRAM_BA), .sdram_dqm(SDRAM_DQM),
+      .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS),
+      .sdram_cke(CKE)
   );
   assign mem_line_resp_valid = 1'b0;
 
@@ -449,19 +450,29 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
+  task automatic read_line_col(input [6:0] col, output [31:0] val);
+    begin
+      @(negedge clk);
+      line_rd_sel  = ~line_sel;
+      line_rd_addr = col;
+      @(posedge clk);
+      #1;
+      val = line_data;
+    end
+  endtask
+
   task automatic check_line(input integer base, input [8*24-1:0] label);
-    integer c2, g2;
+    integer c2;
+    reg [31:0] got_col;
     begin
       tick(base);
-      g2 = 0;
-      while (!(!dut.u_gvram_scan.fetch_active && !dut.u_gvram_scan.fetch_req_d) && (g2 < 8000)) begin
-        @(posedge clk); g2 = g2 + 1;
-      end
+      repeat (86) @(posedge clk);
       for (c2 = 0; c2 < LINE_COLS; c2 = c2 + 1) begin
-        if (dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, c2[6:0]}] !== exp_word[base + c2]) begin
+        read_line_col(c2[6:0], got_col);
+        if (got_col !== exp_word[base + c2]) begin
           if (bad < 6)
             $display("FAIL stripe_repro: %0s scanout col %0d got %08x want %08x",
-                     label, c2, dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, c2[6:0]}], exp_word[base + c2]);
+                     label, c2, got_col, exp_word[base + c2]);
           bad = bad + 1;
         end
       end
@@ -731,24 +742,23 @@ module tb_pc9821_stripe_repro;
       d = {24'd0, 8'h5A};
       cpu_op(plane_base(2'd0) + {17'd0, 15'(lc)}, d, 4'b0001, 1'b1, d);
       exp_word[lc][0*8 +: 8] = 8'h5A;
-      g = 0;
-      while (!(!dut.u_gvram_scan.fetch_active && !dut.u_gvram_scan.fetch_req_d) && (g < 8000)) begin
-        @(posedge clk); g = g + 1;
-      end
-      scan_enable = 1'b0;
+      repeat (86) @(posedge clk);
       want64 = exp_word[lc];
-      if (dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, 7'd64}] !== want64) begin
+      read_line_col(7'd64, d);
+      scan_enable = 1'b0;
+      if (d !== want64) begin
         $display("FAIL stripe_repro: the scanout's fetched line shows column 64 as %08x, but the CPU stored %08x there after the tick (stale fetch)",
-                 dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, 7'd64}], want64);
+                 d, want64);
         bad = bad + 1;
       end
       $display("NOTE stripe_repro: stale-line: fetched col 64 = %08x, CPU-store model = %08x",
-               dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, 7'd64}], want64);
+               d, want64);
       if (bad != 0) fail("the scanout fetched a column behind a pending write-back");
     end
     begin : page_flip
-      integer pf_k, pf_c, pf_pl, pf_g, pf_mid, pf_bad;
+      integer pf_k, pf_c, pf_pl, pf_mid, pf_bad;
       reg [31:0] pf_want [0:1][0:LINE_COLS-1];
+      reg [31:0] pf_got;
       reg [15:0] pf_v;
       for (pf_pl = 0; pf_pl < 2; pf_pl = pf_pl + 1)
         for (p = 0; p < 4; p = p + 1)
@@ -767,20 +777,18 @@ module tb_pc9821_stripe_repro;
         scan_page = pf_k[0];
         tick(PF_BASE);
         repeat (1 + (pf_k % 24)) @(posedge clk);
-        if (dut.u_gvram_scan.fetch_active || dut.u_gvram_scan.fetch_req_d) pf_mid = pf_mid + 1;
+        if (dbg_scan_page_q === pf_k[0]) pf_mid = pf_mid + 1;
         scan_page = !pf_k[0];
-        pf_g = 0;
-        while ((dut.u_gvram_scan.fetch_active || dut.u_gvram_scan.fetch_req_d) && (pf_g < 8000)) begin
-          @(posedge clk); pf_g = pf_g + 1;
-        end
-        for (pf_c = 0; pf_c < LINE_COLS; pf_c = pf_c + 1)
-          if (dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, 7'(pf_c)}] !== pf_want[pf_k[0]][pf_c]) begin
+        repeat (86) @(posedge clk);
+        for (pf_c = 0; pf_c < LINE_COLS; pf_c = pf_c + 1) begin
+          read_line_col(7'(pf_c), pf_got);
+          if (pf_got !== pf_want[pf_k[0]][pf_c]) begin
             if (pf_bad < 6)
               $display("FAIL stripe_repro: page-change fetch %0d (page %0d) col %0d = %08x, want %08x",
-                       pf_k, pf_k[0], pf_c, dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, 7'(pf_c)}],
-                       pf_want[pf_k[0]][pf_c]);
+                       pf_k, pf_k[0], pf_c, pf_got, pf_want[pf_k[0]][pf_c]);
             pf_bad = pf_bad + 1;
           end
+        end
       end
       scan_page   = 1'b0;
       scan_enable = 1'b0;

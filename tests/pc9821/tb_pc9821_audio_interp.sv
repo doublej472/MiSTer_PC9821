@@ -104,7 +104,7 @@ module tb_pc9821_audio_interp;
       .pi_stb(mt32_stb));
 
   wire signed [17:0] cd_y_l, cd_y_r, mt32_y_l, mt32_y_r;
-  pc9821_audio_interp u_interp (
+  pc9821_audio_interp #(.CLK_AUDIO_RATE(24_576_000)) u_interp (
       .clk(clk_audio), .cd_ce(cdda_ce), .cd_tog(div_tog), .cd_cnt(div_cnt),
       .cd_l(cdda_l), .cd_r(cdda_r), .mt_stb(mt32_stb), .mt_l(mt32_l), .mt_r(mt32_r),
       .y_cd_l(cd_y_l), .y_cd_r(cd_y_r), .y_mt_l(mt32_y_l), .y_mt_r(mt32_y_r));

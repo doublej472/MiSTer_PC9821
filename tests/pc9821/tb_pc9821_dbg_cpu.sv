@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_DBG_CPU: The CPU debug instrument (pc9821_dbg_cpu) puts out the record format tools/debug/decode_dbglog.py reads, every record whole: the sampler's per-window counters sum to exactly the events driven (the event in the snapshot cycle included) with its flags, PIC and CS:EIP fields and a sequence number that gaps on a skipped sample, and its INTR-high byte counts a window past 2^19 cycles unsaturated; the memory snoop reports every CPU write and every read-response beat inside its window and none outside it (bursts, overlapping reads, a write and a beat in one cycle), and with the queue overrun, the UART stalled and then draining under the flood, the delivered events plus the 0x32 LOST counts equal the events driven (the losses of a LOST record's own start cycle included); the frozen trace fires on the PC, WRITE and RELOAD (zero-then-nonzero) triggers and on the second-stage window only after the first, honours the ARM_S delay and a POST count above 63, and dumps the last 2^TRACE_AW issues oldest first through several ring wraps followed by the trigger record; and a ring too small for the offered load drops whole records, never a part of one.
+// TB_PC9821_DBG_CPU: The CPU debug instrument (pc9821_dbg_cpu) puts out the record format tools/debug/decode_dbglog.py reads, every record whole: the sampler's per-window counters sum to exactly the events driven (the event in the snapshot cycle included) with its flags, PIC and CS:EIP fields and a sequence number that gaps on a skipped sample, and its INTR-high byte counts a window past 2^19 cycles unsaturated; the memory snoop reports every CPU write and every read-response beat inside its window and none outside it (bursts, overlapping reads, a write and a beat in one cycle), and with the queue overrun, the UART stalled and then draining under the flood, the delivered events plus the 0x32 LOST counts equal the events driven (the losses of a LOST record's own start cycle included); the frozen trace fires on the PC, WRITE and RELOAD (zero-then-nonzero) triggers and on the second-stage window only after the first, honours the ARM_S delay and a POST count above 63, and dumps the last 2^TRACE_AW issues oldest first through several ring wraps followed by the trigger record; a ring too small for the offered load drops whole records, never a part of one; and asserting synchronous reset clears all in-flight timebase, snoop, sampler, trace (single- and double-bank), and serializer state so post-reset output matches a fresh instance byte-for-byte.
 
 `default_nettype none
 
@@ -22,21 +22,26 @@ module tb_pc9821_dbg_cpu;
   reg ata_block_read = 1'b0, ud_gate = 1'b0;
   reg issue = 1'b0;
   reg [31:0] issue_eip = 32'h0;
+  reg lio_stb = 1'b0, lio_wr = 1'b0;
+  reg [15:0] lio_addr = 16'h0;
+  reg [7:0] lio_data = 8'h0;
   reg m_valid = 1'b0, m_ready = 1'b0, m_write = 1'b0, m_line = 1'b0, m_resp_valid = 1'b0;
   reg [31:0] m_addr = 32'h0, m_wdata = 32'h0, m_rdata = 32'h0;
   reg [3:0] m_be = 4'h0;
   reg [7:0] m_burst = 8'h0;
+  reg rst_dirty = 1'b0;
+  reg rst_fresh = 1'b1;
 
-  localparam integer NI = 6;
+  localparam integer NI = 11;
   wire [NI-1:0] lw;
   wire [7:0]    lb [0:NI-1];
-  reg  [NI-1:0] en = 6'b110111;
+  reg  [NI-1:0] en = 11'b1_1111_110111;
   wire [NI-1:0] acc = lw & en;
 
   pc9821_dbg_cpu #(.SYS_CLOCK_HZ(100_000), .RING_AW(11), .SAMPLER_EN(1), .SAMPLE_MS(5), .SNOOP_EN(1),
       .SNOOP_LO(32'h0002_FA00), .SNOOP_HI(32'h0002_FC00), .TRIG_KIND(3), .TRIG_ADDR(32'h0002_FB20),
       .TRIG2_LO(32'h0003_D900), .TRIG2_HI(32'h0003_DA00), .ARM_S(0), .POST(32), .TRACE_AW(4)) /* time-scaled instance */
-    ua (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+    ua (.clk(clk), .reset(1'b0), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
         .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
@@ -46,7 +51,7 @@ module tb_pc9821_dbg_cpu;
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[0]), .log_we(lw[0]), .log_accept(acc[0]));
   pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
       .TRIG_CS(16'h1234), .TRIG_ADDR(32'h0000_5678), .ARM_S(0), .POST(100), .TRACE_AW(3)) /* time-scaled instance */
-    ub (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+    ub (.clk(clk), .reset(1'b0), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
         .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
@@ -56,7 +61,7 @@ module tb_pc9821_dbg_cpu;
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[1]), .log_we(lw[1]), .log_accept(acc[1]));
   pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(2),
       .TRIG_ADDR(32'h0000_1002), .ARM_S(1), .POST(0), .TRACE_AW(3)) /* time-scaled instance */
-    uc (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+    uc (.clk(clk), .reset(1'b0), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
         .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
@@ -66,7 +71,7 @@ module tb_pc9821_dbg_cpu;
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[2]), .log_we(lw[2]), .log_accept(acc[2]));
   pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(7), .SAMPLER_EN(1), .SAMPLE_MS(1), .SNOOP_EN(1),
       .SNOOP_LO(32'h0000_8000), .SNOOP_HI(32'h0000_9000), .TRIG_KIND(0)) /* time-scaled instance */
-    ud (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+    ud (.clk(clk), .reset(1'b0), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
         .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
@@ -75,7 +80,7 @@ module tb_pc9821_dbg_cpu;
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[3]), .log_we(lw[3]), .log_accept(acc[3]));
   pc9821_dbg_cpu #(.SYS_CLOCK_HZ(100_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0)) /* time-scaled instance */
-    ue (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+    ue (.clk(clk), .reset(1'b0), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
         .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
@@ -84,7 +89,7 @@ module tb_pc9821_dbg_cpu;
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[4]), .log_we(lw[4]), .log_accept(acc[4]));
   pc9821_dbg_cpu #(.SYS_CLOCK_HZ(6_000_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0)) /* time-scaled instance */
-    uf (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+    uf (.clk(clk), .reset(1'b0), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
         .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
@@ -92,6 +97,96 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[5]), .log_we(lw[5]), .log_accept(acc[5]));
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(10), .SAMPLER_EN(1), .SAMPLE_MS(2), .SNOOP_EN(1),
+      .SNOOP_LO(32'h0002_FA00), .SNOOP_HI(32'h0002_FC00), .TRIG_KIND(1), .TRIG_CS(16'h1234),
+      .TRIG_ADDR(32'h0000_5678), .ARM_S(0), .POST(4), .TRACE_AW(3)) /* time-scaled instance */
+    ug_dirty (.clk(clk), .reset(rst_dirty), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+        .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
+        .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
+        .issue(issue), .issue_eip(issue_eip),
+        .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
+        .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
+        .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[6]), .log_we(lw[6]), .log_accept(acc[6]));
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(10), .SAMPLER_EN(1), .SAMPLE_MS(2), .SNOOP_EN(1),
+      .SNOOP_LO(32'h0002_FA00), .SNOOP_HI(32'h0002_FC00), .TRIG_KIND(1), .TRIG_CS(16'h1234),
+      .TRIG_ADDR(32'h0000_5678), .ARM_S(0), .POST(4), .TRACE_AW(3)) /* time-scaled instance */
+    ug_fresh (.clk(clk), .reset(rst_fresh), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+        .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
+        .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
+        .issue(issue), .issue_eip(issue_eip),
+        .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
+        .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
+        .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[7]), .log_we(lw[7]), .log_accept(acc[7]));
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(10), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
+      .TRIG_ADDR(32'h0100_9200), .ARM_S(0), .POST(2), .TRACE_AW(3), .LAST_MS(10)) /* time-scaled instance */
+    uh_dirty (.clk(clk), .reset(rst_dirty), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+        .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
+        .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
+        .issue(issue), .issue_eip(issue_eip),
+        .lio_stb(lio_stb), .lio_wr(lio_wr), .lio_addr(lio_addr), .lio_data(lio_data), .m_valid(1'b0), .m_ready(1'b0), .m_write(1'b0),
+        .m_addr(32'h0), .m_be(4'h0), .m_burst(8'h0), .m_line(1'b0), .m_wdata(32'h0),
+        .m_resp_valid(1'b0), .m_rdata(32'h0), .log_byte(lb[8]), .log_we(lw[8]), .log_accept(acc[8]));
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(10), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
+      .TRIG_ADDR(32'h0100_9200), .ARM_S(0), .POST(2), .TRACE_AW(3), .LAST_MS(10)) /* time-scaled instance */
+    uh_fresh (.clk(clk), .reset(rst_fresh), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
+        .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
+        .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
+        .issue(issue), .issue_eip(issue_eip),
+        .lio_stb(lio_stb), .lio_wr(lio_wr), .lio_addr(lio_addr), .lio_data(lio_data), .m_valid(1'b0), .m_ready(1'b0), .m_write(1'b0),
+        .m_addr(32'h0), .m_be(4'h0), .m_burst(8'h0), .m_line(1'b0), .m_wdata(32'h0),
+        .m_resp_valid(1'b0), .m_rdata(32'h0), .log_byte(lb[9]), .log_we(lw[9]), .log_accept(acc[9]));
+
+  // Dedicated LAST_MS != 0 with POST == 0 instance (must dump 0 post-trigger 0x43 entries).
+  reg        l0_rst = 1'b1;
+  reg        l0_issue = 1'b0;
+  reg [15:0] l0_cs = 16'h0, l0_sp = 16'h0, l0_flags = 16'h0;
+  reg [31:0] l0_eip = 32'h0;
+  reg        l0_lio_stb = 1'b0, l0_lio_wr = 1'b0;
+  reg [15:0] l0_lio_addr = 16'h0;
+  reg [7:0]  l0_lio_data = 8'h0;
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(10), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
+      .TRIG_ADDR(32'h0100_9200), .ARM_S(0), .POST(0), .TRACE_AW(3), .LAST_MS(5)) /* time-scaled instance */
+    ui_last0 (.clk(clk), .reset(l0_rst), .cpu_cs(l0_cs), .cpu_eip(32'h0), .cpu_pe(1'b0), .cpu_vm(1'b0), .cpu_if(1'b0),
+        .cpu_intr(1'b0), .cpu_sp(l0_sp), .cpu_flags(l0_flags), .inta_ready(1'b0), .inta_vec(8'h00),
+        .vsync_irq(1'b0), .io_wr(1'b0), .io_rd(1'b0), .io_addr(16'h0), .imr(8'h0), .irr(8'h0), .isr(8'h0),
+        .s_imr(8'h0), .s_isr(8'h0), .ata_block_read(1'b0), .ud_gate(1'b0),
+        .issue(l0_issue), .issue_eip(l0_eip),
+        .lio_stb(l0_lio_stb), .lio_wr(l0_lio_wr), .lio_addr(l0_lio_addr), .lio_data(l0_lio_data),
+        .m_valid(1'b0), .m_ready(1'b0), .m_write(1'b0),
+        .m_addr(32'h0), .m_be(4'h0), .m_burst(8'h0), .m_line(1'b0), .m_wdata(32'h0),
+        .m_resp_valid(1'b0), .m_rdata(32'h0), .log_byte(lb[10]), .log_we(lw[10]), .log_accept(acc[10]));
+
+  // Direct black-box snoop unit for consecutive ev_pop, coincident full-queue accept+response,
+  // >8 outstanding bursty read overflow beat accounting, and post-drain resync.
+  reg         sn_rst = 1'b1;
+  reg  [31:0] sn_cyc = 32'd0;
+  reg         sn_m_valid = 1'b0, sn_m_ready = 1'b0, sn_m_write = 1'b0, sn_m_line = 1'b0;
+  reg  [31:0] sn_m_addr = 32'd0, sn_m_wdata = 32'd0, sn_m_rdata = 32'd0;
+  reg  [3:0]  sn_m_be = 4'h0;
+  reg  [7:0]  sn_m_burst = 8'd0;
+  reg         sn_m_resp_valid = 1'b0;
+  reg         sn_ev_pop = 1'b0;
+  reg         sn_lost_clr = 1'b0;
+  wire        sn_ev_empty;
+  wire [100:0] sn_ev_q;
+  wire [15:0] sn_ev_lost;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [15:0] sn_ev_lost_nxt;
+  wire [31:0] sn_lost_cyc;
+  /* verilator lint_on UNUSEDSIGNAL */
+  pc9821_dbg_cpu_snoop #(.SNOOP_EN(1), .SNOOP_LO(32'h0002_FA00), .SNOOP_HI(32'h0002_FC00)) u_snoop_dir (
+      .clk(clk), .reset(sn_rst), .cyc(sn_cyc),
+      .m_valid(sn_m_valid), .m_ready(sn_m_ready), .m_write(sn_m_write),
+      .m_addr(sn_m_addr), .m_be(sn_m_be), .m_burst(sn_m_burst), .m_line(sn_m_line),
+      .m_wdata(sn_m_wdata), .m_resp_valid(sn_m_resp_valid), .m_rdata(sn_m_rdata),
+      .ev_pop(sn_ev_pop), .ev_empty(sn_ev_empty), .ev_q(sn_ev_q),
+      .lost_clr(sn_lost_clr), .ev_lost(sn_ev_lost), .ev_lost_nxt(sn_ev_lost_nxt),
+      .lost_cyc(sn_lost_cyc)
+  );
 
   // ==== STIMULUS ====
   reg [31:0] lfsr = 32'hD00DF00D;
@@ -157,7 +252,14 @@ module tb_pc9821_dbg_cpu;
   task automatic idle_bus();
     begin
       m_valid = 1'b0; m_ready = 1'b0; m_write = 1'b0; m_resp_valid = 1'b0; issue = 1'b0;
+      lio_stb = 1'b0;
       inta_ready = 1'b0; vsync_irq = 1'b0; io_wr = 1'b0; io_rd = 1'b0; ata_block_read = 1'b0; ud_gate = 1'b0;
+    end
+  endtask
+  task automatic do_lio(input wr, input [15:0] a, input [7:0] d);
+    begin
+      @(negedge clk); idle_bus();
+      lio_stb = 1'b1; lio_wr = wr; lio_addr = a; lio_data = d;
     end
   endtask
   task automatic tick(input integer n);
@@ -452,6 +554,299 @@ module tb_pc9821_dbg_cpu;
         dump_fd = $fopen($sformatf("%0s.%0d", dump_name, k), "wb");
         for (i = 0; i < ncap[k]; i = i + 1) $fwrite(dump_fd, "%c", cap[k][i]);
         $fclose(dump_fd);
+      end
+    end
+
+    // Synchronous reset equivalence: dirty ug_dirty (snoop+sampler+trace+ser) and uh_dirty (LAST_MS IO trace)
+    // mid-operation, assert reset, drain pre-reset ring bytes, release alongside fresh instances, and require
+    // byte-for-byte identical output.
+    en[6] = 1'b0;
+    read_req(32'h0002_FA10, 8'd4, 1'b1);
+    read_beat(1, 32'h0002_FA20, 32'hDEAD_0001);
+    for (k = 0; k < 8; k = k + 1) bus_write(32'h0002_FA00 + 4 * k, 4'hF, 32'h1111_0000 + k);
+    do_lio(1'b1, 16'h0092, 8'hAA);
+    do_issue(16'h0300, 32'h0000_0100);
+    do_issue(16'h0300, 32'h0000_0101);
+    do_lio(1'b1, 16'h0092, 8'hBB);
+    do_issue(16'h0300, 32'h0000_0102);
+    en[6] = 1'b1;
+    tick(3);
+    @(negedge clk); idle_bus();
+    rst_dirty = 1'b1;
+    en[9:6] = 4'b1111;
+    tick(2500);
+    for (k = 0; k < 20; k = k + 1) begin
+      @(negedge clk); idle_bus();
+      if (lw[9:6] != 4'b0000) fail($sformatf("reset: log_we stayed asserted while held in reset (%b)", lw[9:6]));
+    end
+    ncap[6] = 0; ncap[7] = 0; ncap[8] = 0; ncap[9] = 0;
+    rq_w = 0; rq_r = 0; rq_beat = 0;
+    @(negedge clk); idle_bus();
+    rst_dirty = 1'b0; rst_fresh = 1'b0;
+    cpu_pe = 1'b1; cpu_vm = 1'b0; cpu_if = 1'b1; cpu_intr = 1'b1; cpu_cs = 16'h0400; cpu_eip = 32'h0000_2222;
+    for (k = 0; k < 60; k = k + 1) begin
+      @(negedge clk); idle_bus();
+      if (k == 5)  begin inta_ready = 1'b1; inta_vec = 8'h08; end
+      if (k == 12) begin vsync_irq = 1'b1; end
+      if (k == 23) begin io_wr = 1'b1; io_addr = 16'h0064; end
+      if (k == 31) begin io_rd = 1'b1; io_addr = 16'h00A0; end
+      if (k == 38) begin ata_block_read = 1'b1; end
+      if (k == 44) begin ud_gate = 1'b1; end
+    end
+    cpu_intr = 1'b0;
+    bus_write(32'h0002_FA00, 4'hF, 32'hA000_0001);
+    bus_write(32'h0002_FA04, 4'h3, 32'hA000_0002);
+    read_req(32'h0002_FA40, 8'd2, 1'b0);
+    tick(2);
+    read_beat(1, 32'h0002_FA08, 32'hA000_0003);
+    read_beat(0, 0, 0);
+    iss_n = 0;
+    for (k = 0; k < 10; k = k + 1) do_issue(16'h1234, 32'h0000_4000 + k);
+    do_issue(16'h1234, 32'h0000_5678);
+    for (k = 0; k < 6; k = k + 1) do_issue(16'h1234, 32'h0000_6000 + k);
+    do_lio(1'b1, 16'h0092, 8'h55);
+    for (k = 0; k < 3; k = k + 1) do_issue(16'h0500, 32'h0000_7000 + k);
+    tick(2500);
+    parse(6); parse(7); parse(8); parse(9);
+    begin : rst_chk
+      integer m, first_smp;
+      if (ncap[6] == 0) fail("reset (ug): post-reset capture is empty");
+      if (ncap[6] != ncap[7])
+        fail($sformatf("reset (ug): dirty captured %0d bytes vs fresh %0d bytes", ncap[6], ncap[7]));
+      for (m = 0; m < ncap[6] && m < ncap[7]; m = m + 1) begin
+        if (cap[6][m] !== cap[7][m])
+          fail($sformatf("reset (ug): byte %0d mismatch dirty=%02x fresh=%02x", m, cap[6][m], cap[7][m]));
+      end
+      if (count_type(6, 8'h20) + count_type(6, 8'h21) < 2)
+        fail("reset (ug): expected at least 2 post-reset sampler records");
+      first_smp = -1;
+      for (m = 0; m < nrec[6] && first_smp < 0; m = m + 1)
+        if (cap[6][rec_off[6][m]+1] == 8'h20 || cap[6][rec_off[6][m]+1] == 8'h21) first_smp = rec_off[6][m];
+      if (first_smp >= 0 && cap[6][first_smp+32] != 8'h00)
+        fail($sformatf("reset (ug): first post-reset sample s_seq=%02x, expected 00", cap[6][first_smp+32]));
+      if (count_type(6, 8'h30) < 3 || count_type(6, 8'h31) < 2)
+        fail("reset (ug): expected post-reset snoop write and read records");
+      if (count_type(6, 8'h43) != 8 || count_type(6, 8'h44) != 1)
+        fail($sformatf("reset (ug): expected 8 trace + 1 trigger record, got %0d + %0d",
+                       count_type(6, 8'h43), count_type(6, 8'h44)));
+      if (ncap[8] == 0) fail("reset (uh): post-reset LAST_MS capture is empty");
+      if (ncap[8] != ncap[9])
+        fail($sformatf("reset (uh): dirty captured %0d bytes vs fresh %0d bytes", ncap[8], ncap[9]));
+      for (m = 0; m < ncap[8] && m < ncap[9]; m = m + 1) begin
+        if (cap[8][m] !== cap[9][m])
+          fail($sformatf("reset (uh): byte %0d mismatch dirty=%02x fresh=%02x", m, cap[8][m], cap[9][m]));
+      end
+      if (count_type(8, 8'h43) == 0 || count_type(8, 8'h44) != 1)
+        fail($sformatf("reset (uh): expected LAST_MS trace + 1 trigger record, got %0d + %0d",
+                       count_type(8, 8'h43), count_type(8, 8'h44)));
+    end
+    en[9:6] = 4'b0000;
+
+    // Direct snoop contract checks:
+    // (1) Consecutive ev_pop cycles must advance cleanly without duplicating the FIFO head.
+    // (2) Full read queue (8 entries) with coincident accept+response must merge (R4) with 0 loss.
+    // (3) >8 outstanding bursty reads must add full beat count to ev_lost, suppress phantom snoop
+    //     events on returning dropped beats, and resynchronize cleanly once dropped beats drain.
+    begin : snoop_dir_chk
+      integer si, scnt;
+      reg [31:0] got_addr, got_data;
+      @(negedge clk);
+      sn_rst = 1'b1; sn_cyc = 32'd1;
+      sn_m_valid = 1'b0; sn_m_ready = 1'b0; sn_m_write = 1'b0;
+      sn_m_resp_valid = 1'b0; sn_ev_pop = 1'b0; sn_lost_clr = 1'b0;
+      repeat (3) @(posedge clk);
+      @(negedge clk); sn_rst = 1'b0;
+
+      // (1) Push 4 distinct writes, wait 1 cycle, then pop on 4 consecutive cycles.
+      for (si = 0; si < 4; si = si + 1) begin
+        @(negedge clk);
+        sn_cyc = 32'd10 + si;
+        sn_m_valid = 1'b1; sn_m_ready = 1'b1; sn_m_write = 1'b1;
+        sn_m_addr = 32'h0002_FA00 + (si * 4);
+        sn_m_be = 4'hF; sn_m_wdata = 32'hC000_0000 + si;
+        @(posedge clk);
+      end
+      @(negedge clk);
+      sn_m_valid = 1'b0; sn_m_ready = 1'b0; sn_m_write = 1'b0;
+      @(posedge clk);
+      for (si = 0; si < 4; si = si + 1) begin
+        @(negedge clk);
+        if (sn_ev_empty) fail($sformatf("snoop_dir pop %0d: FIFO unexpectedly empty", si));
+        got_addr = sn_ev_q[67:36];
+        got_data = sn_ev_q[31:0];
+        if (got_addr !== (32'h0002_FA00 + (si * 4)) || got_data !== (32'hC000_0000 + si))
+          fail($sformatf("snoop_dir consecutive ev_pop[%0d]: got addr=%08x data=%08x, want %08x/%08x",
+                         si, got_addr, got_data, 32'h0002_FA00 + (si * 4), 32'hC000_0000 + si));
+        sn_ev_pop = 1'b1;
+        @(posedge clk);
+      end
+      @(negedge clk); sn_ev_pop = 1'b0;
+      @(posedge clk); #1;
+      if (!sn_ev_empty) fail("snoop_dir: FIFO not empty after 4 consecutive pops");
+
+      // (2) Full read queue (8 entries) + coincident 9th read accept & 1st response beat.
+      for (si = 0; si < 8; si = si + 1) begin
+        @(negedge clk);
+        sn_cyc = 32'd100 + si;
+        sn_m_valid = 1'b1; sn_m_ready = 1'b1; sn_m_write = 1'b0;
+        sn_m_addr = 32'h0002_FA10 + (si * 4);
+        sn_m_burst = 8'd1; sn_m_line = 1'b0;
+        sn_m_resp_valid = 1'b0;
+        @(posedge clk);
+      end
+      // Cycle 9: coincident accept (read #8) and response (beat of read #0).
+      @(negedge clk);
+      sn_cyc = 32'd108;
+      sn_m_valid = 1'b1; sn_m_ready = 1'b1; sn_m_write = 1'b0;
+      sn_m_addr = 32'h0002_FA30; sn_m_burst = 8'd1; sn_m_line = 1'b0;
+      sn_m_resp_valid = 1'b1; sn_m_rdata = 32'hD000_0000;
+      @(posedge clk);
+      // Drain remaining 8 responses (reads #1..#8).
+      for (si = 1; si < 9; si = si + 1) begin
+        @(negedge clk);
+        sn_cyc = 32'd108 + si;
+        sn_m_valid = 1'b0; sn_m_ready = 1'b0;
+        sn_m_resp_valid = 1'b1; sn_m_rdata = 32'hD000_0000 + si;
+        @(posedge clk);
+      end
+      @(negedge clk); sn_m_resp_valid = 1'b0;
+      @(posedge clk); #1;
+      if (sn_ev_lost !== 16'd0)
+        fail($sformatf("snoop_dir full-rq coincident accept+resp lost=%0d, expected 0", sn_ev_lost));
+      scnt = 0;
+      while (!sn_ev_empty && scnt < 20) begin
+        @(negedge clk);
+        got_addr = sn_ev_q[67:36];
+        got_data = sn_ev_q[31:0];
+        if (got_addr !== (32'h0002_FA10 + (scnt * 4)) || got_data !== (32'hD000_0000 + scnt))
+          fail($sformatf("snoop_dir full-rq event[%0d]: got addr=%08x data=%08x, want %08x/%08x",
+                         scnt, got_addr, got_data, 32'h0002_FA10 + (scnt * 4), 32'hD000_0000 + scnt));
+        sn_ev_pop = 1'b1;
+        @(posedge clk);
+        #1;
+        scnt = scnt + 1;
+      end
+      @(negedge clk); sn_ev_pop = 1'b0;
+      if (scnt != 9)
+        fail($sformatf("snoop_dir full-rq coincident accept+resp delivered %0d events, expected 9", scnt));
+
+      // (3) True overflow: 8 queued 2-beat reads (16 beats) + 9th 4-beat read (4 dropped beats).
+      for (si = 0; si < 8; si = si + 1) begin
+        @(negedge clk);
+        sn_cyc = 32'd200 + si;
+        sn_m_valid = 1'b1; sn_m_ready = 1'b1; sn_m_write = 1'b0;
+        sn_m_addr = 32'h0002_FA40 + (si * 8);
+        sn_m_burst = 8'd2; sn_m_line = 1'b0;
+        sn_m_resp_valid = 1'b0;
+        @(posedge clk);
+      end
+      // 9th read overflows read queue with m_burst=4 -> must lose 4 beats, not 1.
+      @(negedge clk);
+      sn_cyc = 32'd208;
+      sn_m_valid = 1'b1; sn_m_ready = 1'b1; sn_m_write = 1'b0;
+      sn_m_addr = 32'h0002_FB00; sn_m_burst = 8'd4; sn_m_line = 1'b1;
+      sn_m_resp_valid = 1'b0;
+      @(posedge clk);
+      @(negedge clk);
+      sn_m_valid = 1'b0; sn_m_ready = 1'b0;
+      // Return all 16 queued beats + 4 dropped beats = 20 beats.
+      for (si = 0; si < 20; si = si + 1) begin
+        @(negedge clk);
+        sn_cyc = 32'd210 + si;
+        sn_m_resp_valid = 1'b1;
+        sn_m_rdata = 32'hE000_0000 + si;
+        @(posedge clk);
+      end
+      @(negedge clk); sn_m_resp_valid = 1'b0;
+      @(posedge clk); #1;
+      if (sn_ev_lost !== 16'd4)
+        fail($sformatf("snoop_dir overflow burst=4 ev_lost=%0d, expected 4", sn_ev_lost));
+      scnt = 0;
+      while (!sn_ev_empty && scnt < 30) begin
+        @(negedge clk);
+        got_addr = sn_ev_q[67:36];
+        got_data = sn_ev_q[31:0];
+        if (scnt < 16) begin
+          if (got_addr !== (32'h0002_FA40 + (scnt * 4)) || got_data !== (32'hE000_0000 + scnt))
+            fail($sformatf("snoop_dir overflow event[%0d]: got %08x/%08x, want %08x/%08x",
+                           scnt, got_addr, got_data, 32'h0002_FA40 + (scnt * 4), 32'hE000_0000 + scnt));
+        end
+        sn_ev_pop = 1'b1;
+        @(posedge clk);
+        #1;
+        scnt = scnt + 1;
+      end
+      @(negedge clk); sn_ev_pop = 1'b0;
+      if (scnt != 16)
+        fail($sformatf("snoop_dir overflow delivered %0d events (phantom beats from dropped read!), expected 16", scnt));
+
+      // Post-drain resync: a fresh read after all dropped beats drained works cleanly.
+      @(negedge clk);
+      sn_lost_clr = 1'b1;
+      @(posedge clk);
+      @(negedge clk);
+      sn_lost_clr = 1'b0;
+      sn_cyc = 32'd300;
+      sn_m_valid = 1'b1; sn_m_ready = 1'b1; sn_m_write = 1'b0;
+      sn_m_addr = 32'h0002_FB80; sn_m_burst = 8'd1; sn_m_line = 1'b0;
+      @(posedge clk);
+      @(negedge clk);
+      sn_m_valid = 1'b0; sn_m_ready = 1'b0;
+      sn_m_resp_valid = 1'b1; sn_m_rdata = 32'h1234_ABCD;
+      @(posedge clk);
+      @(negedge clk); sn_m_resp_valid = 1'b0;
+      @(posedge clk);
+      @(negedge clk);
+      if (sn_ev_empty) fail("snoop_dir post-drain read produced no event");
+      else if (sn_ev_q[67:36] !== 32'h0002_FB80 || sn_ev_q[31:0] !== 32'h1234_ABCD)
+        fail($sformatf("snoop_dir post-drain read got %08x/%08x, want 0002FB80/1234ABCD",
+                       sn_ev_q[67:36], sn_ev_q[31:0]));
+      sn_ev_pop = 1'b1;
+      @(posedge clk);
+      @(negedge clk); sn_ev_pop = 1'b0;
+    end
+
+    // LAST_MS != 0 with POST == 0: must capture 0 post-trigger issues (only the 3 pre-trigger issues).
+    begin : last0_chk
+      integer li, n43, n44, o0;
+      reg [31:0] eip0;
+      @(negedge clk);
+      l0_rst = 1'b1; l0_issue = 1'b0; l0_lio_stb = 1'b0;
+      repeat (3) @(posedge clk);
+      @(negedge clk); l0_rst = 1'b0; ncap[10] = 0;
+      for (li = 0; li < 3; li = li + 1) begin
+        @(negedge clk);
+        l0_issue = 1'b1; l0_cs = 16'h0600; l0_eip = 32'h0000_0100 + li;
+        l0_sp = 16'h1000 + li[15:0]; l0_flags = 16'h0202;
+        l0_lio_stb = 1'b0;
+        @(posedge clk);
+      end
+      // Trigger on IO OUT to 0x0092 (no coincident issue), followed immediately on next cycle by post-trigger issues.
+      @(negedge clk);
+      l0_issue = 1'b0;
+      l0_lio_stb = 1'b1; l0_lio_wr = 1'b1; l0_lio_addr = 16'h0092; l0_lio_data = 8'h77;
+      @(posedge clk);
+      for (li = 0; li < 4; li = li + 1) begin
+        @(negedge clk);
+        l0_lio_stb = 1'b0;
+        l0_issue = 1'b1; l0_cs = 16'h0600; l0_eip = 32'h0000_0200 + li;
+        l0_sp = 16'h2000 + li[15:0]; l0_flags = 16'h0202;
+        @(posedge clk);
+      end
+      @(negedge clk); l0_issue = 1'b0; l0_lio_stb = 1'b0;
+      tick(600);
+      parse(10);
+      n43 = count_type(10, 8'h43);
+      n44 = count_type(10, 8'h44);
+      if (n43 != 3 || n44 != 1)
+        fail($sformatf("LAST_MS/POST=0 dumped %0d trace + %0d trigger records, expected 3 + 1", n43, n44));
+      for (li = 0; li < nrec[10]; li = li + 1) begin
+        o0 = rec_off[10][li];
+        if (cap[10][o0+1] == 8'h43) begin
+          eip0 = f32(10, o0+6);
+          if (eip0 >= 32'h0000_0200)
+            fail($sformatf("LAST_MS/POST=0 captured post-trigger issue EIP=%08x", eip0));
+        end
       end
     end
 

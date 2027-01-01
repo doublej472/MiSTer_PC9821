@@ -49,6 +49,7 @@ module tb_pc9821_gdc_sync_raster;
   wire  [3:0] pal_wr_idx, pal_wr_data;
   wire  [1:0] pal_wr_chan;
   wire        hs_out, vs_out, de_out;
+  wire  [9:0] o_hdot, o_vline;
   reg         vsync_irq_arm = 1'b0;
   reg         vsync_irq_seen = 1'b0;
   always @(posedge clk_sys) if (vsync_irq) vsync_irq_seen <= 1'b1;
@@ -59,7 +60,7 @@ module tb_pc9821_gdc_sync_raster;
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n), .pixel_ce(1'b1),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
       .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
@@ -85,7 +86,8 @@ module tb_pc9821_gdc_sync_raster;
       .gfx_mode16(gfx_mode16), .gfx_dig(gfx_dig),
       .pal_wr_en(pal_wr_en), .pal_wr_idx(pal_wr_idx),
       .pal_wr_chan(pal_wr_chan), .pal_wr_data(pal_wr_data),
-      .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
+      .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out),
+      .o_hdot(o_hdot), .o_vline(o_vline)
   );
 
   // ==== NP2kai's gdc_updateclock(), transcribed (io/gdc.c:370-444) ====
@@ -155,8 +157,8 @@ module tb_pc9821_gdc_sync_raster;
   integer k;
 
   // ==== DUT-side measurement ====
-  wire in_hs = dut.u_crtc.in_hsync;
-  wire in_vs = dut.u_crtc.in_vsync;
+  wire in_hs = ~hs_out;
+  wire in_vs = vsync_active;
 
   reg hs_q, vs_q, in_hs_d, in_vs_d, line_had_de, meas;
   reg [9:0] rise_vline, hs_start_dot;
@@ -228,8 +230,8 @@ module tb_pc9821_gdc_sync_raster;
     end
     hs_q <= in_hs;
     vs_q <= in_vs;
-    if (in_vs && !in_vs_d) rise_vline <= dut.u_crtc.vline;
-    if (in_hs && !in_hs_d) hs_start_dot <= dut.u_crtc.hdot;
+    if (in_vs && !in_vs_d) rise_vline <= o_vline;
+    if (in_hs && !in_hs_d) hs_start_dot <= o_hdot;
     in_vs_d <= in_vs;
     in_hs_d <= in_hs;
   end
@@ -274,7 +276,7 @@ module tb_pc9821_gdc_sync_raster;
   task automatic wait_frame;
     begin
       wait (in_vs);
-      wait (dut.u_crtc.vline == 10'd0 && dut.u_crtc.hdot == 10'd0);
+      wait (o_vline == 10'd0 && o_hdot == 10'd0);
       @(negedge clk_sys);
     end
   endtask

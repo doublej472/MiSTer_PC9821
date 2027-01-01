@@ -62,11 +62,20 @@ module tb_pc9821_gdc_text_regs;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
 
   // ==== DUT ====
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   pc9821_gdc_text_dut dut (.*);
 
@@ -198,7 +207,7 @@ module tb_pc9821_gdc_text_regs;
       f = 0;
       while (f < 2) begin
         @(negedge clk_sys);
-        if (dut.u_crtc.frame_end) f = f + 1;
+        if (o_frame_end) f = f + 1;
       end
     end
   endtask
@@ -206,51 +215,13 @@ module tb_pc9821_gdc_text_regs;
   task automatic sample_cell(input [4:0] row, input [5:0] col, input [3:0] frast,
                              output [7:0] m);
     integer k;
-    reg [8:0] tline;
+    reg [9:0] tline;
     begin
-      tline = row * 16 + frast;
-      while (dut.u_crtc.vline != tline) @(negedge clk_sys);
+      tline = {1'b0, row, frast};
+      while (o_vline != tline) @(negedge clk_sys);
       m = 8'h00;
       for (k = 0; k < 8; k = k + 1) begin
-        while (dut.u_crtc.hdot != (col * 8 + k)) @(negedge clk_sys);
-        if (text_opaque) m[7-k] = 1'b1;
-      end
-    end
-  endtask
-
-  task automatic sample_cell_fc(input [4:0] row, input [5:0] col, input [3:0] frast,
-                                input [5:0] fcnt, output [7:0] m);
-    integer k;
-    reg [8:0] tline;
-    begin
-      tline = row * 16 + frast;
-      while (dut.u_crtc.vline == tline) @(negedge clk_sys);
-      while (dut.u_crtc.vline != tline) @(negedge clk_sys);
-      dut.u_crtc.frame_cnt = fcnt;
-      #1;
-      m = 8'h00;
-      for (k = 0; k < 8; k = k + 1) begin
-        while (dut.u_crtc.hdot != (col * 8 + k)) @(negedge clk_sys);
-        if (text_opaque) m[7-k] = 1'b1;
-      end
-    end
-  endtask
-
-  // The cursor toggles on cur_phase, which advances once per CSRFORM[1]-selected `timing` frames
-  // (NP2kai pccore.c:1499); forcing it samples both phases without waiting the real rate.
-  task automatic sample_cell_cp(input [4:0] row, input [5:0] col, input [3:0] frast,
-                                input cphase, output [7:0] m);
-    integer k;
-    reg [8:0] tline;
-    begin
-      tline = row * 16 + frast;
-      while (dut.u_crtc.vline == tline) @(negedge clk_sys);
-      while (dut.u_crtc.vline != tline) @(negedge clk_sys);
-      dut.u_crtc.cur_phase = cphase;
-      #1;
-      m = 8'h00;
-      for (k = 0; k < 8; k = k + 1) begin
-        while (dut.u_crtc.hdot != (col * 8 + k)) @(negedge clk_sys);
+        while (o_hdot != (col * 8 + k)) @(negedge clk_sys);
         if (text_opaque) m[7-k] = 1'b1;
       end
     end
@@ -259,11 +230,11 @@ module tb_pc9821_gdc_text_regs;
   task automatic sample_cell_frame(input [5:0] col, output [7:0] m);
     integer k;
     begin
-      while (dut.u_crtc.vline == 9'd15) @(negedge clk_sys);
-      while (dut.u_crtc.vline != 9'd15) @(negedge clk_sys);
+      while (o_vline == 10'd15) @(negedge clk_sys);
+      while (o_vline != 10'd15) @(negedge clk_sys);
       m = 8'h00;
       for (k = 0; k < 8; k = k + 1) begin
-        while (dut.u_crtc.hdot != (col * 8 + k)) @(negedge clk_sys);
+        while (o_hdot != (col * 8 + k)) @(negedge clk_sys);
         if (text_opaque) m[7-k] = 1'b1;
       end
     end
@@ -279,7 +250,6 @@ module tb_pc9821_gdc_text_regs;
       toggle = 0; cycle = 0; seen = 0; t1 = 0; t2 = 0; t3 = 0;
       sample_cell_frame(col, prev);
       m0 = prev;
-      dut.u_crtc.cur_div = 7'd63;
       n = 0;
       while ((seen < want) && (n < limit)) begin
         sample_cell_frame(col, m);
@@ -333,6 +303,22 @@ module tb_pc9821_gdc_text_regs;
     read_io(8'h68, value); check("mode1_ff6_off_reads_18", {8'h00, value}, 16'h0018);
     write_io(8'h68, 8'h0F);
     read_io(8'h68, value); check("mode1_disp_on_reads_bit7_clear", {8'h00, value}, 16'h0018);
+    // Real Xe10 captures (docs/probes/BIOSCONF-XE10.TXT I18_GFX AREA_400_C0/E0 & I18_CRT M25_40,
+    // docs/probes/LNX-XE10-P68EXT2.TXT T_16_OTHER_0X): inb 0x68 returns
+    // {mode1[5], mode1[6], 1'b0, 1'b1, mode1[3], mode1[2], 1'b0, mode1[0]} (bit 4 fixed 1,
+    // bit 1 fixed 0; mode1[4] and mode1[1] are queried via 0x09A0 indices 2 and 1).
+    write_io(8'h68, 8'h08);
+    read_io(8'h68, value); check("mode1_200l_clear_reads_bit4_high", {8'h00, value}, 16'h0018);
+    write_io(8'h68, 8'h09);
+    read_io(8'h68, value); check("mode1_200l_set_reads_bit4_high", {8'h00, value}, 16'h0018);
+    write_io(8'h68, 8'h03);
+    read_io(8'h68, value); check("mode1_mono_set_reads_bit1_low", {8'h00, value}, 16'h0018);
+    write_io(8'h68, 8'h02);
+    read_io(8'h68, value); check("mode1_mono_clear_reads_bit1_low", {8'h00, value}, 16'h0018);
+    write_io(8'h68, 8'h05);
+    read_io(8'h68, value); check("mode1_col40_set_reads_1c", {8'h00, value}, 16'h001C);
+    write_io(8'h68, 8'h04);
+    read_io(8'h68, value); check("mode1_col40_clear_reads_18", {8'h00, value}, 16'h0018);
 
     // ---- 2. port 0x6A (MODE FF2) read-back ---- The machine reads 0x6A as 00 with the 16-colour
     // select ON (docs/probes/KIT1-XE10-PEGCRD.TXT:3 `MODE 6A=00 9A0_04=01`), where NP2kai io/gdc.c
@@ -407,35 +393,56 @@ module tb_pc9821_gdc_text_regs;
 
     // ---- 11/12. the cursor's non-blink bit is cs[1]&0x20 SET, not clear ---- Both references treat
     // bit 5 SET as steady (NP2kai forces curdisp=1, vram/maketext.c:96-97; QEMU ORs it into the
-    // visible condition, pc98-vga.c:1353) and bit 5 CLEAR as blinking.
+    // visible condition, pc98-vga.c:1353) and bit 5 CLEAR as blinking. Use blink rate field = 1
+    // (2-frame half-period) so both phases are observed cleanly without poking internal dividers.
     fill_plane(8'h41, 8'h00, 8'h01);
     set_sad(16'h0000); set_pitch(8'h50);
     set_csrw(16'h0000);
-    cursor_on;
+    set_cursor(8'h8F, 8'h60, 8'h78);
     settle;
-    sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b0, mask);
-    check("cursor_nonblink_phase0", {8'h00, mask}, 16'h00FF);
-    sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b1, mask);
-    check("cursor_nonblink_phase1", {8'h00, mask}, 16'h00FF);
-    set_cursor(8'h8F, 8'h00, 8'h7B);
+    begin : chk_nonblink
+      integer nf, seen_on, seen_off;
+      seen_on = 0; seen_off = 0;
+      for (nf = 0; nf < 6; nf = nf + 1) begin
+        sample_cell_frame(6'd0, mask);
+        if (mask === 8'hFF) seen_on = seen_on + 1;
+        if (mask === 8'h00) seen_off = seen_off + 1;
+      end
+      check("cursor_nonblink_all_on",  seen_on[15:0],  16'd6);
+      check("cursor_nonblink_no_off",  seen_off[15:0], 16'd0);
+    end
+    set_cursor(8'h8F, 8'h40, 8'h78);
     settle;
-    sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b0, mask);
-    check("cursor_blink_phase0",    {8'h00, mask}, 16'h00FF);
-    sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b1, mask);
-    check("cursor_blink_phase1",    {8'h00, mask}, 16'h0000);
+    begin : chk_blink_phases
+      integer nf, seen_on, seen_off;
+      seen_on = 0; seen_off = 0;
+      for (nf = 0; nf < 4; nf = nf + 1) begin
+        sample_cell_frame(6'd0, mask);
+        if (mask === 8'hFF) seen_on = seen_on + 1;
+        if (mask === 8'h00) seen_off = seen_off + 1;
+      end
+      check("cursor_blink_on_frames",  seen_on[15:0],  16'd2);
+      check("cursor_blink_off_frames", seen_off[15:0], 16'd2);
+    end
 
     // ---- 13. the character blink duty is 3:1, not 1:1 ---- NP2kai's `blinkdisp = (count & 3) ? 1 :
     // 0` blanks for ONE of every four blink counts (vram/maketext.c:114, used at :309-312), so a
-    // blinking cell is visible 3/4 of the cycle.
+    // blinking cell is visible 3/4 of the cycle (2 dark, 6 lit over an 8-frame field-1 cycle).
     fill_plane(8'h42, 8'h00, 8'h03);
-    set_sad(16'h0000); set_pitch(8'h50); cursor_off;
+    set_sad(16'h0000); set_pitch(8'h50);
+    set_cursor(8'h0F, 8'h40, 8'h78);
     settle;
-    sample_cell_fc(5'd0, 6'd0, 4'd15, 6'd0,  mask);
-    check("blink_duty_off_quarter",  {8'h00, mask}, 16'h0000);
-    sample_cell_fc(5'd0, 6'd0, 4'd15, 6'd16, mask);
-    check("blink_duty_on_3quarter",  {8'h00, mask}, 16'h00FF);
-    sample_cell_fc(5'd0, 6'd0, 4'd15, 6'd48, mask);
-    check("blink_duty_on_late",      {8'h00, mask}, 16'h00FF);
+    begin : chk_blink_duty
+      integer nf, dark_n, lit_n;
+      dark_n = 0; lit_n = 0;
+      for (nf = 0; nf < 8; nf = nf + 1) begin
+        sample_cell_frame(6'd0, mask);
+        if (mask === 8'h00) dark_n = dark_n + 1;
+        if (mask === 8'hFF) lit_n  = lit_n  + 1;
+      end
+      check("blink_duty_off_quarter", dark_n[15:0], 16'd2);
+      check("blink_duty_on_3quarter", lit_n[15:0],  16'd6);
+    end
 
     // ---- 10. the underline overlay and the visible bit ---- NP2kai's underline is driven by
     // line_effect, accumulated over the line's attributes before the TXTATR_ST test clears bitmap,
@@ -463,42 +470,56 @@ module tb_pc9821_gdc_text_regs;
     check("csrw_two_param_new_cell",   {8'h00, mask}, 16'h00FF);
 
     // CSRFORM with ONE parameter enables the cursor: the BIOS sends one byte, cs[0]
-    // with bit 7 set (BANK7@0x6a33-0x6a43), leaving cs[1]/cs[2] at power-on values;
-    // so the cursor blinks (bit 5 clear) over the whole cell (bottom 0x7B>>3 = 15).
+    // with bit 7 set (BANK7@0x6a33-0x6a43), leaving cs[1]/cs[2] intact;
+    // so the cursor blinks (bit 5 clear) over the whole cell (bottom 0x78>>3 = 15).
     fill_plane(8'h41, 8'h00, 8'h01);
     set_sad(16'h0000); set_pitch(8'h50);
     set_csrw(16'h0000);
-    cursor_off;
+    set_cursor(8'h0F, 8'h40, 8'h78);
     settle;
-    sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b0, mask);
-    check("csrform_one_param_off",     {8'h00, mask}, 16'h0000);
+    begin : chk_csrform1_off
+      integer nf, seen_on;
+      seen_on = 0;
+      for (nf = 0; nf < 4; nf = nf + 1) begin
+        sample_cell_frame(6'd0, mask);
+        if (mask !== 8'h00) seen_on = seen_on + 1;
+      end
+      check("csrform_one_param_off", seen_on[15:0], 16'd0);
+    end
     set_cursor1(8'h8F);
     settle;
-    sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b0, mask);
-    check("csrform_one_param_on_p0",   {8'h00, mask}, 16'h00FF);
-    sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b1, mask);
-    check("csrform_one_param_on_p1",   {8'h00, mask}, 16'h0000);
+    begin : chk_csrform1_on
+      integer nf, seen_on, seen_off;
+      seen_on = 0; seen_off = 0;
+      for (nf = 0; nf < 4; nf = nf + 1) begin
+        sample_cell_frame(6'd0, mask);
+        if (mask === 8'hFF) seen_on = seen_on + 1;
+        if (mask === 8'h00) seen_off = seen_off + 1;
+      end
+      check("csrform_one_param_on_p0", seen_on[15:0],  16'd2);
+      check("csrform_one_param_on_p1", seen_off[15:0], 16'd2);
+    end
 
     // Rate field {cs[2][2:0], cs[1][7:6]} = 12, doubled by NP2kai to a 24-frame toggle (pccore.c:1499).
     fill_plane(8'h41, 8'h00, 8'h01);
     set_sad(16'h0000); set_pitch(8'h50); set_csrw(16'h0000);
     set_cursor(8'h8F, 8'h00, 8'h7B);
     settle;
-    cursor_blink_period(6'd0, 2, 60, tgl, cyc, seen, bm0, bm1);
+    cursor_blink_period(6'd0, 2, 120, tgl, cyc, seen, bm0, bm1);
     check("cursor_blink_boot_cell_pair",     {8'h00, (bm0 ^ bm1)}, 16'h00FF);
     check("cursor_blink_boot_toggle_frames", tgl[15:0], 16'd24);
     $display("NOTE cursor_blink_boot: toggle %0d frames, blink cycle %0d frames", tgl, 2*tgl);
 
     set_cursor(8'h8F, 8'h40, 8'h79);
     settle;
-    cursor_blink_period(6'd0, 3, 40, tgl, cyc, seen, bm0, bm1);
+    cursor_blink_period(6'd0, 3, 80, tgl, cyc, seen, bm0, bm1);
     check("cursor_blink_field_split_toggle_frames", tgl[15:0], 16'd10);
     check("cursor_blink_field_split_cycle_frames",  cyc[15:0], 16'd20);
 
     // ---- 18. blink field zero: NP2kai `if (!timing) timing = 0x40` (pccore.c:1499-1502).
     set_cursor(8'h8F, 8'h00, 8'h78);
     settle;
-    cursor_blink_period(6'd0, 2, 140, tgl, cyc, seen, bm0, bm1);
+    cursor_blink_period(6'd0, 2, 260, tgl, cyc, seen, bm0, bm1);
     check("cursor_blink_field_zero_cell_pair",   {8'h00, (bm0 ^ bm1)}, 16'h00FF);
     check("cursor_blink_field_zero_toggle_64",   tgl[15:0], 16'd64);
 
@@ -521,13 +542,15 @@ module tb_pc9821_gdc_text_regs;
       write_io(8'h62, 8'h0D);
       set_csrw(16'h0123);
       write_io(8'h62, (f == 0) ? 8'h00 : (f == 1) ? 8'h01 : 8'h09);
-      @(negedge clk_sys);
-      check("reset_display", {15'd0, dut.u_crtc.gdc_start}, (f == 2) ? 16'h0001 : 16'h0000);
-      for (int k = 0; k < 8; k = k + 1) write_io(8'h60, 8'h30 + 8'(k) + 8'(f << 4));
+      settle;
+      check("reset_display", {15'd0, dbg_disp}, (f == 2) ? 16'h0001 : 16'h0000);
+      // Send a valid 8-byte SYNC block with distinct VBP = 20 + f, followed by extra byte 0xEE (must be ignored).
+      write_io(8'h60, 8'h10); write_io(8'h60, 8'h4E); write_io(8'h60, 8'h07); write_io(8'h60, 8'h25);
+      write_io(8'h60, 8'h07); write_io(8'h60, 8'h07); write_io(8'h60, 8'h90);
+      write_io(8'h60, {(6'd20 + f[5:0]), 2'b01});
       write_io(8'h60, 8'hEE);
-      @(negedge clk_sys);
-      check("reset_sync_first", {8'h00, dut.u_crtc.sync_live[0]}, 16'h0030 + 16'(f << 4));
-      check("reset_sync_last",  {8'h00, dut.u_crtc.sync_live[7]}, 16'h0037 + 16'(f << 4));
+      settle;
+      check("reset_sync_vbp", {10'd0, o_vbp}, 16'd20 + 16'(f));
       write_io(8'h62, 8'hE0);
       @(negedge clk_sys); io_addr = 8'h62; io_rd = 1;
       @(negedge clk_sys); io_rd = 0; #1 check("reset_ead_lo", {8'h00, io_dout}, 16'h0023);
@@ -547,7 +570,7 @@ module tb_pc9821_gdc_text_regs;
   end
 
   initial begin
-    #800_000_000;
+    #2_000_000_000;
     $fatal(1, "TB_PC9821_GDC_TEXT_REGS: TIMEOUT");
   end
 

@@ -36,8 +36,10 @@ module tb_pc9821_gvram_store_order;
   reg [14:0] scan_line_base = 15'd0;
   reg  [6:0] line_rd_addr = 7'd0;
   reg        line_rd_sel = 1'b0;
-  wire [31:0] line_data;
-  wire        line_sel, line_ready;
+  wire [31:0]  line_data;
+  wire         line_sel, line_ready;
+  wire [127:0] dbg_gfx_stats;
+  wire         dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .clk(clk), .reset(reset),
@@ -56,7 +58,9 @@ module tb_pc9821_gvram_store_order;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_gfx_stats(dbg_gfx_stats), .dbg_walk_cycle(dbg_walk_cycle),
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned));
 
   integer errors = 0;
 
@@ -77,8 +81,7 @@ module tb_pc9821_gvram_store_order;
 
   task automatic drain;
     begin
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0)) @(posedge clk);
+      while (dbg_walk_cycle || dbg_gr_owned || dbg_eg_owned) @(posedge clk);
       repeat (40) @(posedge clk);
     end
   endtask
@@ -167,12 +170,15 @@ module tb_pc9821_gvram_store_order;
 
   task automatic case_plain_page;
     localparam [14:0] C = BASE + 15'd4;
+    reg [31:0] pw0;
     begin
       clear_col(C);
       store(2'd1, BASE, 32'h0000_00FF, 4'h1);
       store(2'd1, C, 32'h0000_005A, 4'h1);
-      must_wait(dut.u_arb.c_cl_valid, "plain vs 0xA6");
+      pw0 = dbg_gfx_stats[31:0];
       access_page = 1'b1;
+      @(posedge clk); #1;
+      must_wait(dbg_gfx_stats[31:0] != pw0, "plain vs 0xA6");
       drain;
       expect_col(1'b0, C, {8'h00, 8'h00, 8'h5A, 8'h00}, "plain vs 0xA6 (page 0)");
       expect_col(1'b1, C, 32'h0000_0000, "plain vs 0xA6 (page 1 untouched)");
@@ -192,7 +198,7 @@ module tb_pc9821_gvram_store_order;
     begin
       clear_col(C);
       grcg_pair(8'h80, C, 32'h0000_0000, 4'h1);
-      must_wait(dut.u_grcg.cl_valid_r, "GRCG vs 0xA6");
+      must_wait(dbg_gr_owned, "GRCG vs 0xA6");
       access_page = 1'b1;
       drain;
       expect_col(1'b0, C, TILE, "GRCG TDW vs 0xA6 (page 0)");
@@ -211,7 +217,7 @@ module tb_pc9821_gvram_store_order;
     begin
       clear_col(C);
       grcg_pair(8'h8A, C, 32'h0000_0000, 4'h1);
-      must_wait(dut.u_grcg.cl_valid_r, "GRCG vs plane enables");
+      must_wait(dbg_gr_owned, "GRCG vs plane enables");
       out7c_now(8'h80);
       drain;
       expect_col(1'b0, C, {8'h00, T_G, 8'h00, T_B}, "GRCG TDW vs 0x7C plane enables");
@@ -223,7 +229,7 @@ module tb_pc9821_gvram_store_order;
     begin
       clear_col(C);
       grcg_pair(8'hC0, C, 32'h0000_005A, 4'h1);
-      must_wait(dut.u_grcg.cl_valid_r, "GRCG RMW vs TDW");
+      must_wait(dbg_gr_owned, "GRCG RMW vs TDW");
       out7c_now(8'h80);
       drain;
       expect_col(1'b0, C, TILE & {4{8'h5A}}, "GRCG RMW vs 0x7C RMW-to-TDW");
@@ -235,7 +241,7 @@ module tb_pc9821_gvram_store_order;
     begin
       clear_col(C);
       grcg_pair(8'h80, C, 32'h0000_0033, 4'h1);
-      must_wait(dut.u_grcg.cl_valid_r, "GRCG vs off");
+      must_wait(dbg_gr_owned, "GRCG vs off");
       out7c_now(8'h00);
       drain;
       expect_col(1'b0, C, TILE, "GRCG TDW vs 0x7C GRCG off");
@@ -244,13 +250,15 @@ module tb_pc9821_gvram_store_order;
 
   task automatic case_plain_grcg_on;
     localparam [14:0] C = BASE + 15'd24;
+    reg [31:0] pw0;
     begin
       clear_col(C);
       put_tiles(T_B, T_R, T_G, T_E);
       store(2'd2, BASE, 32'h0000_00FF, 4'h1);
       store(2'd2, C, 32'h0000_0066, 4'h1);
-      must_wait(dut.u_arb.c_cl_valid, "plain vs GRCG on");
+      pw0 = dbg_gfx_stats[31:0];
       out7c_now(8'h80);
+      must_wait(dbg_gfx_stats[31:0] != pw0, "plain vs GRCG on");
       drain;
       expect_col(1'b0, C, {8'h00, 8'h66, 8'h00, 8'h00}, "plain vs 0x7C GRCG on");
     end
@@ -258,13 +266,16 @@ module tb_pc9821_gvram_store_order;
 
   task automatic case_plain_egc_on;
     localparam [14:0] C = BASE + 15'd28;
+    reg [31:0] pw0;
     begin
       clear_col(C);
       egc_ope = 16'h0000; egc_access = 16'hFFF0; egc_mask = 16'hFFFF;
       store(2'd3, BASE, 32'h0000_00FF, 4'h1);
       store(2'd3, C, 32'h0000_0077, 4'h1);
-      must_wait(dut.u_arb.c_cl_valid, "plain vs EGC on");
+      pw0 = dbg_gfx_stats[31:0];
       egc_gate = 1'b1;
+      @(posedge clk); #1;
+      must_wait(dbg_gfx_stats[31:0] != pw0, "plain vs EGC on");
       drain;
       expect_col(1'b0, C, {8'h77, 8'h00, 8'h00, 8'h00}, "plain vs 0x6A EGC on");
     end
@@ -280,7 +291,7 @@ module tb_pc9821_gvram_store_order;
       egc_fgbg = 16'h00FF; egc_fg = 16'h0000; egc_bg = 16'h0000;
       egc_gate = 1'b1;
       store(2'd0, CA, 32'h0000_00A5, 4'h1);
-      must_wait(dut.u_egc.state != 4'd0, "EGC vs register file");
+      must_wait(dbg_eg_owned, "EGC vs register file");
       egc_access = 16'hFFFE; egc_mask = 16'h000F; egc_fg = 16'h000F; egc_bg = 16'h0005;
       egc_fgbg = 16'h4000; egc_sft = 16'h0003; egc_leng = 16'h0007; egc_shift_we = 1'b1;
       @(negedge clk); egc_shift_we = 1'b0;
@@ -291,7 +302,7 @@ module tb_pc9821_gvram_store_order;
       egc_access = 16'hFFF0; egc_mask = 16'hFFFF; egc_sft = 16'h0000; egc_leng = 16'h000F;
       egc_shift_we = 1'b1; @(negedge clk); egc_shift_we = 1'b0;
       store(2'd0, CC, 32'h0000_3C3C, 4'h3);
-      must_wait(dut.u_egc.state != 4'd0, "EGC vs EGC off");
+      must_wait(dbg_eg_owned, "EGC vs EGC off");
       egc_gate = 1'b0;
       store(2'd1, CD, 32'h0000_0099, 4'h1);
       drain;

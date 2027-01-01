@@ -110,10 +110,14 @@ module tb_pc9821_dma_flush_coherency;
   // ==== THE DIFFERENTIAL SEAM ====
   reg         diff_old = 1'b0;
   reg         dma_snoop_valid_q = 1'b0;
-  always @(posedge clk) dma_snoop_valid_q <= dma_snoop_valid;
+  reg         fdc_irq10_q = 1'b0;
+  always @(posedge clk) begin
+    dma_snoop_valid_q <= dma_snoop_valid;
+    fdc_irq10_q       <= reset ? 1'b0 : fdc_irq10;
+  end
   wire        dma_snoop_line = dma_snoop_valid;
   wire [31:0] dma_snoop_addr = dma_mem_addr;
-  wire        dma_old_complete = dut.dma_mem_tc | dut.fdc_res_done;
+  wire        dma_old_complete = fdc_irq10 && !fdc_irq10_q;
   wire        snoop_dut = diff_old ? 1'b0 : dma_snoop_line;
   wire        flush_dut = cache_flush_req | (diff_old ? dma_old_complete : 1'b0);
   wire [3:0] fdd_wp = 4'b0000;
@@ -129,7 +133,7 @@ module tb_pc9821_dma_flush_coherency;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== DUT ====
@@ -326,7 +330,7 @@ module tb_pc9821_dma_flush_coherency;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -344,7 +348,7 @@ module tb_pc9821_dma_flush_coherency;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -359,9 +363,9 @@ module tb_pc9821_dma_flush_coherency;
       reached = 0;
       while (!reached && (waited < WAIT_CAP)) begin
         case (which)
-          W_IRQ11: reached = (dut.fdc_irq   === 1'b1);
-          W_IRQ10: reached = (dut.fdc_irq10 === 1'b1);
-          default: reached = (dut.fdc_drq   === 1'b1);
+          W_IRQ11: reached = (fdc_irq   === 1'b1);
+          W_IRQ10: reached = (fdc_irq10 === 1'b1);
+          default: reached = (fdd_req   === 1'b1);
         endcase
         if (!reached) begin
           @(negedge clk);

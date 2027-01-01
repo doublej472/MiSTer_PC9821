@@ -37,11 +37,11 @@ module tb_pc9821_ide_bank1_hdd;
   integer errors = 0;
 
   // ==== DUT ====
-  reg [31:2] cpu_addr = 30'd0;
-  reg [3:0]  cpu_be = 4'd0;
-  reg        cpu_write = 1'b0;
-  reg [31:0] cpu_din = 32'd0;
-  reg        valid = 1'b0;
+  reg         ioctl_download = 1'b0;
+  reg         ioctl_wr = 1'b0;
+  reg  [26:0] ioctl_addr = 27'd0;
+  reg  [15:0] ioctl_dout = 16'd0;
+  wire        ioctl_wait;
 
   localparam [31:0] SECS0 = 32'd8192, SECS3 = 32'd16384;
   reg         mount0 = 1'b0, mount3 = 1'b0;
@@ -68,7 +68,8 @@ module tb_pc9821_ide_bank1_hdd;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
       .img_mounted(mount0), .img_readonly(1'b0), .img_size(size0),
       .img_lba(lba0), .img_blk_cnt(blk0), .img_rd(rd0), .img_wr(wr0), .img_ack(ack0),
       .img_buff_addr(buff_addr), .img_buff_din(buff_din), .img_buff_dout(dout0), .img_buff_wr(buff_wr),
@@ -77,7 +78,7 @@ module tb_pc9821_ide_bank1_hdd;
       .ide_bank1_hdd(bank1_hdd),
       .cd_mounted(1'b0), .cd_size(64'd0), .cd_ack(1'b0), .cdda_req(1'b0), .cdda_req4(1'b0), .cdda_played(1'b0), .cdda_flush(),
       .cd_rd(cd_rd), .cd_lba(cd_lba), .cd_blk_cnt(cd_blk_cnt),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7));
 
@@ -129,18 +130,6 @@ module tb_pc9821_ide_bank1_hdd;
     end
   end
 
-  // ==== THE CPU SIDE ====
-  initial begin
-    force dut.memory.loader.cpu_run = 1'b1;
-    force dut.z_inta = 1'b0;
-    force dut.z_io = 1'b1;
-    force dut.z_valid = valid;
-    force dut.z_addr = cpu_addr;
-    force dut.z_be = cpu_be;
-    force dut.z_write = cpu_write;
-    force dut.z_dout = cpu_din;
-  end
-
   task automatic fail(input string message);
     begin
       $display("FAIL: %s", message);
@@ -148,27 +137,56 @@ module tb_pc9821_ide_bank1_hdd;
     end
   endtask
 
-  task automatic io_byte(input [15:0] port, input bit wr, input [7:0] wdata, output [7:0] rdata);
+  task automatic load_pack_and_wait_cpu();
     integer waited;
-    reg [31:0] got;
     begin
       @(negedge clk_sys);
-      cpu_addr = {16'd0, port[15:2]};
-      cpu_be = 4'b0001 << port[1:0];
-      cpu_write = wr;
-      cpu_din = 32'd0;
-      cpu_din[{port[1:0], 3'b000} +: 8] = wdata;
-      valid = 1'b1;
+      ioctl_download = 1'b1;
+      repeat (4) @(negedge clk_sys);
+      while (ioctl_wait) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      ioctl_download = 1'b0;
       waited = 0;
-      while (!dut.io_cpu_ready) begin
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_IDE_BANK1_HDD: FAIL - CPU never left reset after pack load");
+      end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
+  task automatic io_byte(input [15:0] port, input bit wr, input [7:0] wdata, output [7:0] rdata);
+    logic prev_rsp;
+    integer waited;
+    reg [31:0] got, din_w;
+    begin
+      din_w = 32'd0;
+      din_w[{port[1:0], 3'b000} +: 8] = wdata;
+      @(negedge clk_sys);
+      prev_rsp = z486_bfm_pkg::rsp_tog[0];
+      z486_bfm_pkg::req_io[0]    = 1'b1;
+      z486_bfm_pkg::req_write[0] = wr;
+      z486_bfm_pkg::req_line[0]  = 1'b0;
+      z486_bfm_pkg::req_addr[0]  = {16'd0, port[15:2]};
+      z486_bfm_pkg::req_be[0]    = 4'b0001 << port[1:0];
+      z486_bfm_pkg::req_burst[0] = 8'd1;
+      z486_bfm_pkg::req_wdata[0] = din_w;
+      z486_bfm_pkg::req_tog[0]   = ~z486_bfm_pkg::req_tog[0];
+      waited = 0;
+      while (z486_bfm_pkg::rsp_tog[0] === prev_rsp) begin
         @(negedge clk_sys);
         waited = waited + 1;
         if (waited > 5000) $fatal(1, "TB_PC9821_IDE_BANK1_HDD: FAIL - an I/O access to %04x never completed", port);
       end
-      got = dut.io_cpu_dout;
+      got = z486_bfm_pkg::rsp_rdata[0];
       rdata = got[{port[1:0], 3'b000} +: 8];
-      @(negedge clk_sys);
-      valid = 1'b0; cpu_be = 4'd0; cpu_write = 1'b0;
       repeat (4) @(negedge clk_sys);
     end
   endtask
@@ -180,6 +198,17 @@ module tb_pc9821_ide_bank1_hdd;
 
   task automatic rd(input [15:0] port, output [7:0] data);
     io_byte(port, 1'b0, 8'h00, data);
+  endtask
+
+  // Slave PIC IR1 (IRQ9) carries the shared ATA/ATAPI IDE interrupt (WD_MASK/WD_UNMASKED withdraw on low).
+  task automatic expect_ide_irq(input bit want, input string what);
+    reg [7:0] irr;
+    begin
+      repeat (6) @(negedge clk_sys);
+      rd(16'h0008, irr);
+      if (irr[1] !== want)
+        fail($sformatf("%s: slave PIC IRR bit 1 (IDE IRQ9) = %b, want %b (IRR=%02x)", what, irr[1], want, irr));
+    end
   endtask
 
   task automatic expect8(input [15:0] port, input [7:0] want, input string what);
@@ -219,7 +248,7 @@ module tb_pc9821_ide_bank1_hdd;
 
   task automatic read_and_check(input bit u, input [27:0] lba, input [7:0] count, input string what);
     integer s, w, bad;
-    reg [7:0] st;
+    reg [7:0] st, err_reg;
     begin
       wr(16'h0644, count);
       wr(16'h0646, lba[7:0]); wr(16'h0648, lba[15:8]); wr(16'h064A, lba[23:16]);
@@ -227,8 +256,11 @@ module tb_pc9821_ide_bank1_hdd;
       wr(16'h064E, 8'h20);
       for (s = 0; s < count; s = s + 1) begin
         wait_ready(what, st);
-        if (st !== 8'h58) fail($sformatf("%s: sector %0d STATUS %02x, want 0x58 (DRQ) (abort reason %0d)",
-                                         what, s, st, dut.ata.dbg_abort_reason));
+        if (st !== 8'h58) begin
+          rd(16'h0642, err_reg);
+          fail($sformatf("%s: sector %0d STATUS %02x, want 0x58 (DRQ) (ERROR=%02x)",
+                         what, s, st, err_reg));
+        end
         read_sector;
         bad = 0;
         for (w = 0; w < 256; w = w + 1)
@@ -277,10 +309,18 @@ module tb_pc9821_ide_bank1_hdd;
   endtask
 
   task automatic platform_reset;
+    integer waited;
     begin
       @(negedge clk_sys); reset = 1;
       repeat (8) @(negedge clk_sys);
       reset = 0;
+      waited = 0;
+      while (z486_bfm_pkg::obs_reset_n[0] !== 1'b1 && waited < 5000) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+      end
+      if (z486_bfm_pkg::obs_reset_n[0] !== 1'b1)
+        $fatal(1, "TB_PC9821_IDE_BANK1_HDD: FAIL - CPU did not leave reset after platform_reset");
       repeat (200) @(negedge clk_sys);
     end
   endtask
@@ -293,7 +333,7 @@ module tb_pc9821_ide_bank1_hdd;
   initial begin
     repeat (8) @(negedge clk_sys);
     reset = 0;
-    repeat (200) @(negedge clk_sys);
+    load_pack_and_wait_cpu();
 
     @(negedge clk_sys); mount0 = 1; @(negedge clk_sys); mount0 = 0;
     repeat (3000) @(negedge clk_sys);
@@ -309,18 +349,22 @@ module tb_pc9821_ide_bank1_hdd;
     wr(16'h0644, 8'd1); wr(16'h0646, 8'd7); wr(16'h0648, 8'd0); wr(16'h064A, 8'd0);
     wr(16'h064C, 8'hE0); wr(16'h064E, 8'h20);
     repeat (3000) @(negedge clk_sys);
-    if (dut.ata_irq !== 1'b0) fail("(a) the second disk answered a command at bank 1 with the CD selected");
+    // With the CD drive on bank 1, ATAPI aborts ATA READ SECTORS (0x20) rather than HDD2 reading slot 3.
     rd(16'h064E, st);
+    if (!st[0]) fail($sformatf("(a) bank 1 did not abort ATA READ with CD selected (STATUS=%02x)", st));
+    if (rd_cnt[1] != rd3_before) fail("(a) slot 3 was read on ATA READ at bank 1 with the CD selected");
+    expect8(16'h0433, 8'h00, "(a) 0x0433 clears after reading bank 1 STATUS");
     // DEVICE RESET puts the CD drive's signature back (NP2kai atapi: 0x08 resets the device).
     wr(16'h064E, 8'h08);
     repeat (3000) @(negedge clk_sys);
-    if (dut.cd_irq !== 1'b1) fail("(a) the CD's DEVICE RESET raised no interrupt: the 0x0433 rows are vacuous");
+    expect_ide_irq(1'b1, "(a) the CD's DEVICE RESET must raise IDE IRQ9");
     expect8(16'h0433, 8'h02, "(a) 0x0433 bit 1: the CD's interrupt pending (bank 1 selected)");
     select_bank(1'b0);
     expect8(16'h0433, 8'h02, "(a) 0x0433 bit 1: the CD's interrupt pending (bank 0 selected)");
     select_bank(1'b1);
     rd(16'h064E, st);
     expect8(16'h0433, 8'h00, "(a) 0x0433 clears with the CD's STATUS read");
+    expect_ide_irq(1'b0, "(a) IDE IRQ9 clears with the CD's STATUS read");
     select_bank(1'b0);
     if (rd_cnt[1] != rd3_before) fail("(a) slot 3 was read with the CD on bank 1");
 
@@ -393,34 +437,36 @@ module tb_pc9821_ide_bank1_hdd;
 
     select_bank(1'b0); wr(16'h074C, 8'h00); rd(16'h064E, st);
     select_bank(1'b1); wr(16'h074C, 8'h00); rd(16'h064E, st);
-    if (dut.ata_irq !== 1'b0) fail("(h) the IDE interrupt is pending before the command");
+    expect_ide_irq(1'b0, "(h) the IDE interrupt must be clear before the command");
     wr(16'h064C, 8'hA0);
     wr(16'h064E, 8'hEF);
     repeat (50) @(negedge clk_sys);
-    if (dut.ata_irq !== 1'b1) fail("(h) bank 1's completion raised no interrupt");
+    expect_ide_irq(1'b1, "(h) bank 1's completion must raise IDE IRQ9");
     expect8(16'h0433, 8'h02, "(h) 0x0433 bit 1: bank 1's interrupt pending");
     select_bank(1'b0);
     expect8(16'h0433, 8'h02, "(h) 0x0433 bit 1 with bank 0 selected");
     rd(16'h064E, st);
-    if (dut.ata_irq !== 1'b1) fail("(h) a STATUS read at bank 0 acknowledged bank 1's interrupt");
+    expect_ide_irq(1'b1, "(h) a STATUS read at bank 0 must not acknowledge bank 1's interrupt");
     expect8(16'h0433, 8'h02, "(h) 0x0433 bit 1 survives bank 0's STATUS read");
     select_bank(1'b1);
     rd(16'h064E, st);
-    if (dut.ata_irq !== 1'b0) fail("(h) bank 1's STATUS read did not acknowledge its interrupt");
+    expect_ide_irq(1'b0, "(h) bank 1's STATUS read must acknowledge its interrupt");
     expect8(16'h0433, 8'h00, "(h) 0x0433 clears with bank 1's STATUS read");
     select_bank(1'b0); wr(16'h074C, 8'h02);
     select_bank(1'b1);
     wr(16'h064E, 8'hEF);
     repeat (50) @(negedge clk_sys);
-    if (dut.ata_irq !== 1'b1) fail("(h) bank 0's nIEN masked bank 1's interrupt");
+    expect_ide_irq(1'b1, "(h) bank 0's nIEN must not mask bank 1's interrupt");
+    expect8(16'h0433, 8'h02, "(h) 0x0433 bit 1 unaffected by bank 0 nIEN");
     rd(16'h064E, st);
     wr(16'h074C, 8'h02);
     wr(16'h064E, 8'hEF);
     repeat (50) @(negedge clk_sys);
-    if (dut.ata_irq !== 1'b0) fail("(h) bank 1's nIEN did not mask its interrupt");
+    expect_ide_irq(1'b0, "(h) bank 1's nIEN must mask its interrupt");
+    expect8(16'h0433, 8'h00, "(h) 0x0433 clear when bank 1 nIEN masks its interrupt");
     wr(16'h074C, 8'h00); rd(16'h064E, st);
     select_bank(1'b0); wr(16'h074C, 8'h00); rd(16'h064E, st);
-    if (dut.cd_irq !== 1'b0) fail("(h) the absent CD drive drives the interrupt");
+    expect_ide_irq(1'b0, "(h) absent CD drive must not drive IDE IRQ9");
 
     select_bank(1'b1); wr(16'h0644, 8'h33);
     select_bank(1'b0);
@@ -473,7 +519,7 @@ module tb_pc9821_ide_bank1_hdd;
   end
 
   initial begin
-    #20_000_000;
+    #100_000_000;
     $fatal(1, "TB_PC9821_IDE_BANK1_HDD: TIMEOUT");
   end
 endmodule

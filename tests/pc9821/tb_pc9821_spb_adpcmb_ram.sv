@@ -12,6 +12,7 @@ module tb_pc9821_spb_adpcmb_ram;
   reg clk = 0;
   always #(CLK_NS/2.0) clk = ~clk;
 
+  reg        cold_reset = 1;
   reg        reset = 1;
   reg        spb = 1'b1;
   reg [15:0] io_addr = 16'h0188;
@@ -28,7 +29,7 @@ module tb_pc9821_spb_adpcmb_ram;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(1'b1), .spb(spb),
@@ -42,34 +43,35 @@ module tb_pc9821_spb_adpcmb_ram;
   );
 
   wire        sd_valid, sd_ready, sd_write, sd_resp;
-  wire [31:0] sd_addr, sd_din, sd_dout;
+  wire [15:0] sd_word_addr;
+  wire [31:0] sd_addr = {BUF_BASE[31:18], sd_word_addr, 2'b00};
+  wire [31:0] sd_din, sd_dout;
   wire  [3:0] sd_be;
-  wire  [7:0] sd_burst;
+  wire  [7:0] sd_burst = 8'd1;
   pc9821_adpcmb_ram ram (
-    .clk(clk), .reset(reset || !spb), .buf_base(BUF_BASE),
+    .clk(clk), .reset(reset || !spb),
     .ram_addr(ram_addr), .ram_oe(ram_oe), .ram_wr(ram_wr), .ram_wdata(ram_wdata),
     .ram_din(ram_rdata), .ram_rdy(ram_rdy), .wr_room(ram_wr_room),
     .s_cur(ram_s_cur), .s_nxt(ram_s_nxt), .ready_next(ram_ready_next), .ready_start(ram_ready_start),
-    .sdram_valid(sd_valid), .sdram_ready(sd_ready), .sdram_write(sd_write),
-    .sdram_addr(sd_addr), .sdram_din(sd_din), .sdram_dout(sd_dout),
-    .sdram_resp_valid(sd_resp), .sdram_be(sd_be), .sdram_burstcount(sd_burst)
+    .mem_valid(sd_valid), .mem_ready(sd_ready), .mem_write(sd_write),
+    .mem_word_addr(sd_word_addr), .mem_din(sd_din), .mem_dout(sd_dout),
+    .mem_resp_valid(sd_resp), .mem_be(sd_be)
   );
 
   wire [15:0] dq; wire [12:0] sa; wire [1:0] ba, dqm;
   wire nwe, nras, ncas, ncs, cke, sd_busy;
   /* verilator lint_off PINCONNECTEMPTY */
-  split_sdram_backend #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
-    .clk(clk), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
-    .mem0_valid(1'b0), .mem0_ready(), .mem0_write(1'b0), .mem0_addr(32'd0), .mem0_din(32'd0),
+  sdram_backend #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
+    .clk(clk), .reset(cold_reset), .warm_reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
+    .mem0_valid(1'b0), .mem0_ready(), .mem0_write(1'b0), .mem0_addr(27'd0), .mem0_din(32'd0),
     .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0), .mem0_dout(),
-    .mem0_resp_valid(), .mem0_be(4'hF), .mem0_burstcount(8'd1),
-    .mem1_valid(1'b0), .mem1_ready(), .mem1_write(1'b0), .mem1_addr(32'd0), .mem1_din(32'd0),
-    .mem1_dout(), .mem1_resp_valid(), .mem1_be(4'hF), .mem1_burstcount(8'd1),
-    .mem2_valid(sd_valid), .mem2_ready(sd_ready), .mem2_write(sd_write), .mem2_addr(sd_addr),
+    .mem0_resp_valid(), .mem0_be(4'hF), .mem0_burst(4'd1),
+    .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+    .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+    .mem2_valid(sd_valid), .mem2_ready(sd_ready), .mem2_write(sd_write), .mem2_addr(sd_addr[26:0]),
     .mem2_din(sd_din), .mem2_dout(sd_dout), .mem2_resp_valid(sd_resp), .mem2_be(sd_be),
-    .mem2_burstcount(sd_burst),
-    .mem3_valid(1'b0), .mem3_ready(), .mem3_write(1'b0), .mem3_addr(32'd0), .mem3_din(32'd0),
-    .mem3_dout(), .mem3_resp_valid(), .mem3_be(4'hF), .mem3_burstcount(8'd1),
+    .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+    .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
     .sdram_dq(dq), .sdram_a(sa), .sdram_ba(ba), .sdram_dqm(dqm),
     .sdram_nwe(nwe), .sdram_nras(nras), .sdram_ncas(ncas), .sdram_ncs(ncs), .sdram_cke(cke));
   /* verilator lint_on PINCONNECTEMPTY */
@@ -185,6 +187,7 @@ module tb_pc9821_spb_adpcmb_ram;
 
   initial begin
     repeat (8) @(negedge clk);
+    cold_reset = 0;
     reset = 0;
     wait (!sd_busy);
     repeat (400) @(negedge clk);

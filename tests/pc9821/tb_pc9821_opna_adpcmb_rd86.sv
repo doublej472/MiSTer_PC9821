@@ -18,7 +18,7 @@ module tb_pc9821_opna_adpcmb_rd86;
   reg        extend = 1'b1;
   wire [7:0] io_dout;
   wire       io_rd_wait, io_rd_hold, io_wr_wait;
-  wire       irq;
+  wire       irq, cen_out;
   wire signed [19:0] snd_l, snd_r;
   /* verilator lint_off UNUSEDSIGNAL */
   wire [17:0] ram_addr;
@@ -29,7 +29,7 @@ module tb_pc9821_opna_adpcmb_rd86;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
     .extend(extend), .spb(1'b0),
@@ -40,6 +40,7 @@ module tb_pc9821_opna_adpcmb_rd86;
     .joystick(6'b111111),
     .snd_l(snd_l), .snd_r(snd_r),
     .irq(irq),
+    .cen_out(cen_out),
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
@@ -60,13 +61,20 @@ module tb_pc9821_opna_adpcmb_rd86;
       repeat (2) @(negedge clk);
     end
   endtask
-  task automatic p_in(input [15:0] port, output [7:0] data);
+  task automatic p_in_held(input [15:0] port, output [7:0] data, output reg was_held);
     begin
       @(negedge clk); io_addr = port; io_rd = 1;
       @(negedge clk); io_rd = 0;
+      was_held = io_rd_hold;
       while (io_rd_hold) @(negedge clk);
       #1 data = io_dout;
       repeat (2) @(negedge clk);
+    end
+  endtask
+  task automatic p_in(input [15:0] port, output [7:0] data);
+    reg dummy_held;
+    begin
+      p_in_held(port, data, dummy_held);
     end
   endtask
   task automatic wait_busy;
@@ -87,7 +95,7 @@ module tb_pc9821_opna_adpcmb_rd86;
   task automatic rd108_off_cen(output [7:0] data, output reg held);
     begin
       @(negedge clk);
-      while (dut.cen !== 1'b1) @(negedge clk);
+      while (cen_out !== 1'b1) @(negedge clk);
       @(negedge clk); io_addr = 16'h018E; io_rd = 1;
       @(negedge clk); io_rd = 0;
       held = io_rd_hold;
@@ -99,7 +107,7 @@ module tb_pc9821_opna_adpcmb_rd86;
 
   // ==== CHECKS ====
   reg [7:0] st, d;
-  reg       held;
+  reg       held, st_held;
   integer   i, n_held;
 
   initial begin
@@ -161,6 +169,115 @@ module tb_pc9821_opna_adpcmb_rd86;
     $display("  BURST after 34 st=%02x held=%0d", st, n_held);
     if (!st[2]) fail("burst: EOS not set after 34 back-to-back reads (a read was lost)");
     if (n_held != 0) fail("burst: a -86 0x108 read waited past its strobe");
+
+    // ==== V-RTL-25: -86 0x18E reads with sel_hi != 0x08 must not trigger ADPCM-B memory reads ====
+    // Mirror tb_pc9821_spb_adpcmb_ram.sv:269-320 on -86: put ADPCM-B in memory-read mode, set
+    // sel_hi = 0x00 and base select 0x188 = 0x08 (putting jt12_mmr.selected_register == 0x08),
+    // write 0x18A = 0x0B (last_data = 0x0B), then read 0x18E 64 times across all cen phases.
+    // None of those reads may launch a memory read cycle or advance ram_addr toward EOS.
+    putx(8'h00, 8'h20);
+    putx(8'h10, 8'h80);
+    wait_busy; p_out(16'h018C, 8'h00);
+    wait_busy; p_out(16'h0188, 8'h08);
+    wait_busy; p_out(16'h018A, 8'h0B);
+    #20_000;
+    for (i = 0; i < 64; i = i + 1) begin
+      p_in(16'h018E, d);
+      if (d !== 8'h0B) fail("non-0x08 0x18E: did not echo last_data (0x0B)");
+      repeat (i % 11) @(negedge clk);
+    end
+    #20_000;
+    p_in(16'h018C, st);
+    $display("  NON08_18E after 64 reads st=%02x", st);
+    if (st[2]) fail("non-0x08 0x18E: EOS set prematurely by spurious ADPCM-B memory reads");
+    // Confirm ram_addr did not advance: 32 real 0x108 reads must still leave EOS clear, 34 set it.
+    wait_busy; p_out(16'h018C, 8'h08);
+    #20_000;
+    for (i = 1; i <= 34; i = i + 1) begin
+      rd108_off_cen(d, held);
+      #2_000;
+      p_in(16'h018C, st);
+      if (i <= 32 && st[2]) fail("non-0x08 0x18E: ram_addr advanced before the real 0x108 reads");
+    end
+    if (!st[2]) fail("non-0x08 0x18E: EOS not set after 34 real 0x108 reads");
+
+    // Same check for sel_hi = 0x0F while jt12_mmr.selected_register == 0x08.
+    putx(8'h00, 8'h20);
+    putx(8'h10, 8'h80);
+    wait_busy; p_out(16'h018C, 8'h0F);
+    wait_busy; p_out(16'h0188, 8'h08);
+    #20_000;
+    for (i = 0; i < 64; i = i + 1) begin
+      p_in(16'h018E, d);
+      repeat (i % 11) @(negedge clk);
+    end
+    #20_000;
+    p_in(16'h018C, st);
+    $display("  SEL0F_18E after 64 reads st=%02x", st);
+    if (st[2]) fail("sel_hi=0x0F 0x18E: EOS set prematurely by spurious ADPCM-B memory reads");
+    wait_busy; p_out(16'h018C, 8'h08);
+    #20_000;
+    for (i = 1; i <= 34; i = i + 1) begin
+      rd108_off_cen(d, held);
+      #2_000;
+      p_in(16'h018C, st);
+      if (i <= 32 && st[2]) fail("sel_hi=0x0F 0x18E: ram_addr advanced before the real 0x108 reads");
+    end
+    if (!st[2]) fail("sel_hi=0x0F 0x18E: EOS not set after 34 real 0x108 reads");
+
+    // ==== V-RTL-26: zero-delay 0x18E -> 0x18C / 0x188 status-read coherence on -86 ====
+    // Back-to-back 34 reads of 0x108 (each unheld), then IMMEDIATE (zero-delay) 0x18C poll:
+    // status read must hold until queued 0x108 reads fire + settle, returning EOS=1 without delay.
+    putx(8'h00, 8'h20);
+    putx(8'h10, 8'h80);
+    wait_busy; p_out(16'h018C, 8'h08);
+    #20_000;
+    p_in(16'h018C, st);
+    if (st[2] !== 1'b0) fail("zero-delay burst: EOS not clear before reads");
+    n_held = 0;
+    for (i = 1; i <= 34; i = i + 1) begin
+      @(negedge clk); io_addr = 16'h018E; io_rd = 1;
+      @(negedge clk); io_rd = 0;
+      if (io_rd_hold) n_held = n_held + 1;
+      while (io_rd_hold) @(negedge clk);
+      repeat (2) @(negedge clk);
+    end
+    // Zero delay: immediately read 0x18C.
+    @(negedge clk); io_addr = 16'h018C; io_rd = 1;
+    @(negedge clk); io_rd = 0;
+    held = io_rd_hold;
+    while (io_rd_hold) @(negedge clk);
+    #1 st = io_dout;
+    $display("  ZERO_DELAY_BURST st=%02x st_held=%0d rd18e_held=%0d",
+             st, held, n_held);
+    if (!held) fail("zero-delay burst: 0x18C did not hold for queued 0x108 reads");
+    if (!st[2]) fail("zero-delay burst: immediate 0x18C poll returned stale EOS=0 after 34 reads");
+    if (n_held != 0) fail("zero-delay burst: -86 0x18E read was held");
+    repeat (2) @(negedge clk);
+
+    // Zero-delay per-read loop: each off-cen 0x18E read immediately followed by 0x18C (no #2_000).
+    putx(8'h00, 8'h20);
+    putx(8'h10, 8'h80);
+    wait_busy; p_out(16'h018C, 8'h08);
+    #20_000;
+    n_held = 0;
+    for (i = 1; i <= 34; i = i + 1) begin
+      rd108_off_cen(d, held);
+      if (held) n_held = n_held + 1;
+      // Zero delay between 0x18E and 0x18C:
+      p_in_held(16'h018C, st, st_held);
+      if (!st_held) fail("zero-delay loop: 0x18C did not hold for pending 0x108 read");
+      if (i <= 32 && st[2]) fail("zero-delay loop: EOS set before 32 reads");
+    end
+    $display("  ZERO_DELAY_LOOP after 34 st=%02x rd18e_held=%0d", st, n_held);
+    if (!st[2]) fail("zero-delay loop: EOS not set after 34 immediate 0x18E->0x18C pairs");
+    if (n_held != 0) fail("zero-delay loop: -86 0x18E read was held");
+
+    // Zero-delay 0x18E -> 0x188: 0x188 status read must also wait for pending 0x108 read + settle.
+    rd108_off_cen(d, held);
+    if (held) fail("zero-delay 0x188: -86 0x18E read was held");
+    p_in_held(16'h0188, st, st_held);
+    if (!st_held) fail("zero-delay 0x188: 0x188 did not hold for pending 0x108 read");
 
     // ==== VERDICT ====
     if (errors == 0) begin

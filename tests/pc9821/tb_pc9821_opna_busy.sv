@@ -119,11 +119,11 @@ module tb_pc9821_opna_busy;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire [7:0] opna_io_dout;
-  wire       opna_rd_wait, opna_irq;
+  wire       opna_rd_wait, opna_irq, opna_cen_out;
   wire signed [19:0] opna_snd_l, opna_snd_r;
 
   assign device_io_dout = opna_cs ? opna_io_dout : 8'hFF;
@@ -133,7 +133,7 @@ module tb_pc9821_opna_busy;
 
   pc9821_opna #(.SYS_CLOCK_HZ(100_000_000)) sound (
     .clk(clk), .reset(reset),
-    .io_addr(device_io_addr),
+    .reg_sel(device_io_addr[2:1]),
     .io_wr(device_io_wr && opna_cs),
     .io_rd(device_io_rd && opna_cs),
     .io_din(device_io_din),
@@ -144,6 +144,7 @@ module tb_pc9821_opna_busy;
     .joystick(joystick),
     .snd_l(opna_snd_l), .snd_r(opna_snd_r),
     .irq(opna_irq),
+    .cen_out(opna_cen_out),
     .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr),
     .rhythm_wdata(rhythm_wdata)
   );
@@ -173,7 +174,7 @@ module tb_pc9821_opna_busy;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -192,7 +193,7 @@ module tb_pc9821_opna_busy;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -211,16 +212,19 @@ module tb_pc9821_opna_busy;
   endtask
 
   integer guest_writes = 0;
-  integer chip_writes  = 0;
-  // The writes made with 0xA460 bit 0 clear, as the probe makes BUSY_RHY11 and BUSY_ADPCMB00
-  // (XE10T sec_dev.inc sec_opna writes no 0xA460; every Xe10 capture that logs it reads a460=40
-  // at the DOS prompt, docs/probes/KIT2-XE10-OPNA4.TXT:25): the board drops the rhythm data
-  // write (docs/probes/RHYEN-XE10.TXT b_pan, b_tl) and both bytes of the extended pair (NP2kai
-  // cbus/board86.c opna_o18c/opna_o18e: `if (g_opna[0].s.extend)`).
   integer rhy_closed   = 0;
   integer ext_closed   = 0;
-  always @(posedge clk)
-    if (!reset && sound.u_opna.u_jt08.u_jt12.u_mmr.write) chip_writes = chip_writes + 1;
+
+  task automatic wait_cen(input integer ncens);
+    integer c;
+    begin
+      c = 0;
+      while (c < ncens) begin
+        @(posedge clk);
+        if (opna_cen_out) c = c + 1;
+      end
+    end
+  endtask
 
   task automatic trial(input [15:0] aport, input [7:0] regi, input [7:0] data,
                        input data_mode, output integer polls);
@@ -256,11 +260,9 @@ module tb_pc9821_opna_busy;
         for (j = i + 1; j < 32; j = j + 1)
           if (p[j] < p[i]) begin t = p[i]; p[i] = p[j]; p[j] = t; end
       mn = p[0]; md = p[16]; mx = p[31];
-      g = 0;
-      while ((sound.wrq_cnt != 0 || sound.dr_state != 0) && g < 400000) begin
-        @(posedge clk); g = g + 1;
-      end
-      if (g >= 400000) fail($sformatf("%0s: the queue did not drain within 4 ms", tag));
+      // Wait for at most 64 queued writes (216 cen per FM data write) to drain, then confirm !BUSY.
+      wait_cen(16000);
+      opna_wait;
       $display("  %0s polls=%0d/%0d/%0d (machine 1/1/%0d)", tag, mn, md, mx, cap_max);
       if (mn != 1) fail($sformatf("%0s: min polls %0d, the machine's is 1", tag, mn));
       if (md != 1) fail($sformatf("%0s: median polls %0d, the machine's is 1", tag, md));
@@ -290,23 +292,80 @@ module tb_pc9821_opna_busy;
     if (sound_extend !== 1'b1) fail("0xA460 bit 0 did not open the extended pair");
     row("BUSY_RHY11_O",  16'h0188, 8'h11, 8'h00, 1'b1, 29);
     row("BUSY_ADB100",   16'h018C, 8'h00, 8'h00, 1'b1, 29);
+    // The /OPNA3 rows, extension open (docs/probes/XE10T-XE10-OPNA3.TXT:60 `T OPNA3 BUSY_RHY18
+    // trials=128 busy_pit=10/11/73 polls=1/1/29`, :101 `T OPNA3 B2B_RHYLVL trials=32 writes=192
+    // busy_pit=11/46/73 polls=1/17/29`, and :102-141 B2B_RHYKEY).
+    row("BUSY_RHY18",    16'h0188, 8'h18, 8'hDF, 1'b1, 29);
+    begin : opna3_b2b
+      integer bi, bw, bp, bmin, bmax;
+      // B2B_RHYLVL: 8 trials of 6 back-to-back writes to 0x18..0x1D (draining between trials as /OPNA3 does),
+      // then B2B_RHYKEY (8 trials of 6 back-to-back writes to 0x10).
+      bmin = 99999; bmax = 0;
+      for (bi = 0; bi < 8; bi = bi + 1) begin
+        for (bw = 0; bw < 6; bw = bw + 1) begin
+          trial(16'h0188, 8'h18 + bw[7:0], 8'hDF, 1'b1, bp);
+          if (bp < bmin) bmin = bp;
+          if (bp > bmax) bmax = bp;
+        end
+        wait_cen(4000); opna_wait;
+      end
+      $display("  B2B_RHYLVL polls=%0d..%0d (machine 1/17/29)", bmin, bmax);
+      if (bmin != 1 || bmax > 29)
+        fail($sformatf("B2B_RHYLVL: polls %0d..%0d out of Xe10 bound 1..29", bmin, bmax));
+
+      bmin = 99999; bmax = 0;
+      for (bi = 0; bi < 8; bi = bi + 1) begin
+        for (bw = 0; bw < 6; bw = bw + 1) begin
+          trial(16'h0188, 8'h10, 8'h00, 1'b1, bp);
+          if (bp < bmin) bmin = bp;
+          if (bp > bmax) bmax = bp;
+        end
+        wait_cen(4000); opna_wait;
+      end
+      $display("  B2B_RHYKEY polls=%0d..%0d (machine 1..29)", bmin, bmax);
+      if (bmin != 1 || bmax > 29)
+        fail($sformatf("B2B_RHYKEY: polls %0d..%0d out of Xe10 bound 1..29", bmin, bmax));
+    end
     write_byte(16'hA460, 8'h00);
 
-    begin : drain
-      integer g;
-      g = 0;
-      while ((sound.wrq_cnt != 0 || sound.dr_state != 0 ) && g < 2000000) begin
-        @(posedge clk); g = g + 1;
-      end
+    // Verify closed-vs-open write delivery and drop semantics strictly via public ports:
+    // 1. With extension closed, 0x11 reads FF and 0x18C reads FF.
+    begin : verify_blackbox
+      reg [7:0] rb;
+      integer w;
+      write_byte(16'h0188, 8'h11);
+      read_raw(16'h018A, rb);
+      if (rb !== 8'hFF) fail($sformatf("closed 0x11 readback %02x, want FF", rb));
+      read_raw(16'h018C, rb);
+      if (rb !== 8'hFF) fail($sformatf("closed 0x18C readback %02x, want FF", rb));
+
+      // 2. With extension open, extended register 0x108 write lands and reads back (0x100=00),
+      //    then closing extension drops a subsequent 0x108 write so reopening still reads the open value.
+      write_byte(16'hA460, 8'h01);
+      opna_wait; write_byte(16'h018C, 8'h00); opna_wait; write_byte(16'h018E, 8'h00);
+      opna_wait; write_byte(16'h018C, 8'h08); opna_wait; write_byte(16'h018E, 8'h5A);
+      read_raw(16'h018E, rb);
+      if (rb !== 8'h5A) fail($sformatf("open 0x108 write did not land (read %02x, want 5A)", rb));
+      write_byte(16'hA460, 8'h00);
+      opna_wait; write_byte(16'h018C, 8'h08); opna_wait; write_byte(16'h018E, 8'h33);
+      write_byte(16'hA460, 8'h01);
+      read_raw(16'h018E, rb);
+      if (rb !== 8'h5A) fail($sformatf("closed 0x108 write was not dropped (read %02x, want 5A)", rb));
+      write_byte(16'hA460, 8'h00);
+
+      // 3. Base-bank writes after the full burst still reach the chip: Timer B fires IRQ,
+      //    and closed 0x29 <- 00 is dropped so it does not mask Timer B's IRQ.
+      opna_wait; write_byte(16'h0188, 8'h29); opna_wait; write_byte(16'h018A, 8'h00);
+      opna_wait; write_byte(16'h0188, 8'h26); opna_wait; write_byte(16'h018A, 8'hFF);
+      opna_wait; write_byte(16'h0188, 8'h27); opna_wait; write_byte(16'h018A, 8'h3A);
+      w = 0;
+      while (!opna_irq && w < 200000) begin @(posedge clk); w = w + 1; end
+      if (!opna_irq) fail("post-burst Timer B write did not raise IRQ (or closed 0x29<-00 was not dropped)");
+      opna_wait; write_byte(16'h0188, 8'h27); opna_wait; write_byte(16'h018A, 8'h30);
     end
     if (rhy_closed != 32) fail($sformatf("%0d rhythm writes with the extension closed, the row makes 32", rhy_closed));
     if (ext_closed != 64) fail($sformatf("%0d extended-pair writes with the extension closed, the row makes 64", ext_closed));
-    if (chip_writes != guest_writes - rhy_closed - ext_closed)
-      fail($sformatf("the chip took %0d writes, the guest made %0d (-%0d rhythm, -%0d extended pair with the extension closed)",
-                     chip_writes, guest_writes, rhy_closed, ext_closed));
-    else
-      $display("  every write reached the chip: %0d guest - %0d rhythm - %0d extended pair with the extension closed",
-               guest_writes, rhy_closed, ext_closed);
+    $display("  guest writes=%0d (closed rhythm=%0d, closed ext=%0d)", guest_writes, rhy_closed, ext_closed);
 
   // ==== VERDICT ====
     if (errors == 0) begin

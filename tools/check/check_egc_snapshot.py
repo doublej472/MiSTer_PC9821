@@ -117,13 +117,27 @@ def check_reads(text):
     body = re.sub(r"reg\s*\[[^\]]*\]\s*acc_[a-z]+;", "", body)
     body = re.sub(r"acc_(?:access|fgbg|ope|sft|leng)\s*<=", "", body)
     body = re.sub(r"acc_ref_[a-z]+\s*<=", "", body)
-    for m in re.finditer(r"\bacc_(access|fgbg|ope|sft|leng)\b(\s*\[([^\]]+)\])?", body):
-        reg, idx = m.group(1), m.group(3)
-        if idx is None:
+    for m in re.finditer(r"\bacc_(access|fgbg|ope|sft|leng)\b", body):
+        reg = m.group(1)
+        j = m.end()
+        while j < len(body) and body[j].isspace():
+            j += 1
+        if j >= len(body) or body[j] != "[":
             continue
+        depth = 0
+        k = j
+        while k < len(body):
+            if body[k] == "[":
+                depth += 1
+            elif body[k] == "]":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        idx = body[j + 1:k]
         rng = re.fullmatch(r"\s*(\d+)\s*(?::\s*(\d+)\s*)?", idx)
         if rng is None:
-            if not re.search(r"acc_ope\[\{\s*1'b0\s*,", body):
+            if not (reg == "ope" and re.fullmatch(r"\{\s*1'b0\s*,[^}]+\}", idx.strip())):
                 problems.append("%s: data-dependent index %r with no leading constant 0"
                                 % (reg, idx))
             continue
@@ -237,6 +251,8 @@ PLANTS = [
      "acc_leng   <= 12'h01F;"),
     ("a read outside the narrowed vector", "assign plane_en[0] = !acc_access[0];",
      "assign plane_en[0] = !acc_access[7];"),
+    ("an unbounded dynamic index on another reg", "assign plane_en[0] = !acc_access[0];",
+     "assign plane_en[0] = !acc_access[read_plane];"),
     ("the two fgbg fields swapped", "acc_fgbg   <= {reg_fgbg[9:8], reg_fgbg[14:13]};",
      "acc_fgbg   <= {reg_fgbg[13:12], reg_fgbg[9:8]};"),
     ("a shadow reset that is not the image", "acc_ref_sft    <= 16'h0000;",

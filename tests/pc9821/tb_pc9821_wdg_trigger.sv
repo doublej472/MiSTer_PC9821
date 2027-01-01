@@ -27,6 +27,18 @@ module tb_pc9821_wdg_trigger;
       .path(path), .start(start)
   );
 
+  // Max-parameter instance: 32'hFFFF_FFFF must NOT overflow 32-bit $clog2(WDG_STALL + 1) to 1 bit.
+  wire [7:0] max_path;
+  wire       max_start;
+  pc9821_wdg_trigger #(
+      .WDG_STALL (32'hFFFF_FFFF),
+      .WDG_PERIOD(32'd4)
+  ) dut_max (
+      .clk(clk), .reset(reset), .cpu_run(cpu_run),
+      .hold(hold), .z_valid(z_valid), .z_ready(z_ready),
+      .path(max_path), .start(max_start)
+  );
+
   localparam [7:0] W = 8'h57;
   localparam [7:0] S = 8'h53;
   localparam [7:0] P = 8'h50;
@@ -73,8 +85,12 @@ module tb_pc9821_wdg_trigger;
         tick();
         guard = guard + 1;
       end
-      tick();
       got_path = path;
+      tick();
+      if (path !== got_path) begin
+        $display("  FAIL path changed between start cycle (%02x) and latched cycle (%02x)", got_path, path);
+        errors = errors + 1;
+      end
       cycles = guard;
       hold <= 1'b1;
       tick();
@@ -178,6 +194,61 @@ module tb_pc9821_wdg_trigger;
     until_trigger(got, cyc);
     check_byte("wedge after the guest starts W", got, W);
     check_int("the wedge after the guest starts fired at the full window", cyc, STALL);
+    idle_reset();
+
+    $display("check 8: reset initializes path to 'P' and hold freezes timers & path");
+    check_byte("post-reset default path P", path, P);
+    cpu_run <= 1'b1;
+    z_valid <= 1'b1;
+    z_ready <= 1'b0;
+    repeat (STALL / 2) tick();
+    hold <= 1'b1;
+    repeat (PERIOD) begin
+      tick();
+      if (start) begin
+        $display("  FAIL start asserted while hold=1");
+        errors = errors + 1;
+      end
+      if (path !== P) begin
+        $display("  FAIL path changed during hold: got %02x want %02x", path, P);
+        errors = errors + 1;
+      end
+    end
+    hold <= 1'b0;
+    until_trigger(got, cyc);
+    check_byte("post-hold wedge W", got, W);
+    check_int("post-hold remaining stall cycles", cyc, STALL - (STALL / 2));
+    idle_reset();
+
+    $display("check 9: completion at exact stall boundary suppresses wedged/idle");
+    cpu_run <= 1'b1;
+    z_valid <= 1'b1;
+    z_ready <= 1'b0;
+    repeat (STALL - 1) tick();
+    z_ready <= 1'b1; // completes on exact stalled cycle!
+    tick();
+    check_int("start suppressed by completion at stall boundary", start, 0);
+    idle_reset();
+
+    $display("check 10: idle beats period on coincidence");
+    cpu_run <= 1'b1;
+    z_valid <= 1'b1;
+    z_ready <= 1'b1;
+    repeat (PERIOD - STALL) tick();
+    z_valid <= 1'b0;
+    z_ready <= 1'b0;
+    until_trigger(got, cyc);
+    check_byte("coincident idle>period byte S", got, S);
+    check_int("coincident idle>period cycles", cyc, STALL);
+    idle_reset();
+
+    $display("check 11: max WDG_STALL=0xFFFFFFFF keeps WDG_PERIOD=4 heartbeat alive without false wedge");
+    cpu_run <= 1'b1;
+    z_valid <= 1'b1;
+    z_ready <= 1'b0;
+    repeat (4) tick();
+    check_int("max-stall instance fires period heartbeat at 4", max_start, 1);
+    check_byte("max-stall instance reports P (not W)", max_path, P);
     idle_reset();
 
     // ==== VERDICT ====

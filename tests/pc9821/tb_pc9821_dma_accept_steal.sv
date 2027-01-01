@@ -70,10 +70,9 @@ module tb_pc9821_dma_accept_steal;
   reg font_req = 0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
@@ -150,10 +149,9 @@ module tb_pc9821_dma_accept_steal;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -170,6 +168,8 @@ module tb_pc9821_dma_accept_steal;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
   // ==== THE BACKEND: the bridge's launch/ack contract, minus the hiding $fatal ====
   localparam integer ACK_LAT  = 4;
@@ -304,11 +304,10 @@ module tb_pc9821_dma_accept_steal;
       cpu_valid = 1'b1;
 
       g = 0;
-      while (!dut.buf_mem_valid && g < 200) begin @(negedge clk); g = g + 1; end
-      if (!dut.buf_mem_valid)
-        $fatal(1, "%0s: the CPU request never reached the backend (map_valid=%b buf_valid=%b pres_locked=%b in_rd_block=%b rt %0d/%0d b_state=%0d cpu_ready=%b)",
-               tag, dut.map_valid, dut.buf_mem_valid, dut.u_storebuf.pres_locked,
-               dut.u_storebuf.in_rd_block, dut.rt_wr, dut.rt_rd, b_state, cpu_ready);
+      while (!mem_valid && g < 200) begin @(negedge clk); g = g + 1; end
+      if (!mem_valid)
+        $fatal(1, "%0s: the CPU request never reached the backend (busy=%b mem_valid=%b b_state=%0d cpu_ready=%b)",
+               tag, cpu_mem_busy, mem_valid, b_state, cpu_ready);
 
       if (use_dma) begin
         repeat (k) @(negedge clk);
@@ -399,7 +398,7 @@ module tb_pc9821_dma_accept_steal;
         cpu_addr = 32'h0000_1000; cpu_be = 4'hF; cpu_burstcount = 8'd1;
         cpu_line_read = 1'b0; cpu_write = 1'b0; cpu_valid = 1'b1;
         g = 0;
-        while (!dut.buf_mem_valid && g < 200) begin @(negedge clk); g = g + 1; end
+        while (!mem_valid && g < 200) begin @(negedge clk); g = g + 1; end
         repeat (k) @(negedge clk);
       end
       dma_be = 4'b0100; dma_din = 32'd0;

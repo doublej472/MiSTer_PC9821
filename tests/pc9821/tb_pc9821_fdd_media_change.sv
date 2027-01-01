@@ -669,10 +669,10 @@ module tb_pc9821_fdd_media_change;
     read_one(2'd1, 1'b0, 8'h00, 8'h00, 8'h01, "M3 drive 1 reads the NEW image");
     check_sector(2, 8'h01, 8'h00, 1024, 1024);
 
-    // Each DOR reset restarts the drive-ready poll: docs/probes/XE10T-XE10-FDC2A.TXT RST_M.
+    // Each DOR reset restarts the 1.024 ms drive-ready poll: docs/probes/XE10T-XE10-FDC2A.TXT RST_M.
     n = 0;
-    while (fdc.poll_arm && (n < 2000000)) begin @(negedge clk); n = n + 1; end
-    if (fdc.poll_arm) $fatal(1, "TB_PC9821_FDD_MEDIA_CHANGE: the controller-reset poll never ran");
+    while (!irq && (n < 2000000)) begin @(negedge clk); n = n + 1; end
+    if (!irq) $fatal(1, "TB_PC9821_FDD_MEDIA_CHANGE: the controller-reset poll never ran");
     drain_sense(8'hC0);
 
     $display("PHASE M4 at %0t", $time);

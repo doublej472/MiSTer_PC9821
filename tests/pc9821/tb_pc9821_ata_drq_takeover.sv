@@ -1,6 +1,7 @@
 // tb_pc9821_ata_drq_takeover - a command written while a PIO data phase is pending (DRQ set,
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_DRQ_TAKEOVER: a command written to 0x064E while a PIO data phase is pending with BSY clear (DRQ set, words left to transfer) is EXECUTED the way NP2kai's ideio_o64e dispatches every command byte (cbus/ideio.c `drv->cmd = dat;` then `switch (dat)`): RECALIBRATE in the middle of a READ SECTORS sector ends with status 0x50 and the drive takes the next IDENTIFY; a second IDENTIFY in the middle of an IDENTIFY page restarts the page at word 0 (0x044A); a READ SECTORS in the middle of a WRITE SECTORS sector abandons the half-filled sector (no block write reaches the image) and reads the new LBA; a READ SECTORS issued while the old READ's read-ahead is still at the block adapter reads BSY, sends NO request until that read-ahead completes, then fetches exactly the new LBA and presents it with status 0x58; an SRST during that wait cancels the deferred command (no request, READY after the reset); and NOP (NP2kai `case 0x00: break`, no state change) leaves the data phase standing. A command written while a READ is busy waits for the outstanding sector and replaces it (tb_pc9821_ata_cmd_race S2, tb_pc9821_ata_ideki).
@@ -40,12 +41,13 @@ module tb_pc9821_ata_drq_takeover;
   reg [7:0] value;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(1'b1),
@@ -141,12 +143,13 @@ module tb_pc9821_ata_drq_takeover;
       rst_n = 0;
       repeat (4) @(negedge clk);
       rst_n = 1;
-      repeat (4) @(negedge clk);
+      repeat (64) @(negedge clk);
       ad_busy = 0;
       ad_reqs = 0;
       ad_writes = 0;
       write_byte(16'h0432, 8'h00);
-      if (dut.status_reg !== 8'h50) fail("reset_drive: not READY at scenario start");
+      read_byte(16'h074C, value);
+      if (value !== 8'h50) fail("reset_drive: not READY at scenario start");
     end
   endtask
 
@@ -176,8 +179,7 @@ module tb_pc9821_ata_drq_takeover;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    while (dut.current_cylinders !== 16'd7) @(negedge clk);
-    repeat (4) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     taskfile(8'h01, 8'h10);
@@ -223,7 +225,7 @@ module tb_pc9821_ata_drq_takeover;
     fire_done;
     repeat (3) @(negedge clk);
     read_byte(16'h064E, value);
-    if (value !== 8'h58 || dut.xfer_state !== 3'd3) fail("P3: the new read's sector is not presented");
+    if (value !== 8'h58 || dbg_state[4:2] !== 3'd3) fail("P3: the new read's sector is not presented");
     else $display("ok  P3 pio_write + READ SECTORS");
 
     reset_drive;
@@ -232,7 +234,7 @@ module tb_pc9821_ata_drq_takeover;
     repeat (3) @(negedge clk);
     fire_done;
     repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd3 || !ad_busy) fail("P4 setup: expected X_PIO_READ with the read-ahead in flight");
+    if (dbg_state[4:2] !== 3'd3 || !ad_busy) fail("P4 setup: expected X_PIO_READ with the read-ahead in flight");
     reqs_before = ad_reqs;
     taskfile(8'h01, 8'h60);
     write_byte(16'h064E, 8'h20);

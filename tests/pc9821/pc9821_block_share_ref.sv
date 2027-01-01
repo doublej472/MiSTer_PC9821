@@ -182,8 +182,8 @@ module pc9821_block_share_ref (
 
   wire a_want = a_pend;
   wire b_want = b_pend;
-  wire grant_a_now = a_want && (!b_want || !last_owner);
-  wire grant_b_now = b_want && (!a_want ||  last_owner);
+  wire grant_a_now = a_want && (!b_want ||  last_owner);
+  wire grant_b_now = b_want && (!a_want || !last_owner);
   wire granting    = (arb == ARB_IDLE) && (a_want || b_want);
   wire grant_a     = granting && grant_a_now;
   wire grant_b     = granting && grant_b_now;

@@ -33,6 +33,7 @@ module tb_pc9821_opna_ssg_strobe;
   wire [3:0] psg_addr;
   wire [7:0] psg_data;
   wire       psg_wr_n;
+  wire [7:0] psg_dout;
 
   // The memory-mapped-register block of the OPNA, configured exactly as jt08 drives jt12_top
   // (jt08.v:76 `.use_lfo(1),.use_ssg(1), .num_ch(6), .use_pcm(0), .use_adpcm(2),`, use_chipid=1).
@@ -159,7 +160,7 @@ module tb_pc9821_opna_ssg_strobe;
       .wr_n   (psg_wr_n),
       .din    (psg_data),
       .sel    (1'b1),
-      .dout   (),
+      .dout   (psg_dout),
       .sound  (),
       .A      (),
       .B      (),
@@ -202,20 +203,45 @@ module tb_pc9821_opna_ssg_strobe;
 
     bus_write(2'd0, 8'h07);
     bus_write(2'd1, 8'hA5);
+    if (psg_wr_n !== 1'b1)
+      fail("psg_wr_n did not deassert on the host clock after SSG data write");
     bus_write(2'd0, 8'hB1);
+    repeat (2) @(negedge clk);
 
-    if (u_psg.regarray[1] !== 8'h00) begin
+    // psg_addr == 4'h1 (read_mask 8'h0F); stale 0xA5 would corrupt it to 0x05.
+    if (psg_dout !== 8'h00) begin
       fail("SSG register 1 was corrupted to a stale data byte (want power-on reset 0x00)");
-      $display("  regarray[1] = %02x, psg_wr_n = %0b, psg_addr = %0d, psg_data = %02x",
-               u_psg.regarray[1], psg_wr_n, psg_addr, psg_data);
+      $display("  psg_dout = %02x, psg_wr_n = %0b, psg_addr = %0d, psg_data = %02x",
+               psg_dout, psg_wr_n, psg_addr, psg_data);
+    end
+
+    // Also test full 8-bit register 2 (read_mask 8'hFF) for the same stale-strobe hazard.
+    bus_write(2'd0, 8'h07);
+    bus_write(2'd1, 8'hA5);
+    bus_write(2'd0, 8'hB2);
+    repeat (2) @(negedge clk);
+    if (psg_dout !== 8'h00) begin
+      fail("SSG register 2 was corrupted to a stale data byte (want power-on reset 0x00)");
+      $display("  psg_dout = %02x, psg_wr_n = %0b, psg_addr = %0d, psg_data = %02x",
+               psg_dout, psg_wr_n, psg_addr, psg_data);
     end
 
     bus_write(2'd0, 8'h01);
     bus_write(2'd1, 8'h5A);
-    if (u_psg.regarray[1] !== 8'h5A) begin
-      fail("a direct SSG write to register 1 did not land (instrumentation broken)");
-      $display("  regarray[1] = %02x, psg_wr_n = %0b, psg_addr = %0d, psg_data = %02x",
-               u_psg.regarray[1], psg_wr_n, psg_addr, psg_data);
+    repeat (2) @(negedge clk);
+    if (psg_dout !== 8'h0A) begin
+      fail("a direct SSG write to register 1 did not land (want 0x0A after 4-bit read mask)");
+      $display("  psg_dout = %02x, psg_wr_n = %0b, psg_addr = %0d, psg_data = %02x",
+               psg_dout, psg_wr_n, psg_addr, psg_data);
+    end
+
+    bus_write(2'd0, 8'h02);
+    bus_write(2'd1, 8'h5A);
+    repeat (2) @(negedge clk);
+    if (psg_dout !== 8'h5A) begin
+      fail("a direct SSG write to register 2 did not land (want 0x5A)");
+      $display("  psg_dout = %02x, psg_wr_n = %0b, psg_addr = %0d, psg_data = %02x",
+               psg_dout, psg_wr_n, psg_addr, psg_data);
     end
 
     // ==== VERDICT ====

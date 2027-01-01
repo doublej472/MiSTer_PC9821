@@ -27,7 +27,7 @@ module tb_pc9821_opna_shadow_reset;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
     .clk(clk), .reset(reset),
-    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd),
     .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
     .extend(1'b0),
     .joystick(6'b111111),
@@ -114,8 +114,7 @@ module tb_pc9821_opna_shadow_reset;
     wait_clk(8);
     @(negedge clk); reset = 0;
     read_reg(8'h0F, v);
-    $display("PROBE first reg 0F read after a short reset: %02x (reset image: FF, stale: 80) ssg_seed=%0d",
-             v, dut.ssg_seed);
+    $display("PROBE first reg 0F read after a short reset: %02x (reset image: FF, stale: 80)", v);
     if (v !== 8'hFF)
       fail("F1: the first reg 0F read after a reset is NOT the reset image 0xFF");
 

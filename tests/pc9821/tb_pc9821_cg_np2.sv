@@ -114,7 +114,7 @@ module tb_pc9821_cg_np2;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut_mem (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
-      .clk(clk_sys), .reset(reset),
+      .clk(clk_sys), .reset(reset), .cpu_reset_n(1'b1), .cpu_mem_busy(),
       .top_bank(top_bank), .ide_rom_enable(ide_rom_enable), .d8_bank(2'b00), .ide_ram_gate(1'b1),
       .bios_ram_gate(bios_ram_gate),
       .win0_sel(win0_sel), .win0_sel_moved(win0_sel != 8'h08),
@@ -137,9 +137,8 @@ module tb_pc9821_cg_np2;
       .cg_win_dout(cg_win_dout), .cg_win_din(cg_win_din), .cg_win_we(cg_win_we),
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
-      .fmem_addr(fmem_addr), .fmem_din(fmem_din),
-      .fmem_valid(fmem_valid), .fmem_write(fmem_write),
-      .fmem_be(fmem_be), .fmem_burstcount(fmem_burstcount),
+      .fmem_addr(fmem_addr),
+      .fmem_valid(fmem_valid), .fmem_burst(fmem_burstcount),
       .fmem_ready(fmem_ready), .fmem_dout(fmem_dout),
       .fmem_resp_valid(fmem_resp_valid),
       .mem_addr(mem_addr), .mem_din(mem_din), .mem_din_hi(mem_din_hi),
@@ -172,7 +171,7 @@ module tb_pc9821_cg_np2;
 
   pc9821_gdc_text_dut dut_gdc (
       .clk_sys(clk_sys), .rst_n_sys(!reset),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .pixel_ce(1'b1), .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),

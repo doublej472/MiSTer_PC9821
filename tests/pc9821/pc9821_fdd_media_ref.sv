@@ -1,12 +1,15 @@
 // TEST REFERENCE: pc9821_fdd_media as of ad9ed84c (before the FD-a accept-time raw offset), renamed; tb_pc9821_fdd_media_equiv proves the shipped module against it.
-// SYNC (marked below): `writeprotect` outside the reset domain (NP2kai fdd_d88.c:306); the sector-size N >= 8 clamp starts at bit 3 (NP2kai fdd_d88.c, 128 << 8).
+// SYNC (marked below): `writeprotect` outside the reset domain (NP2kai fdd_d88.c:306); the sector-size N >= 8 clamp starts at bit 3 (NP2kai fdd_d88.c, 128 << 8); gate ST_DATA/w_byte/w_last on rdy/bready, assert on adv && !rdy, and clear blk_req_wr on accept (tracking in-flight write in rwrite).
 // D88: fd_type major 0/1/2 = DISKTYPE_2D/2DD/2HD (NP2kai fddfile.h:42); track index (C << 1) | H (fdd_d88.c:381 `(fdc.ncn << 1) + fdc.hd`); a read returns min(128 << N, size) file bytes, zero-filled (fdd_read_d88, :400-447).
 // RAW: geometry rows of NP2kai fdd_xdf.c supportxdf (:20-74); sector offset ((((C*2+H) * sects) + R-1) << (7 + N)) (fdd_read_xdf :352-355); N mismatch fails 0xC0 (:341-343).
 // READ ID: fdd_readid_d88 (fdd_d88.c:494-552), fdd_readid_common (fddfile.c:319-345).
 
 `default_nettype none
 
-module pc9821_fdd_media_ref (
+module pc9821_fdd_media_ref #(
+    // SYNC: mirror ASSERT_ADV_RDY contract check parameter.
+    parameter ASSERT_ADV_RDY = 1
+) (
     input wire clk,
     input wire reset,
 
@@ -157,6 +160,7 @@ module pc9821_fdd_media_ref (
   reg         bready;
   reg         bwant;
   reg         rbusy;
+  reg         rwrite; // SYNC: track in-flight write direction while blk_req_wr clears on accept.
   reg  [ 9:0] foff;
   reg  [15:0] blk_lba;
   reg  [20:0] img_left;
@@ -194,7 +198,7 @@ module pc9821_fdd_media_ref (
   wire        abort_req  = !reset && in_request && mnt_ev[req_u];
   wire        req_accept = !reset && (st == ST_READY) && req && present[unit[0]] && !mnt_ev[unit[0]];
   wire        blk_fail   = blk_done && blk_err && !bstale &&
-                           (blk_req_wr || (blk_req_lba == blk_lba)) && !req_accept;
+                           (rwrite || (blk_req_lba == blk_lba)) && !req_accept;
   wire        fail_ctx   = blk_fail && (in_request || (st == ST_MNT));
   wire        abort_fdc  = !reset && abort && in_request && (st != ST_WB);
   wire        abort_now  = abort_req || fail_ctx || abort_fdc;
@@ -246,14 +250,15 @@ module pc9821_fdd_media_ref (
   // 128 << N clamped at N >= 8 (NP2kai fdd_d88.c); SYNC: the clamp starts at bit 3, as in the shipped module.
   wire [15:0] rq_sec_bytes = (rq_n[7:3] != 5'd0) ? 16'd32768 : (16'd128 << rq_n[2:0]);
 
-  wire        w_byte    = rq_wr && adv && (st == ST_DATA) && (file_left != 16'd0) &&
+  // SYNC: gate w_byte on bready and w_last on rdy in ST_DATA.
+  wire        w_byte    = rq_wr && adv && bready && (st == ST_DATA) && (file_left != 16'd0) &&
                           !reset && !abort_now;
   wire        w_wrap    = w_byte && (foff == 10'd511);
   wire        w_word_we = w_byte && (foff[0] || (file_left == 16'd1));
   wire [15:0] w_word    = foff[0] ? {din, (wlo_v ? wlo : cur_word[7:0])}
                                   : {cur_word[15:8], din};
   wire        w_dirty   = w_wrap ? 1'b0 : (bdirty || w_byte);
-  wire        w_last    = rq_wr && adv && (st == ST_DATA) && (emit_left == 16'd1) &&
+  wire        w_last    = rq_wr && adv && rdy && (st == ST_DATA) && (emit_left == 16'd1) &&
                           !reset && !abort_now;
   wire        w_sched   = w_wrap || (w_last && w_dirty);
 
@@ -293,14 +298,15 @@ module pc9821_fdd_media_ref (
   assign hdrv  = ahdrv;
   assign err   = aerr;
 
-  task automatic consume();
+  // SYNC: P0-01 do not schedule a wasted post-sector prefetch block read.
+  task automatic consume(input want_next);
     begin
       if (img_left != 21'd0) img_left <= img_left - 21'd1;
       if (foff == 10'd511) begin
         foff    <= 10'd0;
         blk_lba <= blk_lba + 16'd1;
         bready  <= 1'b0;
-        bwant   <= 1'b1;
+        if (want_next) bwant <= 1'b1;
       end else begin
         foff <= foff + 10'd1;
       end
@@ -327,6 +333,7 @@ module pc9821_fdd_media_ref (
       bready       <= 1'b0;
       bwant        <= 1'b0;
       rbusy        <= 1'b0;
+      rwrite       <= 1'b0;
       bstale       <= 1'b0;
       blk_req_rd   <= 1'b0;
       blk_req_wr   <= 1'b0;
@@ -373,28 +380,35 @@ module pc9821_fdd_media_ref (
       rq_idx       <= 8'h00;
       for (i = 0; i < 16;  i = i + 1) hb[i] <= 8'h00;
     end else begin
-      // SYNC: do not launch a pending writeback or read on an abort_now / walk_en cycle.
+      // SYNC: do not launch a pending writeback or read on an abort_now / walk_en cycle;
+      // clear blk_req_wr alongside blk_req_rd on accept/done and track in-flight write in rwrite.
       if (!abort_now && !walk_en && wbwant && !rbusy && !blk_req_rd) begin
         blk_req_lba <= wb_lba;
         blk_req_wr  <= 1'b1;
         blk_slot    <= req_u;
         blk_req_rd  <= 1'b1;
         rbusy       <= 1'b1;
+        rwrite      <= 1'b1;
         wbwant      <= 1'b0;
-      end else if (!abort_now && !walk_en && bwant && !rbusy && !blk_req_rd) begin
+      end else if (!abort_now && !walk_en && !req_accept && bwant && !rbusy && !blk_req_rd &&
+                   (st != ST_NONE) && (st != ST_READY) && (st != ST_PARSE) && (st != ST_WB)) begin
         blk_req_lba <= blk_lba;
         blk_req_wr  <= 1'b0;
         blk_slot    <= (st == ST_MNT) ? mnt_u : req_u;
         blk_req_rd  <= 1'b1;
         rbusy       <= 1'b1;
+        rwrite      <= 1'b0;
         bwant       <= 1'b0;
       end
-      if (blk_done || (blk_req_rd && blk_busy)) blk_req_rd <= 1'b0;
+      if (blk_done || (blk_req_rd && blk_busy)) begin
+        blk_req_rd <= 1'b0;
+        blk_req_wr <= 1'b0;
+      end
       if (blk_done) begin
         rbusy  <= 1'b0;
         bstale <= 1'b0;
-        if (!bstale && !blk_err && !walk_en && !abort_now && !req_accept && !blk_req_wr &&
-            (blk_req_lba == blk_lba))
+        if (!bstale && !blk_err && !walk_en && !abort_now && !req_accept && !rwrite &&
+            (blk_slot == ((st == ST_MNT) ? mnt_u : req_u)) && (blk_req_lba == blk_lba))
           bready <= 1'b1;
       end else if ((walk_en || abort_now || req_accept) && rbusy) begin
         bstale <= 1'b1;
@@ -427,7 +441,7 @@ module pc9821_fdd_media_ref (
           ST_NONE: ;
 
           ST_MNT: if (bready) begin
-            consume();
+            consume(1'b1);
             if (mcnt == 11'h01A) fd_protect <= cur_byte;
             if (mcnt == 11'h01B) fd_type <= cur_byte;
             if (mcnt == 11'h01C) begin fd_size[mnt_u][7:0]  <= cur_byte; fd_size[mnt_u][21] <= 1'b0; end
@@ -625,8 +639,9 @@ module pc9821_fdd_media_ref (
                 // Walk bounded by the track's count (fdd_d88.c:250-252), hard bound 40.
                 if (({8'd0, seen} + 16'd1 >= hdr_sectors) || (seen >= 8'd39) ||
                     (img_left < 21'd16)) begin
-                  aerr <= 1'b1;
-                  st   <= ST_READY;
+                  aerr  <= 1'b1;
+                  bwant <= 1'b0;
+                  st    <= ST_READY;
                 end else begin
                   skip_left <= hdr_size;
                   hi        <= 5'd0;
@@ -636,10 +651,11 @@ module pc9821_fdd_media_ref (
             end else if (bready && (img_left != 21'd0)) begin
               hb[hi[3:0]] <= cur_byte;
               hi  <= hi + 5'd1;
-              consume();
+              consume(1'b1);
             end else if (bready) begin
-              aerr <= 1'b1;
-              st   <= ST_READY;
+              aerr  <= 1'b1;
+              bwant <= 1'b0;
+              st    <= ST_READY;
             end
           end
 
@@ -647,17 +663,19 @@ module pc9821_fdd_media_ref (
             st <= ST_SCAN;
           end else if (bready && (img_left != 21'd0)) begin
             skip_left <= skip_left - 16'd1;
-            consume();
+            consume(img_left > 21'd1);
           end else if (bready) begin
-            aerr <= 1'b1;
-            st   <= ST_READY;
+            aerr  <= 1'b1;
+            bwant <= 1'b0;
+            st    <= ST_READY;
           end
 
-          ST_DATA: if (adv) begin
+          // SYNC: ignore adv while !rdy in ST_DATA.
+          ST_DATA: if (adv && rdy) begin
             emit_left <= emit_left - 16'd1;
             if (file_left != 16'd0) begin
               file_left <= file_left - 16'd1;
-              consume();
+              consume((emit_left != 16'd1) && (file_left != 16'd1) && (img_left > 21'd1));
             end
             if (w_byte) begin
               wlo   <= din;
@@ -668,10 +686,13 @@ module pc9821_fdd_media_ref (
               wb_lba <= blk_lba;
             end
             if (w_byte || w_last) bdirty <= w_last ? 1'b0 : w_dirty;
-            if (emit_left == 16'd1) st <= rq_wr ? ST_WB : ST_READY;
+            if (emit_left == 16'd1) begin
+              bwant <= 1'b0;
+              st    <= rq_wr ? ST_WB : ST_READY;
+            end
           end
 
-          ST_WB: if (!wbwant && !(rbusy && blk_req_wr)) st <= ST_READY;
+          ST_WB: if (!wbwant && !(rbusy && rwrite)) st <= ST_READY;
 
           default: st <= ST_READY;
         endcase
@@ -684,7 +705,11 @@ module pc9821_fdd_media_ref (
       end
   end
 
-`ifndef SYNTHESIS
+  // synthesis translate_off
+  // SYNC: mirror ST_DATA adv && !rdy contract check.
+  always @(posedge clk)
+    if (ASSERT_ADV_RDY && !reset && adv && (st == ST_DATA) && !abort_now && !rdy && (emit_left != 16'd0))
+      $fatal(1, "pc9821_fdd_media_ref: adv asserted in ST_DATA while !rdy");
   always @(posedge clk)
     if (!reset && w_sched && wbwant)
       $error("pc9821_fdd_media: a write-back scheduled while one is still owed (a block would be lost)");
@@ -692,7 +717,7 @@ module pc9821_fdd_media_ref (
     if (!reset && rdy && !present[req_u])
       $error("pc9821_fdd_media: rdy for drive %0d with no medium (a media change leaked a byte)",
              req_u);
-`endif
+  // synthesis translate_on
 
 endmodule
 

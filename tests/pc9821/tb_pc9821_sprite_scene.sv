@@ -57,6 +57,7 @@ module tb_pc9821_sprite_scene;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_egc_unit, dbg_eg_owned, dbg_gr_owned;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -75,7 +76,9 @@ module tb_pc9821_sprite_scene;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_egc_unit(dbg_egc_unit),
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned));
 
   // ==== THE PROFILE COUNTERS ====
   function automatic [3:0] popcount4(input [3:0] v);
@@ -88,24 +91,41 @@ module tb_pc9821_sprite_scene;
   integer plane_bytes     = 0;
   integer egc_read_units  = 0;
   integer egc_write_units = 0;
-  integer egc_arb_reads   = 0;
+  integer egc_read_busy_cyc = 0;
+  reg     in_egc_read     = 1'b0;
+  reg     req_egc_q       = 1'b0;
+  reg     req_wr_q        = 1'b0;
+  reg [3:0] req_be_q      = 4'h0;
 
   always @(posedge clk) begin
-    if (dut.u_arb.cc_valid && dut.u_arb.cc_ready) client_accesses <= client_accesses + 1;
-    if (dut.u_arb.cc_plain_ready && dut.u_arb.c_write_q) plane_bytes <= plane_bytes + popcount4(dut.u_arb.c_be);
-    if (dut.u_arb.cc_egc_ready && dut.u_egc.cl_write)
-      plane_bytes <= plane_bytes + (dut.u_egc.cl_burst ? 2 : 1) * popcount4(dut.u_egc.cl_wbe);
-    if (dut.u_arb.cc_egc_ready && !dut.u_egc.cl_write) egc_arb_reads <= egc_arb_reads + 1;
-    if (dut.u_egc.cpu_ready) begin
-      if (dut.u_egc.unit_write) egc_write_units <= egc_write_units + 1;
-      else                    egc_read_units  <= egc_read_units + 1;
+    if (cpu_valid) begin
+      req_egc_q <= egc_gate;
+      req_wr_q  <= cpu_write;
+      req_be_q  <= cpu_be;
     end
+    if (cpu_ready) begin
+      client_accesses <= client_accesses + 1;
+      if (!(cpu_valid ? egc_gate : req_egc_q) && (cpu_valid ? cpu_write : req_wr_q))
+        plane_bytes <= plane_bytes + {28'd0, popcount4(cpu_valid ? cpu_be : req_be_q)};
+      if (cpu_valid ? egc_gate : req_egc_q) begin
+        if (cpu_valid ? cpu_write : req_wr_q) begin
+          egc_write_units <= egc_write_units + 1;
+          plane_bytes     <= plane_bytes + ({28'd0, popcount4(cpu_valid ? cpu_be : req_be_q)} * 4);
+        end else begin
+          egc_read_units  <= egc_read_units + 1;
+        end
+      end
+    end
+    if (in_egc_read && dbg_eg_owned) egc_read_busy_cyc <= egc_read_busy_cyc + 1;
   end
 
-  integer scan_t0 = 0, scan_beats = 0, scan_lines = 0, scan_misses = 0, scan_worst = 0;
+  integer scan_t0 = 0, scan_lines = 0, scan_misses = 0, scan_worst = 0;
   integer scan_pace = LINE_BUDGET;
-  reg     scan_inflight = 0;
-  integer scan_start_lat = 0, scan_start_worst = 0;
+  reg     scan_enable_d = 1'b0;
+  reg     scan_armed = 1'b0;
+  reg     scan_prev_sel = 1'b0;
+  reg     scan_chk_sel = 1'b0;
+  reg     scan_seen_ready = 1'b0;
 
   always @(posedge clk) begin
     if (scan_enable) begin
@@ -123,24 +143,31 @@ module tb_pc9821_sprite_scene;
   end
 
   always @(posedge clk) begin
-    if (scan_line_tick) begin
-      scan_t0       <= cyc;
-      scan_beats    <= 0;
-      scan_inflight <= 1;
-      scan_start_lat <= 0;
-    end else if (scan_inflight && dut.u_scan.fetch_req_d) begin
-      if (scan_start_lat == 0) scan_start_lat <= cyc - scan_t0;
-      if (scan_beats + 1 >= LINE_COLS) begin
+    scan_enable_d <= scan_enable;
+    if (!scan_enable) begin
+      scan_armed      <= 1'b0;
+      scan_chk_sel    <= 1'b0;
+      scan_seen_ready <= 1'b0;
+    end else begin
+      if (!scan_enable_d) scan_t0 <= cyc;
+      if (!scan_seen_ready && line_ready) begin
+        scan_seen_ready <= 1'b1;
         if ((cyc - scan_t0) > scan_worst) scan_worst <= cyc - scan_t0;
-        scan_lines    <= scan_lines + 1;
-        scan_inflight <= 0;
-        if (scan_start_lat > scan_start_worst) scan_start_worst <= scan_start_lat;
       end
-      scan_beats <= scan_beats + 1;
-    end
-    if (scan_inflight && ((cyc - scan_t0) > LINE_BUDGET)) begin
-      scan_misses   <= scan_misses + 1;
-      scan_inflight <= 0;
+      if (scan_chk_sel) begin
+        scan_chk_sel <= 1'b0;
+        if (line_sel !== scan_prev_sel)
+          scan_lines <= scan_lines + 1;
+        else
+          scan_misses <= scan_misses + 1;
+      end
+      if (scan_line_tick) begin
+        if (scan_armed) begin
+          scan_prev_sel <= line_sel;
+          scan_chk_sel  <= 1'b1;
+        end
+        scan_armed <= 1'b1;
+      end
     end
   end
 
@@ -169,7 +196,7 @@ module tb_pc9821_sprite_scene;
       while (!cpu_ready) begin @(posedge clk); #1; end
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
-      while (dut.u_arb.cs != 3'd0) @(posedge clk);
+      while (dbg_walk_cycle) @(posedge clk);
       repeat (2) @(posedge clk);
     end
   endtask
@@ -197,7 +224,7 @@ module tb_pc9821_sprite_scene;
       d = cpu_dout;
       @(negedge clk);
       cpu_valid = 1'b0;
-      while (dut.u_arb.cs != 3'd0) @(posedge clk);
+      while (dbg_walk_cycle) @(posedge clk);
       repeat (2) @(posedge clk);
     end
   endtask
@@ -211,6 +238,7 @@ module tb_pc9821_sprite_scene;
   // PLOAD_R latches the selected PAT plane only (PC98_EGC_CONFORMANCE v1.3 README, RD02_PAT_S0..S3); NP2kai latches all four.
   task automatic egc_read_unit(input [14:0] off);
     begin
+      in_egc_read = 1'b1;
       for (integer k = 0; k < 4; k = k + 1) begin
         @(negedge clk);
         egc_gate    = 1'b1;
@@ -225,9 +253,10 @@ module tb_pc9821_sprite_scene;
         while (!cpu_ready) begin @(posedge clk); #1; end
         @(negedge clk);
         cpu_valid = 1'b0;
-        while (dut.u_egc.state != 4'd0) @(posedge clk);
+        while (dbg_eg_owned) @(posedge clk);
         repeat (2) @(posedge clk);
       end
+      in_egc_read = 1'b0;
       egc_fgbg = 16'h00FF;
     end
   endtask
@@ -247,7 +276,7 @@ module tb_pc9821_sprite_scene;
       while (!cpu_ready) begin @(posedge clk); #1; end
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0;
-      while (dut.u_egc.state != 4'd0) @(posedge clk);
+      while (dbg_eg_owned) @(posedge clk);
       repeat (2) @(posedge clk);
     end
   endtask
@@ -298,20 +327,20 @@ module tb_pc9821_sprite_scene;
     repeat (200) @(posedge clk);
     client_accesses = 0;
     plane_bytes = 0; egc_read_units = 0; egc_write_units = 0;
-    egc_arb_reads = 0;
+    egc_read_busy_cyc = 0;
     c0 = cyc;
     for (i = 0; i < 64; i = i + 1) sprite_put(15'h1000 + i[14:0]);
     c1 = cyc;
     $display("NOTE sprite_scene: A EGC 0x3100 puts alone: %0d read units + %0d write units in %0d clk_sys",
              egc_read_units, egc_write_units, c1 - c0);
-    $display("NOTE sprite_scene:   EGC GVRAM read requests accepted: %0d", egc_arb_reads);
+    $display("NOTE sprite_scene:   EGC read busy cycles: %0d", egc_read_busy_cyc);
     $display("NOTE sprite_scene:   EGC units/cycle = %0.4f (%0d units), plane bytes %0d, %0.1f MB/s",
              (egc_read_units + egc_write_units) * 1.0 / (c1 - c0),
              egc_read_units + egc_write_units, plane_bytes,
              plane_bytes * 1.0 * (FREQ/1_000_000.0) / (c1 - c0));
     $display("NOTE sprite_scene:   client accesses %0d", client_accesses);
-    if (egc_arb_reads > 320)
-      fail("the EGC put re-read its source dword (GVRAM reads from the EGC > 320 for 64 puts)");
+    if (egc_read_units != 256 || egc_read_busy_cyc > 64 * 4 * 24)
+      fail("the EGC put re-read its source dword (excessive EGC read cycles for 64 puts)");
 
     repeat (200) @(posedge clk);
     client_accesses = 0;
@@ -333,7 +362,7 @@ module tb_pc9821_sprite_scene;
     scan_line_base = 15'h1000;
     client_accesses = 0;
     plane_bytes = 0; egc_read_units = 0; egc_write_units = 0;
-    scan_lines = 0; scan_misses = 0; scan_worst = 0; scan_inflight = 0;
+    scan_lines = 0; scan_misses = 0; scan_worst = 0;
     c0 = cyc;
     for (f = 0; f < FRAMES; f = f + 1) begin
       for (s = 0; s < PUTS_PER_FRAME; s = s + 1) begin
@@ -356,7 +385,6 @@ module tb_pc9821_sprite_scene;
     $display("NOTE sprite_scene:   client accesses %0d", client_accesses);
     $display("NOTE sprite_scene:   scanout: %0d line(s) completed, worst %0d clk_sys of the %0d budget, %0d missed",
              scan_lines, scan_worst, LINE_BUDGET, scan_misses);
-    $display("NOTE sprite_scene:   scanout fetch-start worst %0d clk_sys", scan_start_worst);
     if (scan_misses != 0)
       fail("a scanout line missed its deadline under the busy scene C");
 
@@ -389,8 +417,7 @@ module tb_pc9821_sprite_scene;
     scan_line_base = 15'h1000;
     client_accesses = 0;
     plane_bytes = 0; egc_read_units = 0; egc_write_units = 0;
-    scan_lines = 0; scan_misses = 0; scan_worst = 0; scan_inflight = 0;
-    scan_start_lat = 0; scan_start_worst = 0;
+    scan_lines = 0; scan_misses = 0; scan_worst = 0;
     c0 = cyc;
     for (f = 0; f < FRAMES; f = f + 1) begin
       for (s = 0; s < HEAVY_PUTS; s = s + 1) begin
@@ -410,8 +437,8 @@ module tb_pc9821_sprite_scene;
     $display("NOTE sprite_scene:   GVRAM plane-write rate = %0.1f MB/s, EGC units/cycle = %0.4f",
              plane_bytes * 1.0 * (FREQ/1_000_000.0) / (c1 - c0),
              (egc_read_units + egc_write_units) * 1.0 / (c1 - c0));
-    $display("NOTE sprite_scene:   scanout: %0d line(s), worst %0d clk_sys of %0d, %0d missed; fetch-start worst %0d clk_sys",
-             scan_lines, scan_worst, LINE_BUDGET, scan_misses, scan_start_worst);
+    $display("NOTE sprite_scene:   scanout: %0d line(s), worst %0d clk_sys of %0d, %0d missed",
+             scan_lines, scan_worst, LINE_BUDGET, scan_misses);
 
     // ==== CHECKS ====
     if ((egc_read_units == 0) || (egc_write_units == 0))

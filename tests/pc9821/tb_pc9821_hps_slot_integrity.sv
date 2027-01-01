@@ -1,5 +1,6 @@
 
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_HPS_SLOT_INTEGRITY: Every sector the hard disk's block path (pc9821_block_share -> pc9821_block_io) delivers is the image's own sector while the CD-ROM (pc9821_atapi, hps_io slot 4) streams CD-DA through the SAME word bus, however the disk's request lands against the CD's transfer, and the CD-DA samples are the audio sectors' own samples with none of the disk's words in them: the host model is hps_io-shaped (ONE slot served at a time, ONE shared sd_buff_wr/addr/dout bus, a per-slot sd_ack that is high only for the slot being served), the disk requests are issued 2..700 clk after the CD's transfer is acknowledged so they wait in the engine while the CD's words go by, and every expected byte is the host model's own image (a function of sector and byte index), never the RTL's.
@@ -90,9 +91,15 @@ module tb_pc9821_hps_slot_integrity;
       else pm_n <= pm_n + 10'd1;
     end
   end
+  `PC9821_ATAPI_ADDR_DECODE(cd_dec, io_addr)
+  `PC9821_ATAPI_BANK_LATCH(cd_dec, clk, rst_n, io_wr, io_addr, io_din)
   pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b1)) cd (
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
+      .io_rd(io_rd), .io_wr(io_wr),
+      .tf_sel(cd_dec_tf_sel), .tf_reg(cd_dec_tf_reg),
+      .ctl_sel(cd_dec_ctl_sel), .ctl_addr(cd_dec_ctl_addr),
+      .bank1_in(cd_dec_bank1), .bank_b2_in(cd_dec_bank_b2),
+      .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq),
       .img_mounted(cd_img_mounted), .img_size(cd_img_size),
       .sd_lba(cd_sd_lba), .sd_blk_cnt(cd_sd_blk_cnt), .sd_rd(cd_sd_rd), .sd_ack(cd_sd_ack),

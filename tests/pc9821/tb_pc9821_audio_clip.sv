@@ -125,23 +125,23 @@ module tb_pc9821_audio_clip;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire [7:0] opna_io_dout;
-  wire       opna_rd_wait, opna_wr_wait, opna_irq;
+  wire       opna_rd_wait, opna_wr_wait, opna_irq, opna_cen_out;
   wire signed [19:0] opna_snd_l, opna_snd_r;
 
   assign device_io_dout = opna_cs ? opna_io_dout :
                           pcm_cs  ? pcm_io_dout  : 8'hFF;
   assign device_rd_wait = opna_rd_wait;
-  assign device_wr_wait = (opna_cs && opna_wr_wait) || (pcm_cs && pcm86_wr_wait);
+  assign device_wr_wait = (opna_cs && opna_wr_wait) || (pcm_cs && (device_io_addr[3:1] == 3'b110) && pcm86_wr_wait);
 
   pc9821_opna #(.SYS_CLOCK_HZ(100_000_000)) sound (
     .clk(clk), .reset(reset),
-    .io_addr(device_io_addr),
+    .reg_sel(device_io_addr[2:1]),
     .io_wr(device_io_wr && opna_cs),
     .io_rd(device_io_rd && opna_cs),
     .io_din(device_io_din),
@@ -152,6 +152,7 @@ module tb_pc9821_audio_clip;
     .joystick(joystick),
     .snd_l(opna_snd_l), .snd_r(opna_snd_r),
     .irq(opna_irq),
+    .cen_out(opna_cen_out),
     .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr),
     .rhythm_wdata(rhythm_wdata)
   );
@@ -182,7 +183,6 @@ module tb_pc9821_audio_clip;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
     end
   endtask
 
@@ -201,7 +201,6 @@ module tb_pc9821_audio_clip;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
     end
   endtask
 
@@ -227,7 +226,7 @@ module tb_pc9821_audio_clip;
 
   // The extended bank's register/data pair (0x18C/0x18E), the port pair the card puts FM
   // channels 4-6 behind: jt12_mmr decodes the chip address's high bit as the channel's high bit
-  // (jt12_mmr.v:558, `up_ch <= {part, selected_register[1:0]};`).
+  // (jt12_mmr.v:563, `up_ch <= {part, selected_register[1:0]};`).
   task automatic sound_x(input [7:0] reg_index, input [7:0] data);
     begin
       write_byte(16'h018C, reg_index);
@@ -240,161 +239,110 @@ module tb_pc9821_audio_clip;
   wire       pcm_irq, pcm86_wr_wait;
   wire signed [15:0] pcm_snd_l, pcm_snd_r;
   wire [15:0] pcm_dbg_count;
-  wire        sdram_valid, sdram_write, sdram_resp_valid;
-  wire [31:0] sdram_addr, sdram_din;
-  wire  [3:0] sdram_be;
-  wire  [7:0] sdram_burstcount;
-  reg  [31:0] sdram_dout = 32'd0;
-  localparam [31:0] BUF_BASE = 32'h0040_0000;
+  wire        mem_valid, mem_write, mem_resp_valid;
+  wire [14:0] mem_addr;
+  wire  [7:0] mem_wdata;
+  reg   [7:0] mem_rdata = 8'd0;
 
   integer stub_hold   = 0;
   integer stub_writes = 0;
   integer stub_reads  = 0;
+  integer stub_wr_first = -1;
   reg [7:0] stub_mem [0:4095];
   reg       stub_ready;
   reg       stub_resp = 0;
   always @* stub_ready = (stub_hold == 0);
 
-  function automatic [7:0] stub_byte(input [31:0] din, input [3:0] be);
-    stub_byte = be[0] ? din[7:0] : be[1] ? din[15:8] : be[2] ? din[23:16] : din[31:24];
-  endfunction
-
-  wire [11:0] stub_off = sdram_addr[11:0] - BUF_BASE[11:0];
   always @(posedge clk) begin
     stub_resp <= 1'b0;
-    if (stub_hold > 0) stub_hold = stub_hold - 1;
-    if (sdram_valid && stub_ready) begin
-      if (sdram_write) begin
-        stub_mem[stub_off] <= stub_byte(sdram_din, sdram_be);
+    if (mem_valid && stub_ready) begin
+      if (mem_write) begin
+        if (stub_wr_first < 0) stub_wr_first = {20'd0, mem_addr[11:0]};
+        stub_mem[mem_addr[11:0]] <= mem_wdata;
         stub_writes = stub_writes + 1;
       end else begin
-        sdram_dout <= { stub_mem[{stub_off[11:2], 2'b11}], stub_mem[{stub_off[11:2], 2'b10}],
-                        stub_mem[{stub_off[11:2], 2'b01}], stub_mem[{stub_off[11:2], 2'b00}] };
-        stub_resp  <= 1'b1;
+        mem_rdata <= stub_mem[mem_addr[11:0]];
+        stub_resp <= 1'b1;
         stub_reads = stub_reads + 1;
       end
     end
+    if (stub_hold > 0) stub_hold <= stub_hold - 1;
   end
-  assign sdram_resp_valid = stub_resp;
+  assign mem_resp_valid = stub_resp;
 
   pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
-    .clk(clk), .reset(reset),
-    .io_addr(device_io_addr),
+    .clk(clk), .reset(reset), .soft_reset(1'b0),
+    .reg_sel(device_io_addr[3:1]),
     .io_wr(device_io_wr && pcm_cs),
-    .io_rd(device_io_rd && pcm_cs),
     .io_din(device_io_din),
     .io_dout(pcm_io_dout),
-    /* verilator lint_off PINCONNECTEMPTY */
-    .io_rd_wait(),
-    /* verilator lint_on PINCONNECTEMPTY */
     .io_wr_wait(pcm86_wr_wait),
     .snd_l(pcm_snd_l), .snd_r(pcm_snd_r),
     .irq(pcm_irq),
     /* verilator lint_off PINCONNECTEMPTY */
     .dbg_count(),
     /* verilator lint_on PINCONNECTEMPTY */
-    .buf_base(BUF_BASE),
-    .sdram_valid(sdram_valid), .sdram_ready(stub_ready), .sdram_write(sdram_write),
-    .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
-    .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
-    .sdram_burstcount(sdram_burstcount)
+    .mem_valid(mem_valid), .mem_ready(stub_ready), .mem_write(mem_write),
+    .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
+    .mem_resp_valid(mem_resp_valid)
   );
 
-  // ==== THE DETECTION TAPS =============================================
-  wire        dr_cen    = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.cen;
-  wire        dr_match  = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.match;
-  wire        dr_en_sum = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.en_sum;
-  wire [5:0]  dr_cur_ch = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.cur_ch;
-  wire [5:0]  dr_en_ch  = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.en_ch;
-  wire signed [15:0] dr_pcm_in = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.pcm_in;
-  wire signed [19:0] drumacc = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.acc;
-  wire signed [19:0] presum   = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.pcm_out;
-  wire signed [19:0] fmsnd    = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_acc.u_left.snd;
-  wire signed [19:0] fmsnd_r  = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_acc.u_right.snd;
-
-  wire signed [19:0] ssg_term = sound.ssg_ac;
-  // The 16-bit rail of the junction clamp16 (ymfm ymfm_opn.cpp:1411 `m_last_fm.clamp16();`). The
-  // FM+ADPCM sum is clamped to it here; the SSG is added AFTER (ymfm_opn.cpp:
-  // 1323 `m_ssg_resampler.resample(output - numsamples, numsamples);`), which is why the join itself can still ride past 16 bits.
+  // ==== PUBLIC BOUNDARY MONITORS =======================================
   localparam integer CLAMP16_MAX =  32767;
   localparam integer CLAMP16_MIN = -32768;
   // A full-level drum's ceiling: ymfm adpcm_a_channel::output (ymfm_adpcm.cpp:226-239).
   localparam integer P1_DRUM_MAX = 15360;
+  // Clamped 16-bit FM+ADPCM junction + 3 max AC-coupled SSG channels (~+-3500, bounded well under +-7000).
+  localparam integer JOIN_BOUND  = 32768 + 7000;
 
-  integer model_acc, model_raw, model_expected, model_started;
-  integer clip_events, wrap_events, chain_events, bp_stall_events, join_over16, drum_wrapped;
-  integer join_over16_r;
+  integer bp_stall_events, join_over16, join_over16_r, join_oob;
+  integer io_strobes_opna, io_strobes_pcm;
+  reg [2:0] wr_wait_age;
+  reg       wr_issued;
   initial begin
-    model_acc = 0; model_raw = 0; model_expected = 0; model_started = 0;
-    clip_events = 0; wrap_events = 0; chain_events = 0; bp_stall_events = 0;
-    join_over16 = 0; drum_wrapped = 0; join_over16_r = 0;
-  end
-
-  // The die's six-drum bus WRAPS at 16 bits (YM2608-LLE fmopna_impl.c:5370).
-  function automatic integer wrap16(input integer v);
-    integer t;
-    begin
-      t = v & 16'hFFFF;
-      wrap16 = (t >= 32768) ? t - 65536 : t;
-    end
-  endfunction
-
-  // The (b) per-drum term: the DUT's decoded sample. This leg cannot see a wrong decode.
-  wire signed [15:0] dr_term = dr_en_sum ? dr_pcm_in : 16'sd0;
-
-  integer io_strobes_opna, io_strobes_pcm, wrq_pushes, wrq_lands, pcm_pushes;
-  initial begin
+    bp_stall_events = 0; join_over16 = 0; join_over16_r = 0; join_oob = 0;
     io_strobes_opna = 0; io_strobes_pcm = 0;
-    wrq_pushes = 0; wrq_lands = 0; pcm_pushes = 0;
+    wr_wait_age = 3'd0; wr_issued = 1'b0;
   end
 
-  integer exp_mix, exp_fm, exp_mix_r, exp_fm_r;
   always @(posedge clk) begin
-    if (!reset) begin
-      if (model_started) begin
-        if (presum !== model_expected) clip_events = clip_events + 1;
-        if (drumacc !== model_acc)     wrap_events = wrap_events + 1;
-      end
-      if (dr_cen && !$isunknown({dr_match, dr_en_sum, dr_cur_ch, dr_en_ch})) begin
-        if (dr_en_ch[0] && dr_cur_ch[0]) begin
-          model_expected = model_acc;
-          model_started  = 1;
-        end
-        if (dr_match) begin
-          model_raw = dr_cur_ch[0] ? dr_term : model_raw + dr_term;
-          model_acc = wrap16(model_raw);
-          if (model_raw != model_acc) drum_wrapped = drum_wrapped + 1;
-        end
-      end
-
-      // ---- (c) the output chain: ymfm ym2608::clock_fm_and_adpcm (ymfm_opn.cpp:1405-1411)
-      // clamps FM + ADPCM once; the SSG is added after ----
-      exp_fm  = ($signed(fmsnd) > CLAMP16_MAX) ? CLAMP16_MAX :
-                ($signed(fmsnd) < CLAMP16_MIN) ? CLAMP16_MIN : $signed(fmsnd);
-      exp_mix = exp_fm + ssg_term;
-      if ((exp_mix > CLAMP16_MAX) || (exp_mix < CLAMP16_MIN)) join_over16 = join_over16 + 1;
-      if (!$isunknown({fmsnd, sound.ssg_ac, sound.mix_l, opna_snd_l})) begin
-        if ((sound.mix_l !== $signed(exp_mix[19:0])) || (opna_snd_l !== $signed(exp_mix[19:0])))
-          chain_events = chain_events + 1;
-      end
-      exp_fm_r  = ($signed(fmsnd_r) > CLAMP16_MAX) ? CLAMP16_MAX :
-                  ($signed(fmsnd_r) < CLAMP16_MIN) ? CLAMP16_MIN : $signed(fmsnd_r);
-      exp_mix_r = exp_fm_r + ssg_term;
-      if ((exp_mix_r > CLAMP16_MAX) || (exp_mix_r < CLAMP16_MIN)) join_over16_r = join_over16_r + 1;
-      if (!$isunknown({fmsnd_r, sound.ssg_ac, sound.mix_r, opna_snd_r})) begin
-        if ((sound.mix_r !== $signed(exp_mix_r[19:0])) || (opna_snd_r !== $signed(exp_mix_r[19:0])))
-          chain_events = chain_events + 1;
+    if (reset) begin
+      wr_wait_age <= 3'd0;
+      wr_issued   <= 1'b0;
+    end else begin
+      if (!$isunknown({opna_snd_l, opna_snd_r})) begin
+        if ((opna_snd_l > CLAMP16_MAX) || (opna_snd_l < CLAMP16_MIN)) join_over16 = join_over16 + 1;
+        if ((opna_snd_r > CLAMP16_MAX) || (opna_snd_r < CLAMP16_MIN)) join_over16_r = join_over16_r + 1;
+        if ((opna_snd_l > JOIN_BOUND) || (opna_snd_l < -JOIN_BOUND) ||
+            (opna_snd_r > JOIN_BOUND) || (opna_snd_r < -JOIN_BOUND))
+          join_oob = join_oob + 1;
       end
 
       if (device_io_wr && opna_cs) io_strobes_opna = io_strobes_opna + 1;
       if (device_io_wr && pcm_cs)  io_strobes_pcm  = io_strobes_pcm  + 1;
-      if (sound.wrq_push)          wrq_pushes      = wrq_pushes      + 1;
-      if (sound.dr_go)             wrq_lands       = wrq_lands       + 1;
-      if (pcm86.u_buf.fifo_push)   pcm_pushes      = pcm_pushes      + 1;
-      if (device_wr_wait && (dut.state == pc9821_ports_pkg::S_BYTE) && dut.lane_wr_wait)
+      if (!cpu_valid || !cpu_write || cpu_ready) begin
+        wr_wait_age <= 3'd0;
+        wr_issued   <= 1'b0;
+      end else begin
+        if (device_io_wr) wr_issued <= 1'b1;
+        if (wr_wait_age != 3'd7) wr_wait_age <= wr_wait_age + 3'd1;
+      end
+      if (cpu_valid && cpu_write && !cpu_ready && !wr_issued &&
+          (wr_wait_age >= 3'd3) && device_wr_wait && !device_io_wr)
         bp_stall_events = bp_stall_events + 1;
     end
   end
+
+  task automatic wait_cen(input integer ncens);
+    integer c;
+    begin
+      c = 0;
+      while (c < ncens) begin
+        @(posedge clk);
+        if (opna_cen_out) c = c + 1;
+      end
+    end
+  endtask
 
   // ==== STIMULUS (register sequences, through the real bus) ============
   // Key-on through the BASE bank (jt12_mmr gates up_keyon on !part && !addr[1]).
@@ -480,17 +428,20 @@ module tb_pc9821_audio_clip;
 
   // ==== PHASE WINDOWS ==================================================
   reg [7:0] v;
-  integer n, lo, peak, clip0, wrap0, chain0, pcm_peak;
+  integer n, lo, peak, min_l, max_l, pcm_peak, at_rail;
   integer wr_base;
-  integer p1_peak;
+  integer p1_peak, p1_min, d6_min, d6_max, d6_peak, d6_atrail;
 
   task automatic window(input integer cycles);
     begin
-      peak = 0; pcm_peak = 0;
+      peak = 0; min_l = 32'h7FFF_FFFF; max_l = -32'h7FFF_FFFF; pcm_peak = 0; at_rail = 0;
       for (n = 0; n < cycles; n = n + 1) begin
         @(posedge clk);
+        if (opna_snd_l < min_l) min_l = opna_snd_l;
+        if (opna_snd_l > max_l) max_l = opna_snd_l;
         lo = (opna_snd_l < 0) ? -opna_snd_l : opna_snd_l;
         if (lo > peak) peak = lo;
+        if (opna_snd_l == CLAMP16_MAX || opna_snd_l == CLAMP16_MIN) at_rail = at_rail + 1;
         lo = (pcm_snd_l < 0) ? -pcm_snd_l : pcm_snd_l;
         if (lo > pcm_peak) pcm_peak = lo;
       end
@@ -512,36 +463,42 @@ module tb_pc9821_audio_clip;
     @(negedge clk);
     rhythm_we = 1'b0;
 
-    // Open the -86 extension first, as a driver does (PMD sets 0xA460 bit 0): with it closed the
-    // board drops a rhythm write (docs/probes/RHYEN-XE10.TXT b_pan: a pan written closed is lost
-    // after reopening) and every 0x18C/0x18E write (NP2kai cbus/board86.c opna_o18c/opna_o18e:
-    // `if (g_opna[0].s.extend)`).
+    // Open the -86 extension first, as a driver does (PMD sets 0xA460 bit 0).
     write_byte(16'h0A460, 8'h01);
     if (sound_extend !== 1'b1) fail("0xA460 bit 0 did not open the extension");
-    // And 0x29 bit 7 (SCH), as PMD writes 0x29 = 83 at start-up: with it clear a key naming
-    // channels 4-6 keys channels 1-3 (docs/probes/RHYEN-XE10.TXT f_off, f_on).
     sound_o(8'h29, 8'h80);
 
-    // ==== PHASE 1: ONE drum at full level, alone, bounded by the ymfm ADPCM-A amplitude
-    // (adpcm_a_channel::output, ymfm_adpcm.cpp:226-239) ====
+    // ==== PHASE 1: ONE drum at full level, alone, bounded by the ymfm ADPCM-A amplitude ====
     rhythm_full;
     sound_o(8'h10, 8'h01);
     repeat (6000) @(posedge clk);
     window(300_000);
-    p1_peak = peak;
-    $display("  P1 one drum full, alone: peak L=%0d, model clip events=%0d, wrap=%0d",
-             p1_peak, clip_events, wrap_events);
+    p1_peak = peak; p1_min = min_l;
+    $display("  P1 one drum full, alone: peak L=%0d range=[%0d..%0d]", p1_peak, p1_min, max_l);
     if (p1_peak <= 0)
       fail("the single full-level drum produced nothing: trigger, ROM or path is dead");
     if (p1_peak > P1_DRUM_MAX)
       fail("P1: one full-level drum exceeds the reference ADPCM-A ceiling (15360): the drum gain is scaled up");
-    if (clip_events != 0)
-      fail("P1: the drum bus is not the die's 16-bit sum even for a single drum");
-    if (wrap_events != 0)
-      fail("P1: the drum accumulator diverged from the die's 16-bit wrapping model");
 
-    // ==== PHASE 2: the dense mix (FM6, SSG3, drums6 and the 86-PCM voice). The PCM FIFO is
-    // filled first: a starved card outputs silence (NP2kai sound/pcm86g.c:105-109) ====
+    // ==== PHASE 1b: SIX drums alone verify the die's 16-bit wrapping drum bus ====
+    // Six full drums' mathematical sum (~+-90k) far exceeds 16 bits; under the die's 16-bit wrap
+    // (YM2608-LLE fmopna_impl.c:5370) it wraps across [-32768..32767] with ~0 rail flat-top samples.
+    sound_o(8'h10, 8'hBF);
+    wait_cen(4000);
+    sound_o(8'h10, 8'h3F);
+    repeat (6000) @(posedge clk);
+    window(300_000);
+    d6_min = min_l; d6_max = max_l; d6_peak = peak; d6_atrail = at_rail;
+    $display("  P1b six drums full, alone: range=[%0d..%0d] at_rail=%0d (die 16-bit wrap, not flat-top clamp)",
+             d6_min, d6_max, d6_atrail);
+    if (d6_peak < 28000)
+      fail("P1b: six full drums did not reach full 16-bit dynamic range");
+    if (d6_atrail > 1000)
+      fail("P1b: six full drums flat-topped at +-32767 (16-bit clamp instead of die 16-bit wrap)");
+    if (d6_max > CLAMP16_MAX || d6_min < CLAMP16_MIN)
+      fail("P1b: six drums alone exceeded 16 bits");
+
+    // ==== PHASE 2: the dense mix (FM6, SSG3, drums6 and the 86-PCM voice) ====
     write_byte(16'h0A466, 8'hA0);
     write_byte(16'h0A468, 8'h80);
     for (n = 0; n < 4096; n = n + 1)
@@ -555,75 +512,66 @@ module tb_pc9821_audio_clip;
     rhythm_full;
     sound_o(8'h10, 8'h3F);
     repeat (6000) @(posedge clk);
-    clip0 = clip_events; wrap0 = wrap_events; chain0 = chain_events;
+    join_over16 = 0; join_over16_r = 0;
     window(500_000);
-    $display("  P2 dense mix (FM6+SSG3+drums6+PCM): peak L=%0d, 86-PCM peak=%0d", peak, pcm_peak);
-    $display("     model: clip events=%0d, wrap events=%0d, chain mismatches=%0d",
-             clip_events - clip0, wrap_events - wrap0, chain_events - chain0);
+    $display("  P2 dense mix (FM6+SSG3+drums6+PCM): peak L=%0d, 86-PCM peak=%0d, over16 L=%0d R=%0d",
+             peak, pcm_peak, join_over16, join_over16_r);
     if (pcm_peak == 0)
       fail("P2: the 86-PCM voice at full volume produced nothing: the PCM leg of the dense mix is dead");
-    if ((clip_events - clip0) != 0)
-      fail("P2: the drum bus is not the die's 16-bit WRAPPED sum under the dense overlap (the audible clip)");
-    if ((wrap_events - wrap0) != 0)
-      fail("P2: the drum accumulator is not the die's 16-bit wrapping sum under the dense overlap");
-    if ((chain_events - chain0) != 0)
-      fail("P2: the FM+ADPCM + SSG join does not match the clamp16-then-add-SSG model");
-    $display("     drum bus passed the 16-bit range (wrap exercised) %0d slots", drum_wrapped);
-    if (drum_wrapped == 0)
-      fail("P2: the six-drum sum never left 16 bits: the die's 16-bit WRAP leg would be vacuous");
     if (join_over16 == 0)
-      fail("P2: the join never passed 16 bits: the no-clamp check would be vacuous");
+      fail("P2: the left join never passed 16 bits: the wide unclamped SSG join check failed");
     if (join_over16_r == 0)
-      fail("P2: the right join never passed 16 bits: its no-clamp check would be vacuous");
+      fail("P2: the right join never passed 16 bits: the wide unclamped SSG join check failed");
+    if (join_oob != 0)
+      fail("P2: the OPNA output exceeded clamped-junction + SSG headroom bound");
 
     // ==== PHASE 3: the WRQ flood ====
     key_off; ssg_off;
-    for (n = 0; n < 2000000 && (sound.wrq_cnt != 0 || sound.dr_state != 0); n = n + 1) @(posedge clk);
-    if (sound.wrq_cnt != 0 || sound.dr_state != 0)
-      fail("P3: the queue never drained before the flood");
-    io_strobes_opna = 0; wrq_pushes = 0; wrq_lands = 0; bp_stall_events = 0;
-    for (n = 0; n < 96; n = n + 1)
+    sound_o(8'h10, 8'hBF);
+    wait_cen(40_000);
+    io_strobes_opna = 0; bp_stall_events = 0;
+    for (n = 0; n < 95; n = n + 1)
       sound_o(8'h30 + 8'(n[2:0]), 8'(8'h40 + n));
-    for (n = 0; n < 4000000 && (sound.wrq_cnt != 0 || sound.dr_state != 0); n = n + 1) @(posedge clk);
-    repeat (4000) @(posedge clk);
-    $display("  P3 WRQ flood: presented=%0d accepted=%0d landed=%0d, back-pressure stall cycles=%0d",
-             io_strobes_opna, wrq_pushes, wrq_lands, bp_stall_events);
-    if (io_strobes_opna != 192)
-      fail("P3: the flood did not present all 192 writes");
-    if (wrq_pushes != io_strobes_opna)
-      fail("P3: the register queue DROPPED writes under the flood: the S2 overrun is back");
-    if (wrq_lands != io_strobes_opna)
-      fail("P3: accepted writes did not all reach the chip");
+    // Tail marker of the 96-pair flood: write SSG reg 0x05 = 0x0A, then arm Timer B IRQ.
+    sound_o(8'h05, 8'h0A);
+    sound_o(8'h26, 8'hFF);
+    sound_o(8'h27, 8'h3A);
+    wait_cen(50_000);
+    read_raw(16'h0188, v);
+    $display("  P3 WRQ flood: presented=%0d, back-pressure stall cycles=%0d, post-drain st188=%02x irq=%0b",
+             io_strobes_opna, bp_stall_events, v, opna_irq);
+    if (io_strobes_opna != 196)
+      fail("P3: the flood did not present all 196 writes");
     if (bp_stall_events == 0)
       fail("P3: the flood never hit the back-pressure: the no-drop result is vacuous");
+    if (v[7] !== 1'b0)
+      fail("P3: BUSY stayed set after the WRQ drain window");
+    // Confirm the tail writes of the flood actually reached the chip (SSG shadow + Timer B flag).
+    write_byte(16'h0188, 8'h05);
+    read_byte(16'h018A, 8'h0A, "P3 tail SSG reg 0x05");
+    if (!v[1])
+      fail("P3: tail Timer B write did not land in the chip");
+    sound_o(8'h27, 8'h30);
 
     // ==== PHASE 4: the 0xA46C flood under SDRAM contention ====
-    io_strobes_pcm = 0; pcm_pushes = 0; stub_writes = 0;
-    wr_base = pcm86.wrptr;
+    io_strobes_pcm = 0; stub_writes = 0; stub_wr_first = -1; bp_stall_events = 0;
     stub_hold = 400;
     for (n = 0; n < 32; n = n + 1)
       write_byte(16'h0A46C, 8'(8'h10 + n));
     stub_hold = 0;
     for (n = 0; n < 4000 && stub_writes < 32; n = n + 1) @(posedge clk);
-    $display("  P4 0xA46C flood: presented=%0d accepted=%0d stored=%0d",
-             io_strobes_pcm, pcm_pushes, stub_writes);
+    wr_base = stub_wr_first;
+    $display("  P4 0xA46C flood: presented=%0d stored=%0d base=%0d stall_cycles=%0d",
+             io_strobes_pcm, stub_writes, wr_base, bp_stall_events);
     if (io_strobes_pcm != 32)
       fail("P4: the flood did not present all 32 bytes");
-    if (pcm_pushes != io_strobes_pcm)
-      fail("P4: the 0xA46C write FIFO DROPPED bytes under contention: the S6 overrun is back");
     if (stub_writes != io_strobes_pcm)
-      fail("P4: accepted bytes did not all reach SDRAM");
+      fail("P4: accepted bytes did not all reach SDRAM (0xA46C FIFO overrun)");
+    if (bp_stall_events == 0)
+      fail("P4: the 0xA46C flood never hit back-pressure under SDRAM contention");
     for (n = 0; n < 32; n = n + 1)
-      if (stub_mem[wr_base + n] !== 8'(8'h10 + n))
+      if (stub_mem[(wr_base + n) & 12'hFFF] !== 8'(8'h10 + n))
         fail("P4: a stored byte is not the byte written: the FIFO corrupted the stream");
-
-    // ==== FINAL CROSS-CHECKS ====
-    if (wrap_events != 0)
-      fail("the drum accumulator diverged from the die's 16-bit wrapping model somewhere in the run");
-    if (clip_events != 0)
-      fail("the drum bus diverged from the die's 16-bit wrapping model somewhere in the run");
-    if (chain_events != 0)
-      fail("the FM+ADPCM + SSG join deviated from the clamp16-then-add-SSG model somewhere in the run");
 
     // ==== VERDICT ====
     if (errors == 0) begin

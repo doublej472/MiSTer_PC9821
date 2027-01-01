@@ -7,8 +7,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 BUILD=tests/pc9821/build
-OBJ=$BUILD/obj_boot
-mkdir -p "$BUILD"
+RUN_DIR=$BUILD/boot
+OBJ=$RUN_DIR/obj
+mkdir -p "$RUN_DIR"
+if [[ "${BENCH_CCACHE:-1}" != "0" && -z "${OBJCACHE:-}" ]] && command -v ccache >/dev/null 2>&1; then
+  export OBJCACHE=ccache
+fi
 COMPILE_ONLY=0
 for arg in "$@"; do
   case "$arg" in
@@ -18,10 +22,10 @@ for arg in "$@"; do
 done
 
 ./tests/pc9821/diagnostic/build.py \
-  --out "$BUILD/diagnostic_pack.bin" \
-  --mem "$BUILD/diagnostic_pack.mem"
+  --out "$RUN_DIR/diagnostic_pack.bin" \
+  --mem "$RUN_DIR/diagnostic_pack.mem"
 for hex in ucode.hex dispatch_op.hex dispatch_grp.hex; do
-  ln -sfn "$ROOT/src/z486/$hex" "$BUILD/$hex"
+  ln -sfn "$ROOT/src/z486/$hex" "$RUN_DIR/$hex"
 done
 
 source tests/pc9821/z486_rtl.sh
@@ -33,14 +37,22 @@ verilator --binary --timing -j "${VERILATOR_JOBS:-8}" -O2 -Wall -Wno-fatal \
   -Wno-SYNCASYNCNET \
   -I"$Z" -I"$X" --top-module tb_pc9821_boot --Mdir "$OBJ" "${RTL[@]}"
 
-BOOT_LOG="$BUILD/boot.log"
+BOOT_LOG="$RUN_DIR/boot.log"
 if [[ $COMPILE_ONLY == 1 ]]; then
   echo "BOOT: COMPILE OK  (elaborated, not run)"
   exit 0
 fi
-(cd "$BUILD" && timeout "${BENCH_TIMEOUT_INT:-300}" ./obj_boot/Vtb_pc9821_boot) | tee "$BOOT_LOG"
+(cd "$RUN_DIR" && timeout "${BENCH_TIMEOUT_INT:-300}" ./obj/Vtb_pc9821_boot) | tee "$BOOT_LOG"
 
 if ! grep -qE '^CYCLES used=1722164 of 20000000 .*backend= *real timing$' "$BOOT_LOG"; then
   echo "run_boot.sh: the boot did not report the required 'CYCLES used=1722164 ... backend=real timing' line" >&2
+  exit 1
+fi
+if ! grep -qE '^TB_PC9821_BOOT: PASS[[:space:]]*$' "$BOOT_LOG"; then
+  echo "run_boot.sh: the boot did not print 'TB_PC9821_BOOT: PASS'" >&2
+  exit 1
+fi
+if grep -qE '^[[:space:]]*(FAIL|MISMATCH)' "$BOOT_LOG"; then
+  echo "run_boot.sh: boot log contains a FAIL/MISMATCH line" >&2
   exit 1
 fi

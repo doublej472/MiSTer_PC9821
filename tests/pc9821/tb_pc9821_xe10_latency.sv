@@ -76,6 +76,7 @@ module xe10_gv_probe #(
   wire       grcg_expand;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned;
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .reset(reset), .access_page(1'b0),
       .timing_xe10(timing_xe10), .gfx_scan_on(gfx_scan_on), .xe10_mode(xe10_mode),
@@ -91,8 +92,8 @@ module xe10_gv_probe #(
       .scan_enable(1'b0), .scan_line_tick(1'b0), .scan_page(1'b0), .scan_line_base(15'd0),
       .gfx_odd_line(1'b0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
-      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(), .dbg_egc_txn(), .dbg_egc_unit(),
-      .dbg_grcg_store(), .dbg_gr_owned(), .dbg_eg_owned(), .dbg_access_page(), .dbg_scan_page_q());
+      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(dbg_walk_cycle), .dbg_egc_txn(), .dbg_egc_unit(),
+      .dbg_grcg_store(), .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned), .dbg_access_page(), .dbg_scan_page_q());
 
   integer ncyc = 0;
   reg [31:0] last_rd = 32'd0;
@@ -107,9 +108,8 @@ module xe10_gv_probe #(
   task automatic settle;
     begin
       cpu_valid = 1'b0;
-      while ((dut.u_arb.gstate != 3'd0) || (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0) ||
-             (dut.u_arb.hold_left != 0)) @(posedge clk);
-      repeat (6) @(posedge clk);
+      while (dbg_walk_cycle || dbg_gr_owned || dbg_eg_owned) @(posedge clk);
+      repeat (140) @(posedge clk);
     end
   endtask
   task automatic rd1(input [3:0] be, input integer n, output integer port);
@@ -311,7 +311,7 @@ module xe10_tx_probe #(
   reg  [3:0] cpu_be = 4'hF;
   reg        cpu_valid = 1'b0, cpu_write = 1'b0;
   wire [31:0] cpu_dout, cpu_line_word;
-  wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid;
+  wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid, cpu_busy;
   wire        dma_ready, dma_resp_valid;
   wire  [7:0] dma_dout;
   wire [13:0] tram_addr;
@@ -330,7 +330,7 @@ module xe10_tx_probe #(
       .cpu_addr(14'h1000), .cpu_din(cpu_din), .cpu_be(cpu_be), .cpu_line_read(1'b0),
       .cpu_valid(cpu_valid), .cpu_write(cpu_write), .cpu_dout(cpu_dout),
       .cpu_line_word(cpu_line_word), .cpu_ready(cpu_ready), .cpu_resp_valid(cpu_resp_valid),
-      .cpu_line_word_valid(cpu_line_word_valid),
+      .cpu_line_word_valid(cpu_line_word_valid), .cpu_busy(cpu_busy),
       .dma_route_cg(1'b0), .dma_valid(1'b0), .dma_write(1'b0), .dma_addr(14'd0), .dma_din(8'd0),
       .dma_ready(dma_ready), .dma_resp_valid(dma_resp_valid), .dma_dout(dma_dout),
       .tram_addr(tram_addr), .tram_din(tram_din), .tram_we(tram_we), .tram_dout(tram_dout),
@@ -345,8 +345,8 @@ module xe10_tx_probe #(
   task automatic settle;
     begin
       cpu_valid = 1'b0;
-      while ((dut.state != 4'd0) || (dut.tx_left != 0)) @(posedge clk);
-      repeat (6) @(posedge clk);
+      while (cpu_busy) @(posedge clk);
+      repeat (140) @(posedge clk);
     end
   endtask
   task automatic rd1(input [3:0] be, input integer n, output integer port);

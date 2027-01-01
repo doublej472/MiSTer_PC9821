@@ -4,7 +4,7 @@
   1. Every one-cycle pulse input of the z486 instance is driven by pc9821_cpu_bus_bridge's matching
      output, or by a constant on the tied-off list.
   2. The bridge's one-deep hold (`p_snoop_busy`) gates both the DMA presentation
-     (pc9821_memory_subsystem `.dma_valid`) and the accept the DMAC sees (iobus `.dma_mem_ready`).
+     (pc9821_memory_subsystem `.dma_valid`) and the accept the DMAC sees (legacy_periph `.dma_mem_ready`).
   3. The CPU-clock-domain instance set is exactly {z486, pc9821_cpu_bus_bridge, pc9821_cpu_clk}
      plus the rate generator and pc9821_cpu_dbg_adapter (which reads only z486 outputs; its
      pulses reach clk_sys through the bridge's `c_dbg_pulse`).
@@ -49,7 +49,7 @@ OVERRUN_HOLDS = {
     "p_snoop_busy": ("pc9821_memory_subsystem", "dma_valid"),
 }
 
-DMA_ACCEPT = ("pc9821_iobus", "dma_mem_ready", "pc9821_memory_subsystem", "dma_ready")
+DMA_ACCEPT = ("pc9821_legacy_periph", "dma_mem_ready", "pc9821_memory_subsystem", "dma_ready")
 
 CPU_DOMAIN = {"z486", "pc9821_cpu_bus_bridge", "pc9821_cpu_clk", "pc9821_cpu_throttle",
               "pc9821_cpu_dbg_adapter"}
@@ -57,9 +57,12 @@ CPU_DOMAIN = {"z486", "pc9821_cpu_bus_bridge", "pc9821_cpu_clk", "pc9821_cpu_thr
 KEYWORDS = {
     "module", "endmodule", "function", "endfunction", "task", "endtask", "always",
     "always_ff", "always_comb", "always_latch", "initial", "assign", "if", "else",
-    "for", "while", "repeat", "case", "endcase", "begin", "end", "wire", "reg",
-    "input", "output", "inout", "parameter", "localparam", "generate", "endgenerate",
-    "genvar", "integer", "typedef", "struct", "union", "package", "import",
+    "for", "while", "repeat", "case", "casex", "casez", "endcase", "default",
+    "begin", "end", "wire", "reg", "logic", "bit", "byte", "shortint", "int",
+    "longint", "real", "realtime", "time", "string", "void", "signed", "unsigned",
+    "supply0", "supply1", "tri", "tri0", "tri1", "input", "output", "inout",
+    "parameter", "localparam", "generate", "endgenerate", "genvar", "integer",
+    "typedef", "struct", "union", "package", "import", "return",
 }
 
 
@@ -108,7 +111,7 @@ def split_top(s: str) -> list[str]:
 def instances(text: str):
     out = []
     pos = 0
-    head = re.compile(r"(?m)^  ([A-Za-z_]\w*)\b[ \t]*(#)?")
+    head = re.compile(r"(?m)^[ \t]+([A-Za-z_]\w*)\b[ \t]*(#)?")
     while True:
         m = head.search(text, pos)
         if not m:
@@ -278,12 +281,9 @@ def check(root: pathlib.Path) -> list[str]:
                 f"still be accepted while the hold is occupied")
 
     dom = set()
+    cpu_sig_pat = re.compile(r"\b(?:cpu_clk|cpu_ce|cpu_ce_next)\b")
     for (mod, inst, ports) in insts:
-        if ports.get("clk", None) == "cpu_clk" or ports.get("cpu_ce", None) == "cpu_ce":
-            dom.add(mod)
-        elif ports.get("cpu_ce", None) == "cpu_ce_next":
-            dom.add(mod)
-        elif ports.get("ce", None) == "cpu_ce":
+        if any(cpu_sig_pat.search(expr) for expr in ports.values()):
             dom.add(mod)
     unknown = dom - CPU_DOMAIN
     for mod in sorted(unknown):
@@ -353,6 +353,13 @@ def selftest() -> int:
                              "pc9821_watchdog rogue (.clk(cpu_clk), .reset(reset));\n"
                              "pc9821_kbd #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) keyboard ("),
              True, "runs in the gated CPU clock domain")
+    run_case("generate-nested-extra-domain-instance",
+             raw_sys.replace("pc9821_kbd #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) keyboard (",
+                             "generate if (1'b1) begin : g_rogue\n"
+                             "    pc9821_watchdog rogue_gen (.my_clock(cpu_clk), .reset(reset));\n"
+                             "  end endgenerate\n"
+                             "  pc9821_kbd #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) keyboard ("),
+             True, "runs in the gated CPU clock domain")
     run_case("nmi-driven",
              raw_sys.replace(".intr(z_intr), .nmi(1'b0), .inta(zc_inta),",
                              ".intr(z_intr), .nmi(nmi_pulse), .inta(zc_inta),"),
@@ -366,7 +373,7 @@ def selftest() -> int:
         for f in failures:
             print(f"  FAIL {f}", file=sys.stderr)
         return 1
-    print("CPU-DOMAIN CHECK SELFTEST: PASS (6 planted defects rejected, control accepted)")
+    print("CPU-DOMAIN CHECK SELFTEST: PASS (7 planted defects rejected, control accepted)")
     return 0
 
 

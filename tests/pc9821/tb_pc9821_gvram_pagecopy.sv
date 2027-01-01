@@ -110,6 +110,7 @@ module tb_pc9821_gvram_pagecopy;
 
   reg  [7:0] port_addr = 8'd0, port_din = 8'd0;
   reg        port_we   = 1'b0;
+  wire       gv_grcg_expand, gv_dbg_walk_cycle, gv_dbg_gr_owned, gv_dbg_eg_owned;
 
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .clk(clk), .reset(reset),
@@ -122,13 +123,16 @@ module tb_pc9821_gvram_pagecopy;
       .cpu_ready(gv_cpu_ready), .cpu_resp_valid(gv_cpu_resp_valid),
       .cpu_line_word_valid(gv_cpu_line_word_valid),
       .grcg_we(port_we), .grcg_addr(port_addr), .grcg_din(port_din),
+      .grcg_expand(gv_grcg_expand),
       .egc_gate(1'b0),
       .egc_access(16'hFFFF), .egc_fgbg(16'd0), .egc_ope(16'd0),
       .egc_fg(16'd0), .egc_mask(16'hFFFF), .egc_bg(16'd0),
       .egc_sft(16'd0), .egc_leng(16'd0), .egc_shift_we(1'b0),
       .scan_enable(1'b0), .scan_line_tick(1'b0), .scan_page(1'b0),
       .scan_line_base(15'd0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
-      .line_data(), .line_sel(), .line_ready());
+      .line_data(), .line_sel(), .line_ready(),
+      .dbg_walk_cycle(gv_dbg_walk_cycle), .dbg_gr_owned(gv_dbg_gr_owned),
+      .dbg_eg_owned(gv_dbg_eg_owned));
 
   reg  [1:0] io_lane;
   always_comb begin
@@ -254,7 +258,12 @@ module tb_pc9821_gvram_pagecopy;
     end
   end
 
+  wire [15:0] cpu_dbg_cs;
+  wire [31:0] cpu_dbg_eip;
+  wire        cpu_halted;
+
   z486 #(
+      .ENABLE_HW_DEBUG(1'b1),
       `Z486_PC98_MAP_PARAMS
   ) cpu (
       .clk(clk),
@@ -289,8 +298,8 @@ module tb_pc9821_gvram_pagecopy;
       .a20_enable(1'b1),
       .fast_off_req(1'b0), .cache_off_req(1'b0), .x87_off_req(1'b0),
       .single_step(1'b0),
-      .dbg_CS(),
-      .dbg_EIP(),
+      .dbg_CS(cpu_dbg_cs),
+      .dbg_EIP(cpu_dbg_eip),
       .dbg_CS_base(),
       .dbg_pe(),
       .dbg_vm(),
@@ -298,7 +307,7 @@ module tb_pc9821_gvram_pagecopy;
       .hw_dbg_sel(5'd0), .hw_dbg_data(),
       .hw_dbg_issue_valid(), .hw_dbg_issue_eip(), .hw_dbg_issue_cs(), .hw_dbg_uip(),
       .hw_dbg_event_valid(), .hw_dbg_event_vector(), .hw_dbg_exc_valid(), .hw_dbg_exc_vector(),
-      .hw_dbg_halted(), .hw_dbg_fetch_valid(), .hw_dbg_fetch_eip(),
+      .hw_dbg_halted(cpu_halted), .hw_dbg_fetch_valid(), .hw_dbg_fetch_eip(),
       .triple_fault_reset()
   );
 
@@ -2474,32 +2483,33 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
   endtask
 
   task automatic run_to_hlt(input string name);
-    integer c;
+    integer c, quiet;
     begin
       c = 0;
-      while (c < 400000 && !cpu.halted) begin
+      while (c < 400000 && !cpu_halted) begin
         @(posedge clk);
         c = c + 1;
       end
       if (c >= 400000) begin
         $display("PC98 GRCG CPU FAIL: %0s timeout (halted=%b) cs=%04x eip=%08x",
-                 name, cpu.halted, cpu.CS, cpu.EIP);
-        $display("   DIAGNOSTIC: %0d window stores, %0d window READS, %0d I/O writes, gstate=%0d",
-                 n_stores, n_gvreads, n_iow, dut.u_arb.gstate);
-        $display("   DIAGNOSTIC: GRCG mode=0x%02x, access_page=%b, done=%b",
-                 dut.u_grcg.mode, access_page, done);
+                 name, cpu_halted, cpu_dbg_cs, cpu_dbg_eip);
+        $display("   DIAGNOSTIC: %0d window stores, %0d window READS, %0d I/O writes, walk=%b",
+                 n_stores, n_gvreads, n_iow, gv_dbg_walk_cycle);
+        $display("   DIAGNOSTIC: grcg_expand=%b, access_page=%b, done=%b",
+                 gv_grcg_expand, access_page, done);
         dump_ring(60);
-        $display("   DIAGNOSTIC z486: ex_state=%0d halted=%b ibuf=%0d dreq=%b/%b/%b ireq=%b/%b",
-                 cpu.ex_state, cpu.halted, cpu.ibuf_count, cpu.dcache_req_valid,
-                 cpu.dcache_req_accepted, cpu.dcache_req_complete,
-                 cpu.icache_req_valid, cpu.icache_req_complete);
         $fatal(1);
       end
       $display("PHASE_CYCLES %0s: %0d", name, c);
       c = 0;
-      while (c < 4000 && !cpu.dcache_stores_drained) begin
+      quiet = 0;
+      while (c < 4000 && quiet < 64) begin
         @(posedge clk);
         c = c + 1;
+        if (!z_valid && !gv_dbg_walk_cycle && !gv_dbg_gr_owned && !gv_dbg_eg_owned)
+          quiet = quiet + 1;
+        else
+          quiet = 0;
       end
       repeat (40) @(posedge clk);
     end
@@ -2520,26 +2530,22 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
   always @(posedge clk) begin
     rb_addr[rb_i] = {z_addr, 2'b00};
     rb_info[rb_i] = {z_valid, z_write, z_ready, z_resp_valid, gv_sel_z,
-                     dut.u_arb.gstate[2:0], cpu.halted, io_sel};
-    rb_eip[rb_i]  = cpu.EIP;
-    rb_cs[rb_i]   = cpu.CS;
+                     {2'b00, gv_dbg_walk_cycle}, cpu_halted, io_sel};
+    rb_eip[rb_i]  = cpu_dbg_eip;
+    rb_cs[rb_i]   = cpu_dbg_cs;
     rb_i = (rb_i + 1) % RING;
   end
-  // still coming, so dump at the FIRST long window of it and not at the timeout.
+  // Detect bus stall on a pending GVRAM request without waiting for the global timeout.
   integer  hung_cycles = 0;
   always @(posedge clk) begin
-    if (cpu.dcache_req_valid === 1'b1 && cpu.dcache_req_complete === 1'b0 && z_valid === 1'b0) begin
+    if (reset_n_sys && z_valid && !z_ready) begin
       hung_cycles = hung_cycles + 1;
-      if (hung_cycles == 100) begin
-        $display("== TRIP: a data request pending with NO bus request for 100 cycles ==");
+      if (hung_cycles == 400) begin
+        $display("== TRIP: a bus request stayed unready for 400 cycles ==");
         dump_ring(140);
-        $display("   DIAGNOSTIC arb: gstate=%0d m_mode=%b accept_ok=%b cc_valid=%b cc_lane_many=%b w_first_lane=%0d c_many=%b c_write_q=%b cpu_valid_in=%b",
-                 dut.u_arb.gstate, dut.u_arb.m_mode, dut.u_arb.accept_ok, dut.u_arb.cc_valid,
-                 dut.u_arb.cc_lane_many, dut.u_arb.w_first_lane, dut.u_arb.c_many,
-                 dut.u_arb.c_write_q, dut.u_arb.cpu_valid);
-        $display("   DIAGNOSTIC z486: ex_state=%0d dreq=%b/%b/%b",
-                 cpu.ex_state, cpu.dcache_req_valid, cpu.dcache_req_accepted, cpu.dcache_req_complete);
-        $fatal(1, "TB_PC9821_GVRAM_PAGECOPY: TRIP (the read handshake never completed)");
+        $display("   DIAGNOSTIC gvram: walk=%b gr=%b eg=%b gv_sel=%b",
+                 gv_dbg_walk_cycle, gv_dbg_gr_owned, gv_dbg_eg_owned, gv_sel_z);
+        $fatal(1, "TB_PC9821_GVRAM_PAGECOPY: TRIP (the bus handshake never completed)");
       end
     end else begin
       hung_cycles = 0;

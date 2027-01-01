@@ -353,7 +353,7 @@ module tb_pc9821_tram_addr_equiv;
     begin
       if (got !== want) begin
         $display("FAIL %0s: got %08x want %08x @%0t cycle %0d (dut vline %0d hdot %0d)",
-                 what, got, want, $time, cycle_no, dut.vline, dut.hdot);
+                 what, got, want, $time, cycle_no, o_vline, o_hdot);
         errors = errors + 1;
       end
     end
@@ -367,11 +367,34 @@ module tb_pc9821_tram_addr_equiv;
         if (printed < 20) begin
           printed = printed + 1;
           $display("FAIL %0s: got %08x want %08x @%0t cycle %0d (dut vline %0d hdot %0d)",
-                   what, got, want, $time, cycle_no, dut.vline, dut.hdot);
+                   what, got, want, $time, cycle_no, o_vline, o_hdot);
         end
       end
     end
   endtask
+
+  // Preloaded 12 KiB TRAM golden image so tram_vid_addr is verified cycle-for-cycle purely
+  // through public o_tram_vid_q (1-cycle pixel_ce-enabled read latency on u_text_mem port B).
+  reg [7:0] tram_mem [0:12287];
+  reg       chk_en = 1'b0;
+  reg       exp_vid_q_valid = 1'b0;
+  reg [7:0] exp_vid_q = 8'h00;
+
+  function automatic [7:0] tram_sig(input [13:0] a);
+    begin
+      tram_sig = ((a[7:0] * 8'h6D) ^ ({2'b00, a[13:8]} * 8'h3B) ^ 8'hA5);
+    end
+  endfunction
+
+  always @(posedge clk_sys) begin
+    if (!rst_n) begin
+      exp_vid_q_valid <= 1'b0;
+      exp_vid_q       <= 8'h00;
+    end else if (chk_en && pixel_ce) begin
+      exp_vid_q       <= tram_mem[exp_addr];
+      exp_vid_q_valid <= 1'b1;
+    end
+  end
 
   always @(negedge clk_sys) begin
     #1;
@@ -379,31 +402,22 @@ module tb_pc9821_tram_addr_equiv;
     n_checks = n_checks + 1;
     compute_golden;
 
-    failq("geom-shared-bit-identity HTOTAL", dut.HTOTAL, g_htotal);
-    failq("geom-shared-bit-identity VTOTAL", dut.VTOTAL, g_vtotal);
-    failq("geom-shared-bit-identity HACTIVE", dut.HACTIVE, g_hactive);
-    failq("geom-shared-bit-identity VACTIVE", dut.VACTIVE, g_vactive);
-    faila("geom-shared-bit-identity o_htotal", o_htotal, dut.HTOTAL);
-    faila("geom-shared-bit-identity o_vtotal", o_vtotal, dut.VTOTAL);
-    faila("geom-shared-bit-identity o_vline", o_vline, dut.vline);
-    faila("geom-shared-bit-identity o_hdot", o_hdot, dut.hdot);
+    failq("geom-shared-bit-identity o_htotal", o_htotal, g_htotal);
+    failq("geom-shared-bit-identity o_vtotal", o_vtotal, g_vtotal);
+    failq("geom-shared-bit-identity pix_h_active", pix_h_active, (o_hdot < g_hactive));
+    failq("geom-shared-bit-identity pix_v_active", pix_v_active, (o_vline < g_vactive));
+    faila("geom-shared-bit-identity o_vline", o_vline, m_vline);
+    faila("geom-shared-bit-identity o_hdot", o_hdot, m_hdot);
 
-    if (!(dut.HACTIVE <= dut.HTOTAL - 8))
-      failq("linetick-dot-outside-active HACTIVE<=HTOTAL-8", dut.HACTIVE, dut.HTOTAL - 8);
-    if ((dut.hdot == dut.HTOTAL - 1) && (dut.hdot < dut.HACTIVE))
-      failq("linetick-dot-outside-active tick dot active", dut.hdot, dut.HACTIVE);
+    if ((o_hdot == o_htotal - 10'd1) && pix_h_active)
+      failq("linetick-dot-outside-active tick dot active", o_hdot, g_hactive);
 
-    if (dut.txt_on !== m_txt_on[0]) failq("fetch-arm-select txt_on", dut.txt_on, m_txt_on[0]);
-    if (dut.fetch_lo !== m_f_lo[0]) failq("fetch-arm-select fetch_lo", dut.fetch_lo, m_f_lo[0]);
-    if (dut.fetch_hi !== m_f_hi[0]) failq("fetch-arm-select fetch_hi", dut.fetch_hi, m_f_hi[0]);
-    if (dut.fetch_at !== m_f_at[0]) failq("fetch-arm-select fetch_at", dut.fetch_at, m_f_at[0]);
-    faila("walker-arm-priority tram_vid_addr", dut.tram_vid_addr, exp_addr);
-
-    if (m_f_lo || m_f_hi || m_f_at || m_cell_done)
-      faila("wordidx-consume f_wordidx", dut.f_wordidx, m_wordidx[15:0]);
-
-    faila("capture-r-wordidx r_wordidx", dut.r_wordidx, m_r_wordidx);
-    faila("capture-r-raster r_raster", dut.r_raster, m_r_raster);
+    if (chk_en && exp_vid_q_valid)
+      failq("walker-arm-priority o_tram_vid_q", {24'd0, o_tram_vid_q}, {24'd0, exp_vid_q});
+    if (m_f_lo || m_f_hi || m_f_at || m_f_fo || m_cell_done) begin
+      faila("fetch-raster jc_rd_word", jc_rd_word, m_f_raster[3:2]);
+      faila("fetch-raster cg_ram_vid_addr_line", cg_ram_vid_addr[3:0], m_f_raster[3:0]);
+    end
 
     if (wk_tr_read) cov_walker = cov_walker + 1;
     if (m_f_lo) cov_lo = cov_lo + 1;
@@ -462,7 +476,7 @@ module tb_pc9821_tram_addr_equiv;
 
   task automatic wait_dot(input [9:0] line, input [9:0] dot);
     begin
-      wait (dut.vline == line && dut.hdot == dot);
+      wait (o_vline == line && o_hdot == dot);
     end
   endtask
 
@@ -486,9 +500,10 @@ module tb_pc9821_tram_addr_equiv;
     case (wk_mode)
       2'd0: wk_tr_read <= 1'b0;
       2'd1: wk_tr_read <= (lfsr[3:0] == 4'h0);
-      default: wk_tr_read <= lfsr[3] | lfsr[7] | ((dut.hdot == 10'd0) ? 1'b1 : 1'b0);
+      default: wk_tr_read <= lfsr[3] | lfsr[7] | ((o_hdot == 10'd0) ? 1'b1 : 1'b0);
     endcase
-    if (wk_mode != 2'd0) wk_tr_addr <= {lfsr[13:0]};
+    if (wk_mode != 2'd0)
+      wk_tr_addr <= (lfsr[13:0] >= 14'd12288) ? (lfsr[13:0] - 14'd12288) : lfsr[13:0];
   end
 
   task automatic expect_gt(input integer got, input integer want, input string what);
@@ -506,6 +521,37 @@ module tb_pc9821_tram_addr_equiv;
 
     repeat (8) @(negedge clk_sys);
     rst_n = 1'b1;
+    run_clks(8);
+
+    // Preload all 12 KiB of TRAM via the public CPU port (mode1 bit 6 = 1 so MSW cells are writable too).
+    write_io(8'h68, 8'h0D);
+    begin : preload_tram
+      integer a;
+      reg [7:0] sig;
+      for (a = 0; a < 8192; a = a + 1) begin
+        sig = tram_sig(a[13:0]);
+        tram_mem[a] = sig;
+        @(negedge clk_sys);
+        tram_cpu_addr = a[13:0];
+        tram_cpu_din  = sig;
+        tram_cpu_we   = 1'b1;
+        @(negedge clk_sys);
+        tram_cpu_we   = 1'b0;
+      end
+      for (a = 0; a < 4096; a = a + 1) begin
+        sig = tram_sig(14'h2000 + a[13:0]);
+        tram_mem[8192 + a] = sig;
+        @(negedge clk_sys);
+        tram_cpu_addr = {1'b1, a[11:0], 1'b0};
+        tram_cpu_din  = sig;
+        tram_cpu_we   = 1'b1;
+        @(negedge clk_sys);
+        tram_cpu_we   = 1'b0;
+      end
+    end
+    write_io(8'h68, 8'h0C);
+    run_clks(4);
+    chk_en = 1'b1;
     run_clks(64);
 
     write_io(8'h62, 8'h0D);

@@ -39,7 +39,7 @@ module tb_pc9821_gdc_cg_dummy;
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
       .clk_sys(clk), .rst_n_sys(rst_n),
-      .cfg_fdd_mode(3'd0),
+      .boot_order_sel(3'd0),
       .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -95,6 +95,17 @@ module tb_pc9821_gdc_cg_dummy;
     end
   endtask
 
+  task read_port(input [7:0] addr, output [7:0] val);
+    begin
+      @(negedge clk);
+      io_addr = addr; io_rd = 1'b1;
+      #1;
+      val = io_dout;
+      @(negedge clk);
+      io_rd = 1'b0;
+    end
+  endtask
+
   task read_window(input page, input [3:0] row, output [7:0] val);
     begin
       @(negedge clk);
@@ -108,7 +119,7 @@ module tb_pc9821_gdc_cg_dummy;
     end
   endtask
 
-  reg [7:0] rdval;
+  reg [7:0] rdval, rd_a1, rd_a3;
 
   initial begin
     repeat (4) @(negedge clk);
@@ -119,8 +130,10 @@ module tb_pc9821_gdc_cg_dummy;
     write_port(8'hA3, MACHINE_A3);
     repeat (2) @(negedge clk);
 
-    if (dut.u_cg.cg_code !== 16'h2F57)
-      fail("the CG code registers did not pack as A1 high / A3 low to the machine's 0x2F57");
+    read_port(8'hA1, rd_a1);
+    read_port(8'hA3, rd_a3);
+    if ({rd_a1, rd_a3} !== 16'h2F57)
+      fail("the CG code registers did not pack/read back as A1 high / A3 low to the machine's 0x2F57");
 
     for (i = 0; i < 8; i = i + 1) begin
       read_window(1'b0, i[3:0], rdval);

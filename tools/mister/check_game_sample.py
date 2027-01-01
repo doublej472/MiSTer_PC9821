@@ -2,7 +2,7 @@
 """check_game_sample.py: docs/dev/game-sample.md lists real titles and covers every category.
 
 Every title in the sample's table must be the first cell of a row in docs/user/compatibility.md,
-and the sample must carry each category the release checklist names (AGENTS.md "Releases").
+and the sample must carry each category listed in docs/dev/game-sample.md (see also docs/dev/releasing.md).
 
     python3 tools/mister/check_game_sample.py             # exit 0 clean, 1 on a problem
     python3 tools/mister/check_game_sample.py --selftest
@@ -11,7 +11,8 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SAMPLE = os.path.join(ROOT, 'docs', 'dev', 'game-sample.md')
+DOCS_ROOT = os.environ.get('PC9821_DOCS', os.path.join(os.path.dirname(ROOT), 'PC9821_docs'))
+SAMPLE = os.path.join(DOCS_ROOT, 'docs', 'dev', 'game-sample.md')
 COMPAT = os.path.join(ROOT, 'docs', 'user', 'compatibility.md')
 REQUIRED = ['hdd', 'cd', 'floppy', 'mouse', 'cd-audio', '256-colour', 'win95', 'change', 'lead']
 
@@ -71,9 +72,16 @@ def selftest():
 def main():
     if sys.argv[1:] == ['--selftest']:
         return selftest()
+    if not os.path.isfile(SAMPLE):
+        print('GAME SAMPLE: SKIP - %s not found (set PC9821_DOCS to the PC9821_docs checkout)' % SAMPLE)
+        return 2
+    if not os.path.isfile(COMPAT):
+        print('GAME SAMPLE: FAIL - %s not found' % COMPAT)
+        return 1
     with open(SAMPLE, encoding='utf-8') as f, open(COMPAT, encoding='utf-8') as g:
-        bad = check(f.read(), g.read())
-    n = len([r for r in rows(open(SAMPLE, encoding='utf-8').read()) if r[0] != 'Title'])
+        sample_text, compat_text = f.read(), g.read()
+    bad = check(sample_text, compat_text)
+    n = len([r for r in rows(sample_text) if r[0] != 'Title'])
     print('\n'.join(bad) or 'GAME SAMPLE: PASS (%d titles, every one in the compatibility list)' % n)
     return 1 if bad else 0
 

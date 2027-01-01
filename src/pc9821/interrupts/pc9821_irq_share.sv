@@ -1,6 +1,28 @@
-// Puts the -86's two interrupts, OPNA timer and PCM buffer, on one 8259 input (INT5, IRQ12). Each event is its own
-// request (NP2kai sound/opntimer.c fmport_a/fmport_b, sound/pcm86c.c pcm86_cb). On the Xe10, Riql then Metajo SP run
-// so (docs/probes/KIT2-XE10-RUNLOG.TXT steps 06-07).
+// Combines two active-high IRQ sources onto one edge-triggered 8259A input so a rising edge on
+// one source while the other is already high still produces a visible rising edge (NP2kai
+// sound/opntimer.c fmport_a/fmport_b, sound/pcm86c.c pcm86_cb; docs/probes/KIT2-XE10-RUNLOG.TXT).
+//
+// Port-group contract:
+// 1. Clock, Reset & Parameters:
+//    - Single synchronous clock `clk`; synchronous active-high `reset` (clears `a_q`, `b_q`, and
+//      `bubble` to `0`). No parameters.
+// 2. Handshake:
+//    - Level-sensitive active-high inputs `irq_a`, `irq_b` (synchronous to `clk`) merged onto a
+//      single active-high output `irq` feeding an edge-triggered interrupt input.
+// 3. Latency & Mode Asymmetry:
+//    - `irq` is combinational (`(irq_a | irq_b) & ~bubble`): 0-cycle propagation when `bubble == 0`.
+//    - Hidden rising edge: if one input rises while the other was already high on the preceding
+//      cycle (`(a_event & b_q) | (b_event & a_q)`), `bubble` asserts on the following cycle,
+//      driving `irq` low for exactly 1 cycle so the next cycle presents a fresh rising edge (while
+//      at least one input remains high).
+//    - Simultaneous-rise merging: if `irq_a` and `irq_b` rise on the same cycle from both low
+//      (`a_q == 0 && b_q == 0`), `hidden == 0` and no bubble is emitted — both merge into one
+//      rising edge on `irq`.
+//    - Back-to-back bubbles are suppressed (`bubble <= hidden & ~bubble`), and `bubble` may only
+//      assert after a cycle where `irq_a | irq_b` was high (enforced by sim-only `$fatal`).
+// 4. Packing & Valid Ranges:
+//    - All ports (`irq_a`, `irq_b`, `irq`) are 1-bit active-high signals.
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_irq_share (

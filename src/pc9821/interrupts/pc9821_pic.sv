@@ -1,5 +1,63 @@
-// The 8259A. WD_* select the lines that withdraw a request (docs/dev/interrupts.md).
+// Intel 8259A programmable interrupt controller with configurable falling-edge withdraw lines.
+//
+// Port-group contract:
+// 1. Clock, Reset & Parameters:
+//    - Single synchronous clock `clk`; synchronous active-low `rst_n`.
+//    - Parameters:
+//      - `BASE_VEC` (8-bit, default `8'h08`): reset value of `icw2_vec` (upper 5 bits form base).
+//      - `CASCADE_IRQ` (integer, default `-1`): `-1` for uncascaded/slave, `7` for a cascaded
+//        master whose cascade input is IR7 (enables SFNM non-self-blocking on IR7); any value
+//        outside `{-1, 7}` is rejected at elaboration.
+//      - `WD_MASK[7:0]` (default `8'h00`): per-IR enable for falling-edge IRR withdrawal while
+//        masked (`imr[i] == 1`).
+//      - `WD_UNMASKED[7:0]` (default `8'h00`): per-IR enable for falling-edge IRR withdrawal even
+//        while unmasked (`imr[i] == 0`).
+//      - `WD_FILTER[7:0]` (default `8'h00`): per-IR 2-cycle low-filter select — bit `i == 1`
+//        requires `ir_in[i]` low for 2 consecutive clocks (`~ir_in & ~ir_prev & ir_prev2`) before
+//        withdrawing; bit `i == 0` withdraws on the 1st low clock (`~ir_in & ir_prev`).
+//    - Reset state: `isr=0`, `imr=8'hFF`, `icw2_vec=BASE_VEC`, `read_irr=1`, `poll=0`, `ltim=0`,
+//      `smm=0`, `pry=0`, `int_out=0`, `int_hold=0`, `int_vec=0`, `int_acked_irq=0`,
+//      `int_acked_valid=0`, `late_oh=0`.
+// 2. Handshake:
+//    - Register port (`cs`, `wr`, `rd`, `a0`, `din`, `dout`): 1-cycle synchronous `cs && wr` and
+//      poll-read (`poll && cs && rd && !a0`) strobes. `dout` is combinational and UNGATED by
+//      `cs`/`rd` (caller muxes `dout` on `cs`).
+//    - `inta`: 1-cycle synchronous acknowledge pulse per interrupt (each cycle with `inta == 1`
+//      performs an acknowledge, updating `isr`, `ir_latch`, `int_vec`, `int_acked_valid`, and
+//      `int_hold`; to acknowledge a single interrupt, assert `inta` for 1 cycle only).
+//    - Mutual exclusion: `inta`, `poll_rd`, and `cs && wr` are pairwise mutually exclusive while
+//      `rst_n == 1` (enforced by sim-only `$fatal`).
+//    - `late7_ok`: gates late-withdraw recovery on IR7; tie to `1'b1` when uncascaded
+//      (`CASCADE_IRQ == -1`), or connect to the slave PIC's `int_any` when cascaded on IR7.
+// 3. Latency & Mode Asymmetry:
+//    - Combinational outputs (0-cycle): `dout`, `int_irq` (`highest`), `int_hi7` (`ack_oh[7]`),
+//      `int_any` (`ack_valid`), `dbg_imr`, `dbg_irr`, `dbg_isr`.
+//    - Registered outputs (1-cycle): `int_out`, `int_vec`, `int_acked_irq`, `int_acked_valid`.
+//    - 5-cycle `int_hold` gap: `inta` clears `int_out <= 0` and loads `int_hold <= 3'd4`, holding
+//      `int_out` low for 5 clock cycles (`inta` cycle + 4 decrement cycles) before another pending
+//      request can assert `int_out`.
+//    - `int_acked_irq` hold-on-spurious: on a spurious `inta` (`ack_valid == 0`), `int_acked_valid`
+//      clears to `0` and `int_vec` outputs `icw2_vec | 8'h07`, while `int_acked_irq` holds its
+//      previous value — callers must qualify `int_acked_irq` with `int_acked_valid`.
+//    - Late-withdraw recovery: in edge-triggered mode (`ltim == 0`), withdrawing the highest
+//      pending IR arms `late_oh` for 64 cycles (cleared early by `inta` or `cs && wr`) so a racing
+//      INTA still receives that vector (`docs/probes/KIT13-XE10-IRACE1.TXT`); disabled in
+//      level-triggered mode (`ltim == 1`, where `IRR` tracks `ir_in` level directly;
+//      `docs/probes/D3-XE10-PIR5.TXT`).
+//    - Xe10 8259A command semantics:
+//      - `ICW1` clears `ISR` (as well as `IRR`, `imr`, `smm`, `poll`, `pry`, `rotate_on_aeoi`;
+//        `docs/probes/D3-XE10-PIR1.TXT`).
+//      - `OCW2` `0x80` (`R=1, SL=0, EOI=0`) sets `rotate_on_aeoi` and leaves priority pointer
+//        `pry` unchanged even with a level in service (`docs/probes/XAUTO-XE10-PICROT.TXT`).
+//      - Poll mode (`OCW3` bit 2): command-port read returns `{1'b1, 4'd0, irq}` and acknowledges
+//        as an `INTA`, or returns `8'h07` when nothing is pending (`docs/probes/D3-XE10-PICP.TXT`).
+// 4. Packing & Valid Ranges:
+//    - `a0`: `0` = command port (ICW1, OCW2, OCW3; reads IRR/ISR or poll byte `{valid, 4'd0, irq}`),
+//      `1` = data port (ICW2..ICW4 while `icw_active`, else OCW1 IMR; reads IMR).
+//    - `ir_in[7:0]`: 8 active-high interrupt lines (edge-triggered unless ICW1 LTIM is set).
+//    - `int_vec[7:0]`: `{icw2_vec[7:3], irq_level[2:0]}` (spurious returns `icw2_vec | 8'h07`).
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_pic #(
@@ -34,6 +92,12 @@ module pc9821_pic #(
     output wire [7:0] dbg_irr,
     output wire [7:0] dbg_isr
 );
+
+  generate
+    if ((CASCADE_IRQ != -1) && (CASCADE_IRQ != 7)) begin : g_bad_cascade_irq
+      pc9821_pic_requires_cascade_irq_neg1_or_7 u_err ();
+    end
+  endgenerate
 
   reg [7:0] isr, imr;
   reg [7:0] icw2_vec;
@@ -89,7 +153,7 @@ module pc9821_pic #(
   // NP2kai has no withdraw: io/pic.c:238 `pi[0].irr |= bit;`, :262 `pi[1].irr |= bit;`.
   wire    [7:0] ir_fall_held = ~ir_in & ~ir_prev & ir_prev2;
   wire    [7:0] ir_wd_fall   = (ir_fall & ~WD_FILTER) | (ir_fall_held & WD_FILTER);
-  wire    [7:0] ir_wd_eff = ir_wd_fall & ((WD_MASK & imr) | WD_UNMASKED);
+  wire    [7:0] ir_wd_eff = ltim ? 8'h00 : (ir_wd_fall & ((WD_MASK & imr) | WD_UNMASKED));
   wire    [7:0] ir_clr_all = ir_clr | ir_wd_eff;
   assign int_irq = highest;
 
@@ -170,18 +234,44 @@ module pc9821_pic #(
       int_acked_valid <= 1'b0;
       late_oh       <= 8'h00;
       late_n        <= 6'd0;
-    end else begin
-      late_n <= late_n - 6'd1;
-      if (|(ir_wd_eff & highest_oh)) begin
-        late_oh <= highest_oh;
-        late_n  <= 6'd63;
-      end else if (late_n == 6'd0) late_oh <= 8'h00;
-      if (inta || (cs && wr)) late_oh <= 8'h00;
+    end else begin : seq_body
+      reg       icw1_wr;
+      reg       ocw3_wr;
+      reg       ocw2_wr;
+      reg       late_clr;
+      reg       late_set;
+      reg [7:0] isr_clr_mask;
+      reg [7:0] isr_set_mask;
+
+      icw1_wr      = cs && wr && !a0 && din[4];
+      ocw3_wr      = cs && wr && !a0 && !din[4] && din[3];
+      ocw2_wr      = cs && wr && !a0 && !din[4] && !din[3];
+      late_clr     = inta || (cs && wr);
+      late_set     = |(ir_wd_eff & highest_oh);
+      isr_clr_mask = (ocw2_wr && ocw2_has && din[5]) ? (8'd1 << ocw2_lvl) : 8'h00;
+      isr_set_mask = (!aeoi && poll_rd && highest_valid) ? highest_oh :
+                     (!aeoi && inta && ack_valid)        ? ack_oh     : 8'h00;
+
+      late_n  <= late_set ? 6'd63 : (late_n - 6'd1);
+      late_oh <= late_clr ? 8'h00 :
+                 late_set ? highest_oh :
+                 (late_n == 6'd0) ? 8'h00 : late_oh;
       ir_prev  <= ir_in;
       ir_prev2 <= ir_prev;
-      // Level mode: the latch follows the line (ltim ? ir_in : edges).
-      ir_latch <= ltim ? (ir_in & ~ir_clr) : ((ir_latch & ~ir_clr_all) | ir_set);
-      if (poll_rd) poll <= 1'b0;
+      // Level mode: the latch follows the line (ltim ? ir_in : edges); ICW1 clears IRR.
+      ir_latch <= icw1_wr ? 8'h00 :
+                  ltim    ? (ir_in & ~ir_clr) : ((ir_latch & ~ir_clr_all) | ir_set);
+      poll     <= icw1_wr ? 1'b0 : ocw3_wr ? din[2] : poll_rd ? 1'b0 : poll;
+      // ICW1 clears the ISR, as QEMU pic_reset_common (docs/probes/D3-XE10-PIR1.TXT:8
+      // `ROW IC  tr=01 irr0=-- b=-- irr=00 isr=00 pre=01`).
+      isr      <= icw1_wr ? 8'h00 : ((isr & ~isr_clr_mask) | isr_set_mask);
+      // QEMU pic_intack `priority_add = (irq + 1) & 7`; NP2kai io/pic.c:291-306. 0x80 leaves the pointer
+      // (docs/probes/XAUTO-XE10-PICROT.TXT rows RB).
+      pry      <= icw1_wr ? 3'd0 :
+                  (inta && ack_valid && aeoi && rotate_on_aeoi)         ? ((ack_irq + 3'd1) & 3'd7) :
+                  (poll_rd && highest_valid && aeoi && rotate_on_aeoi)  ? ((highest + 3'd1) & 3'd7) :
+                  (ocw2_wr && ocw2_has && din[7] && din[6:5] != 2'b00)  ? ((ocw2_lvl + 3'd1) & 3'd7) :
+                                                                          pry;
 
       if (cs && wr) begin
         if (!a0) begin
@@ -191,15 +281,9 @@ module pc9821_pic #(
             icw4_needed <= din[0];
             icw3_needed <= ~din[1];
             ltim        <= din[3];
-            // ICW1 clears the ISR, as QEMU pic_reset_common (docs/probes/D3-XE10-PIR1.TXT:8
-            // `ROW IC  tr=01 irr0=-- b=-- irr=00 isr=00 pre=01`).
-            isr         <= 8'h00;
             imr         <= 8'h00;
-            ir_latch    <= 8'h00;
             read_irr    <= 1'b1;
-            poll        <= 1'b0;
             smm         <= 1'b0;
-            pry         <= 3'd0;
             rotate_on_aeoi <= 1'b0;
             // 8259A datasheet, ICW1 sequence item f; QEMU hw/intc/i8259_common.c:48,50.
             if (!din[0]) begin
@@ -209,15 +293,9 @@ module pc9821_pic #(
           end else if (din[3]) begin
             // RIS needs RR (QEMU hw/intc/i8259.c, MAME); NP2kai io/pic.c:315-318 ignores it.
             if (din[1]) read_irr <= ~din[0];
-            poll <= din[2];
             // NP2kai io/pic.c:319-322, QEMU hw/intc/i8259.c:252-254
             if (din[6]) smm <= din[5];
           end else if (!din[4]) begin
-            // NP2kai io/pic.c:291-306. 0x80 leaves the pointer (docs/probes/XAUTO-XE10-PICROT.TXT rows RB).
-            if (ocw2_has) begin
-              if (din[7] && din[6:5] != 2'b00) pry <= (ocw2_lvl + 3'd1) & 3'd7;
-              if (din[5]) isr[ocw2_lvl] <= 1'b0;
-            end
             // Only R, SL and EOI decode (8259A data sheet, OCW2; MAME pic8259.cpp `switch (data & 0xe0)`).
             if (din[6:5] == 2'b00) rotate_on_aeoi <= din[7];
           end
@@ -249,19 +327,8 @@ module pc9821_pic #(
         end
       end
 
-      if (poll_rd && highest_valid && !aeoi) begin
-        for (int k = 0; k < 8; k = k + 1)
-          if (highest_oh[k]) isr[k] <= 1'b1;
-      end
       if (inta && ack_valid) begin
         int_acked_irq <= ack_irq;
-        int_vec       <= (icw2_vec & 8'hF8) | {5'd0, ack_irq};
-        if (!aeoi) begin
-          for (int k = 0; k < 8; k = k + 1)
-            if (ack_oh[k]) isr[k] <= 1'b1;
-        end
-        // QEMU pic_intack `priority_add = (irq + 1) & 7`.
-        if (aeoi && rotate_on_aeoi) pry <= (ack_irq + 3'd1) & 3'd7;
       end
 
       if (inta) begin
@@ -269,7 +336,7 @@ module pc9821_pic #(
         int_hold  <= 3'd4;
         int_acked_valid <= ack_valid;
         // Spurious: level 7.
-        if (!ack_valid) int_vec <= icw2_vec | 8'h07;
+        int_vec   <= ack_valid ? ((icw2_vec & 8'hF8) | {5'd0, ack_irq}) : (icw2_vec | 8'h07);
       end else if (int_hold != 3'd0) begin
         int_hold <= int_hold - 3'd1;
         int_out  <= 1'b0;
@@ -288,9 +355,12 @@ module pc9821_pic #(
   assign dout = a0 ? imr : poll ? poll_byte : (read_irr ? ir_latch : isr);
 
   // synthesis translate_off
-  // The CPU's INTA cycle and an I/O read of the command port are separate bus cycles.
-  always @(posedge clk)
+  // The CPU's INTA cycle and I/O accesses to the PIC are separate bus cycles.
+  always @(posedge clk) begin
     if (rst_n && inta && poll_rd) $fatal(1, "pc9821_pic: INTA and a poll read in one cycle");
+    if (rst_n && inta && cs && wr) $fatal(1, "pc9821_pic: INTA and a write in one cycle");
+    if (rst_n && poll_rd && cs && wr) $fatal(1, "pc9821_pic: poll read and write in one cycle");
+  end
   // synthesis translate_on
 
   assign dbg_imr = imr;

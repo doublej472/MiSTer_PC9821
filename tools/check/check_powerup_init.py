@@ -104,39 +104,98 @@ def modules(text: str):
 DECL = re.compile(r"\b(?:reg|logic|bit)\b(?:\s+(?:signed|unsigned))?\s*(?:\[[^\]]*\]\s*)*([^;]*);")
 
 
+def _split_top(s: str, sep: str = ",") -> list[str]:
+    depth, cur, parts = 0, "", []
+    for ch in s:
+        if ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth -= 1
+        if ch == sep and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def _split_top_eq(s: str) -> tuple[str, str | None]:
+    depth = 0
+    for idx, ch in enumerate(s):
+        if ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth -= 1
+        elif ch == "=" and depth == 0:
+            nxt = s[idx + 1:idx + 2]
+            prev = s[idx - 1:idx]
+            if nxt != "=" and prev not in ("=", "!", "<", ">"):
+                return s[:idx], s[idx + 1:]
+    return s, None
+
+
+def _port_inits(body: str) -> dict[str, tuple[int | None, str]]:
+    """ANSI and non-ANSI output-port register initializers, including comma-continued lists."""
+    out: dict[str, tuple[int | None, str]] = {}
+    i = 0
+    m_mod = re.match(r"\s*module\s+\w+\b", body)
+    if m_mod:
+        i = m_mod.end()
+    m_imp = re.match(r"\s*(?:import[^;]*;\s*)*", body[i:])
+    if m_imp:
+        i += m_imp.end()
+    if body[i:i + 1] == "#":
+        lp = body.find("(", i)
+        if lp >= 0:
+            i = _balanced(body, lp)
+    while i < len(body) and body[i].isspace():
+        i += 1
+    body_start = i
+    if body[i:i + 1] == "(":
+        close = _balanced(body, i)
+        hdr = body[i + 1:close - 1]
+        is_oreg = False
+        for it in _split_top(hdr, ","):
+            it = re.sub(r"\(\*.*?\*\)", " ", it).strip()
+            lhs, rhs = _split_top_eq(it)
+            lhs = lhs.strip()
+            mm = re.match(r"(input|output|inout)\b(.*)", lhs, re.S)
+            if mm:
+                is_oreg = mm.group(1) == "output" and re.search(r"\b(reg|logic)\b", mm.group(2)) is not None
+            if is_oreg and rhs is not None:
+                nm = re.search(r"(\w+)\s*(?:\[[^\]]*\]\s*)*$", lhs)
+                if nm and nm.group(1) not in KW:
+                    out[nm.group(1)] = (literal(rhs), rhs.strip())
+        body_start = close
+    # Non-ANSI body declarations: `output reg [3:0] a = 4'd0, b = 4'd1;`
+    for mm in re.finditer(r"\boutput\s+(?:reg|logic)\b(?:\s+(?:signed|unsigned))?\s*(?:\[[^\]]*\]\s*)*([^;()]*);",
+                          body[body_start:]):
+        for p in _split_top(mm.group(1), ","):
+            lhs, rhs = _split_top_eq(p)
+            if rhs is not None:
+                nm = re.search(r"(\w+)\s*(?:\[[^\]]*\]\s*)*$", lhs.strip())
+                if nm and nm.group(1) not in KW:
+                    out[nm.group(1)] = (literal(rhs), rhs.strip())
+    return out
+
+
 def initialised(body: str, ports_only: bool = False) -> dict[str, tuple[int | None, str]]:
     """name -> (initializer value or None if not a literal, its text), scalar/vector decls only
     (an unpacked array's `= ...` is not a register initializer this check can judge). With
-    ports_only, only the ANSI output-port initializers."""
-    out = {}
+    ports_only, only the ANSI/non-ANSI output-port initializers."""
     if ports_only:
-        for mm in re.finditer(r"\boutput\s+(?:reg|logic)\b(?:\s+signed)?\s*(?:\[[^\]]*\]\s*)?(\w+)\s*=\s*"
-                              r"([^,;)\n]+)", body):
-            out[mm.group(1)] = (literal(mm.group(2)), mm.group(2).strip())
-        return out
+        return _port_inits(body)
+    out = {}
     for m in DECL.finditer(body):
         decl = m.group(1)
         if "(" in decl.split("=")[0]:
             continue
-        depth, cur, parts = 0, "", []
-        for ch in decl:
-            if ch in "({[":
-                depth += 1
-            elif ch in ")}]":
-                depth -= 1
-            if ch == "," and depth == 0:
-                parts.append(cur)
-                cur = ""
-            else:
-                cur += ch
-        parts.append(cur)
-        for p in parts:
+        for p in _split_top(decl, ","):
             mm = re.fullmatch(r"\s*(\w+)\s*=\s*(.+?)\s*", p, re.S)
             if mm and mm.group(1) not in KW:
                 out[mm.group(1)] = (literal(mm.group(2)), mm.group(2).strip())
-    for mm in re.finditer(r"\boutput\s+(?:reg|logic)\b(?:\s+signed)?\s*(?:\[[^\]]*\]\s*)?(\w+)\s*=\s*"
-                          r"([^,;)\n]+)", body):
-        out[mm.group(1)] = (literal(mm.group(2)), mm.group(2).strip())
+    out.update(_port_inits(body))
     return out
 
 
@@ -425,6 +484,14 @@ module nonansi(clk, q, r);
   always @(posedge clk) begin q <= ~q; r <= ~r; end
 endmodule
 """
+SELFTEST_COMMA_PORTS = """
+module cm(input wire clk, input wire x,
+          output reg a = 1'b0, b = 1'b1,
+          output reg [3:0] c, d = 4'h5,
+          input wire y);
+  always @(posedge clk) begin a <= x; b <= x; c <= {4{y}}; d <= {4{y}}; end
+endmodule
+"""
 SELFTEST_MAP = """
 ; emu:emu|dps:g.d|fault                    ; Stuck at VCC due to stuck port data_in ;
 ; emu:emu|dps:g.d|ack                      ; Stuck at GND due to stuck port data_in ;
@@ -459,6 +526,18 @@ def selftest() -> int:
                       f"was not flagged"); fails += 1
         if any(n in b for b in got for n in ("v.inner", "v.ok", "v.st", "v.mem", "nonansi.r")):
             print(f"selftest FAIL: an internal register or a zero/unset port was flagged: {got}")
+            fails += 1
+        got = scan(SELFTEST_COMMA_PORTS)
+        for want in ("cm.b", "cm.d"):
+            if not any(want + ":" in b for b in got):
+                print(f"selftest FAIL: comma-continued output-port initializer {want} was not flagged: {got}")
+                fails += 1
+        if any(n in b for b in got for n in ("cm.a:", "cm.c:", "cm.y:")):
+            print(f"selftest FAIL: valid/non-output port in comma-continued list was flagged: {got}")
+            fails += 1
+        direct = initialised("module m(output reg a = 1'b0, b = 1'b1); endmodule", ports_only=True)
+        if direct != {"a": (0, "1'b0"), "b": (1, "1'b1")}:
+            print(f"selftest FAIL: direct comma-continued ANSI ports parsed as {direct}")
             fails += 1
         p1, p2 = Path(td) / "a.sv", Path(td) / "b.sv"
         p1.write_text(SELFTEST_OLD_DPS)

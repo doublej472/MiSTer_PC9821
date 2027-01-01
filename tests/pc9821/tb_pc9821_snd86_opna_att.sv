@@ -33,7 +33,7 @@ module tb_pc9821_snd86_opna_att;
   reg         io_wr   = 0;
   reg  [7:0]  io_din  = 0;
   wire [7:0]  io_dout;
-  wire        io_rd_wait, io_wr_wait, irq;
+  wire        io_wr_wait, irq;
   wire signed [15:0] dac_l, dac_r;
   wire        [3:0]  att, att_opna;
   wire [15:0] dbg_count;
@@ -43,14 +43,13 @@ module tb_pc9821_snd86_opna_att;
   wire signed [19:0] sum_l, sum_r;
 
   pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
-      .clk(clk), .reset(reset),
-      .io_addr(io_addr), .io_wr(io_wr), .io_rd(1'b0), .io_din(io_din),
-      .io_dout(io_dout), .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
+      .clk(clk), .reset(reset), .soft_reset(1'b0),
+      .reg_sel(io_addr[3:1]), .io_wr(io_wr), .io_din(io_din),
+      .io_dout(io_dout), .io_wr_wait(io_wr_wait),
       .snd_l(dac_l), .snd_r(dac_r), .snd_att(att), .snd_att_opna(att_opna), .irq(irq),
       .dbg_count(dbg_count),
-      .buf_base(32'd0), .sdram_valid(), .sdram_ready(1'b0), .sdram_write(),
-      .sdram_addr(), .sdram_din(), .sdram_dout(32'd0), .sdram_resp_valid(1'b0),
-      .sdram_be(), .sdram_burstcount());
+      .mem_valid(), .mem_ready(1'b0), .mem_write(),
+      .mem_addr(), .mem_wdata(), .mem_rdata(8'd0), .mem_resp_valid(1'b0));
 
   wire signed [17:0] pcm_w = 18'(pcm_l), pcm_n = -18'(pcm_l);
   wire signed [19:0] opna_n = -opna_l;
@@ -61,16 +60,12 @@ module tb_pc9821_snd86_opna_att;
       .pcm_phase(12'd0), .opna_l(opna_l), .opna_r(opna_n), .opna_att(att_opna), .pcm_att(att),
       .out_l(out_l), .out_r(out_r));
 
-  // One analog strobe (sixteen clock enables, two cycles apart); the bus its join summed, read before
-  // the strobe's edge replaces it (pc9821_snd86_analog s0, the line-out stage's input).
-  reg signed [19:0] bus_l = 0, bus_r = 0;
-  assign sum_l = bus_l;
-  assign sum_r = bus_r;
+  // One analog strobe (sixteen clock enables, two cycles apart = 32 clks >= 28-clk pipeline latency).
+  assign sum_l = out_l;
+  assign sum_r = out_r;
   task automatic join_round();
     begin
-      repeat (15) begin @(negedge clk); cen = 1'b1; @(negedge clk); cen = 1'b0; end
-      bus_l = ana.s0_l; bus_r = ana.s0_r;
-      @(negedge clk); cen = 1'b1; @(negedge clk); cen = 1'b0;
+      repeat (16) begin @(negedge clk); cen = 1'b1; @(negedge clk); cen = 1'b0; end
     end
   endtask
 
@@ -99,43 +94,47 @@ module tb_pc9821_snd86_opna_att;
                            0.320, 0.347, 0.468, 0.595, 0.616, 0.763, 1.636, 0.0};
   localparam real F_CEIL_DB = -82.171;
 
+  localparam integer OPNA_PEAK = 65536;  // pc9821_snd86_analog port contract peak
   localparam integer NSAMP = 16384;
   localparam real    PERIOD = 64.37;
-  // The strobes from a word to the bus: the YM2608's join round (2); the PCM's strobe, its post-filter
-  // round and the join's round (3).
-  localparam integer LAT = 3;
+  localparam integer LAT = 128;  // settle the analog line-out IIR filter before measuring
 
   localparam integer SETTLE = 8192;   // strobes: an eased 0xA466 gain change settles exactly (tb_pc9821_snd86_vstep)
   real    amp_l, amp_r;
   integer n_nz;
-  real    s [0:NSAMP+LAT];
   // which = 0: the YM2608 input carries the sine; 1: the PCM input.
   task automatic measure(input integer which);
-    integer n, lat;
-    real    pl, pr, ss, v;
+    integer n;
+    real    sl_sin, sl_cos, sr_sin, sr_cos, ss, cc, ph, sv, cv, v;
     begin
       repeat (SETTLE) join_round();
-      pl = 0.0; pr = 0.0; ss = 0.0; n_nz = 0;
-      lat = (which == 0) ? 2 : 3;
+      sl_sin = 0.0; sl_cos = 0.0; sr_sin = 0.0; sr_cos = 0.0; ss = 0.0; cc = 0.0; n_nz = 0;
       for (n = 0; n < NSAMP + LAT; n = n + 1) begin
         join_round();
-        s[n] = $sin(2.0 * 3.14159265358979 * n / PERIOD);
-        v = ((which == 0) ? real'(ana.OPNA_PEAK) : 32767.0) * s[n];
+        ph = 2.0 * 3.14159265358979 * n / PERIOD;
+        sv = $sin(ph);
+        cv = $cos(ph);
+        v = ((which == 0) ? real'(OPNA_PEAK) : 32767.0) * sv;
         if (which == 0) opna_l = 20'((v >= 0.0) ? $rtoi(v + 0.5) : -$rtoi(-v + 0.5));
         else            pcm_l  = 16'((v >= 0.0) ? $rtoi(v + 0.5) : -$rtoi(-v + 0.5));
         if (n >= LAT) begin
-          if ($isunknown({sum_l, sum_r})) fail("the join output is X");
-          pl = pl + sum_l * s[n - lat];
-          pr = pr - sum_r * s[n - lat];
-          ss = ss + s[n - lat] * s[n - lat];
+          if ($isunknown({sum_l, sum_r})) fail("the analog output is X");
+          sl_sin = sl_sin + sum_l * sv;
+          sl_cos = sl_cos + sum_l * cv;
+          sr_sin = sr_sin + sum_r * sv;
+          sr_cos = sr_cos + sum_r * cv;
+          ss = ss + sv * sv;
+          cc = cc + cv * cv;
           if (sum_l != 0 && sum_l != -1) n_nz = n_nz + 1;
         end
       end
       @(negedge clk);
       opna_l = 0; pcm_l = 0;
       repeat (4) @(negedge clk);
-      amp_l = pl / ss;
-      amp_r = pr / ss;
+      amp_l = $sqrt((sl_sin / ss) * (sl_sin / ss) + (sl_cos / cc) * (sl_cos / cc));
+      amp_r = $sqrt((sr_sin / ss) * (sr_sin / ss) + (sr_cos / cc) * (sr_cos / cc));
+      // Right channel is driven inverted; verify opposite phase.
+      if (sl_sin * sr_sin + sl_cos * sr_cos > 0.0) amp_r = -amp_r;
     end
   endtask
 

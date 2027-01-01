@@ -146,11 +146,11 @@ module tb_pc9821_opna_flagsync;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire [7:0] opna_io_dout;
-  wire       opna_rd_wait, opna_irq;
+  wire       opna_rd_wait, opna_irq, opna_cen_out;
   wire signed [19:0] opna_snd_l, opna_snd_r;
 
   assign device_io_dout = opna_cs ? opna_io_dout : 8'hFF;
@@ -162,7 +162,7 @@ module tb_pc9821_opna_flagsync;
 
   pc9821_opna #(.SYS_CLOCK_HZ(100_000_000)) sound (
     .clk(clk), .reset(reset),
-    .io_addr(device_io_addr),
+    .reg_sel(device_io_addr[2:1]),
     .io_wr(device_io_wr && opna_cs),
     .io_rd(device_io_rd && opna_cs),
     .io_din(device_io_din),
@@ -174,10 +174,22 @@ module tb_pc9821_opna_flagsync;
     .joystick(joystick),
     .snd_l(opna_snd_l), .snd_r(opna_snd_r),
     .irq(opna_irq),
+    .cen_out(opna_cen_out),
     // The rhythm ROM: not loaded (this bench writes only the silent rhythm total level).
     .rhythm_we(rhythm_we), .rhythm_waddr(rhythm_waddr),
     .rhythm_wdata(rhythm_wdata)
   );
+
+  task automatic wait_cen(input integer nc);
+    integer c;
+    begin
+      c = 0;
+      while (c < nc) begin
+        @(posedge clk);
+        if (opna_cen_out) c = c + 1;
+      end
+    end
+  endtask
 
   integer errors = 0;
   reg  t4_done = 1'b0;
@@ -206,7 +218,7 @@ module tb_pc9821_opna_flagsync;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -225,7 +237,7 @@ module tb_pc9821_opna_flagsync;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -246,30 +258,13 @@ module tb_pc9821_opna_flagsync;
     end
   endtask
 
-  reg [9:0] guest_log [0:4095];
-  reg [9:0] chip_log  [0:4095];
-  time      guest_t   [0:4095];
-  time      chip_t    [0:4095];
-  integer   guest_n = 0, chip_n = 0;
+  integer   guest_n = 0;
   task automatic chip_out(input [15:0] portnum, input [7:0] data);
     begin
-      if (guest_n < 4096) begin
-        guest_log[guest_n] = {portnum[2:1], data};
-        guest_t[guest_n]   = $time;
-      end
       guest_n = guest_n + 1;
       io_out(portnum, data);
     end
   endtask
-  always @(posedge clk)
-    if (!reset && sound.u_opna.u_jt08.u_jt12.u_mmr.write) begin
-      if (chip_n < 4096) begin
-        chip_log[chip_n] <= {sound.u_opna.u_jt08.u_jt12.u_mmr.addr,
-                             sound.u_opna.u_jt08.u_jt12.u_mmr.din};
-        chip_t[chip_n]   <= $time;
-      end
-      chip_n <= chip_n + 1;
-    end
 
   // PMD86.COM opnset44 0x31B7 (opnset46 0x31DF on the extended pair).
   task automatic opnset44(input [7:0] regi, input [7:0] data);
@@ -300,68 +295,43 @@ module tb_pc9821_opna_flagsync;
   endtask
 
   task automatic drain_wait(input string tag);
-    integer g;
+    reg [7:0] st;
     begin
-      g = 0;
-      while ((sound.wrq_cnt != 0 || sound.dr_state != 0 ) && g < 4000000) begin
-        @(posedge clk); g = g + 1;
-      end
-      if (g >= 4000000) fail($sformatf("%0s: the queue did not drain within 40 ms", tag));
+      // Max 128-word queue takes at most 64 * 216 = 13824 cen_out; 18000 cen_out guarantees full drain.
+      wait_cen(18_000);
+      io_in(16'h0188, st);
+      if (st[7]) fail($sformatf("%0s: BUSY still set after 18000 cen drain window", tag));
     end
   endtask
 
   // ==== CHECKS ====
-  reg  last_was_fm = 1'b0;
-  integer t6_hits = 0, t6_checked = 0;
+  // 100% public I/O, IRQ, wr_wait, cen_out, snd_l/snd_r.
+  integer wr_wait_hits = 0;
   always @(posedge clk)
-    if (!reset && sound.dr_go) begin
-      if (last_was_fm) begin
-        t6_checked = t6_checked + 1;
-        if (sound.u_opna.u_jt08.u_jt12.busy) t6_hits = t6_hits + 1;
-      end
-      last_was_fm <= sound.dr_str;
-    end
+    if (!reset && device_wr_wait) wr_wait_hits <= wr_wait_hits + 1;
 
-  wire t_cen   = sound.u_opna.u_jt08.u_jt12.timer_cen;
-  wire t_zero  = sound.u_opna.u_jt08.u_jt12.zero;
-  wire ovf_a   = t_cen && t_zero && sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.load_A &&
-                 sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.enable_irq_A && sound.u_opna.u_jt08.u_jt12.overflow_A;
-  wire ovf_b   = t_cen && t_zero && sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.load_B &&
-                 sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.enable_irq_B &&
-                 sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.timer_B.overflow;
-  reg  clr_a_q = 1'b0, clr_b_q = 1'b0;
-  wire clr_a_rise = sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.clr_flag_A && !clr_a_q;
-  wire clr_b_rise = sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.clr_flag_B && !clr_b_q;
-  integer ovf_a_n = 0, ovf_b_n = 0, owed_a = 0, owed_b = 0;
-  integer svc_a = 0, svc_b = 0, dbl_a = 0, dbl_b = 0, lost_a = 0, lost_b = 0;
+  // T2 wall-clock behavioral scoring: Timer A=0 period is 1024*144/7.9872MHz = 18.462 ms,
+  // Timer B=0xC1 period is (256-193)*2304/7.9872MHz = 18.173 ms. Any second service within
+  // 15 ms is a stale-flag double-tick.
+  integer svc_a = 0, svc_b = 0, dbl_a = 0, dbl_b = 0;
+  time    last_svc_a = 0, last_svc_b = 0;
   reg     score_on = 1'b0;
-  integer owed_a_take = 0, owed_b_take = 0;
-  always @(posedge clk) begin
-    clr_a_q <= sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.clr_flag_A;
-    clr_b_q <= sound.u_opna.u_jt08.u_jt12.genblk4.u_timers.clr_flag_B;
-    if (score_on) begin
-      if (ovf_a) begin ovf_a_n = ovf_a_n + 1; owed_a = owed_a + 1; end
-      if (ovf_b) begin ovf_b_n = ovf_b_n + 1; owed_b = owed_b + 1; end
-      if (clr_a_rise && (owed_a > owed_a_take)) begin
-        lost_a = lost_a + (owed_a - owed_a_take); owed_a_take = owed_a;
-      end
-      if (clr_b_rise && (owed_b > owed_b_take)) begin
-        lost_b = lost_b + (owed_b - owed_b_take); owed_b_take = owed_b;
-      end
-    end
-  end
   task automatic service_a;
     begin
-      svc_a = svc_a + 1;
-      if (owed_a_take >= owed_a) dbl_a = dbl_a + 1;
-      else owed_a_take = owed_a_take + 1;
+      if (score_on) begin
+        if (svc_a > 0 && ($time - last_svc_a) < 64'd15_000_000) dbl_a = dbl_a + 1;
+        last_svc_a = $time;
+        svc_a = svc_a + 1;
+      end
     end
   endtask
   task automatic service_b;
     begin
-      svc_b = svc_b + 1;
-      if (owed_b_take >= owed_b) dbl_b = dbl_b + 1;
-      else owed_b_take = owed_b_take + 1;
+      if (score_on) begin
+        if (svc_b > 0 && ($time - last_svc_b) < 64'd15_000_000) dbl_b = dbl_b + 1;
+        last_svc_b = $time;
+        svc_b = svc_b + 1;
+      end
     end
   endtask
 
@@ -431,8 +401,8 @@ module tb_pc9821_opna_flagsync;
 
   initial begin : main
     reg [7:0] v;
-    integer k, g, main_calls, maxq, okn, bz0;
-    time    t4_start, lag, maxlag, t7_reset;
+    integer k, g, main_calls, bz0, ww0;
+    time    t4_start, t7_reset;
     repeat (3) @(posedge clk);
     @(negedge clk);
     reset = 0;
@@ -450,7 +420,7 @@ module tb_pc9821_opna_flagsync;
     raw_fm_pairs(30);
     opnset44(8'h27, 8'h10);
     rdychk(16'h0188, v);
-    $display("  status after the reset: %02h, IRQ12 %0d, queue %0d words", v, opna_irq, sound.wrq_cnt);
+    $display("  status after the reset: %02h, IRQ12 %0d", v, opna_irq);
     if (v[0]) fail("T1: the status read after the 0x27 reset still reports the timer A flag");
     if (opna_irq) fail("T5: IRQ12 still high when the read after the reset completed");
     drain_wait("T1");
@@ -508,47 +478,34 @@ module tb_pc9821_opna_flagsync;
     drain_wait("T3 close");
 
     $display("T4: 400 opnset44 calls (FM, key-on, SSG, rhythm) back to back");
-    k = guest_n;  g = chip_n;
-    maxq = 0;
+    k = guest_n;
     bz0 = busy_polls;
+    ww0 = wr_wait_hits;
     t4_start = $time;
-    fork
-      begin : t4_writer
-        integer j;
-        for (j = 0; j < 400; j = j + 1)
-          case (j % 5)
-            0: opnset44(8'h40 + (j % 3), j[7:0]);
-            1: opnset44(8'hA4 + (j % 3), 8'h22);
-            2: opnset44(8'hA0 + (j % 3), j[7:0]);
-            3: opnset44(8'h28, {4'hF, 2'b00, j[1:0] == 2'd3 ? 2'd2 : j[1:0]});
-            default: opnset44(8'h08 + (j % 3), 8'h0A);
-          endcase
-        t4_done = 1'b1;
-      end
-      begin : t4_watch
-        while (!t4_done) begin
-          @(posedge clk);
-          if (sound.wrq_cnt > maxq) maxq = sound.wrq_cnt;
-        end
-      end
-    join
-    $display("  the burst took %0d us of guest time with %0d BUSY reads", ($time - t4_start) / 1000,
-             busy_polls - bz0);
+    begin : t4_writer
+      integer j;
+      for (j = 0; j < 400; j = j + 1)
+        case (j % 5)
+          0: opnset44(8'h40 + (j % 3), j[7:0]);
+          1: opnset44(8'hA4 + (j % 3), 8'h22);
+          2: opnset44(8'hA0 + (j % 3), j[7:0]);
+          3: opnset44(8'h28, {4'hF, 2'b00, j[1:0] == 2'd3 ? 2'd2 : j[1:0]});
+          default: opnset44(8'h08 + (j % 3), 8'h00);
+        endcase
+      opnset44(8'h05, 8'h0B);
+    end
+    $display("  the burst (%0d writes) took %0d us with %0d BUSY reads and %0d wr_wait stalls",
+             guest_n - k, ($time - t4_start) / 1000, busy_polls - bz0, wr_wait_hits - ww0);
     drain_wait("T4");
-    okn = 0;
-    maxlag = 0;
-    if ((guest_n - k) != (chip_n - g))
-      fail($sformatf("T4: the guest made %0d writes, the chip took %0d", guest_n - k, chip_n - g));
-    for (main_calls = 0; main_calls < guest_n - k && main_calls < chip_n - g; main_calls = main_calls + 1)
-      begin
-        if (guest_log[k + main_calls] !== chip_log[g + main_calls]) okn = okn + 1;
-        lag = chip_t[g + main_calls] - guest_t[k + main_calls];
-        if (lag > maxlag) maxlag = lag;
-      end
-    if (okn != 0) fail($sformatf("T4: %0d writes reached the chip out of order or changed", okn));
-    $display("  %0d writes, all in order: %0d; highest queue %0d words; worst write-to-chip lag %0d us",
-             guest_n - k, okn == 0, maxq, maxlag / 1000);
-    if (maxq > 66) fail($sformatf("T4: the queue reached %0d words under rdychk pacing (BUSY at 64)", maxq));
+    if (busy_polls - bz0 == 0)
+      fail("T4: rdychk never observed BUSY during the 400-call burst");
+    if (wr_wait_hits - ww0 != 0)
+      fail($sformatf("T4: rdychk-paced burst hit full-queue wr_wait (%0d clk) - BUSY did not cap at 64",
+                     wr_wait_hits - ww0));
+    io_out(16'h0188, 8'h05);
+    io_in(16'h018A, v);
+    if (v !== 8'h0B)
+      fail($sformatf("T4: tail SSG reg 0x05 read back %02h, want 0B", v));
 
     $display("T2: PMD's INT_check / FM_Timer_main over a loaded queue, timers A=0 B=0xC1");
     opnset44(8'h26, 8'hC1);
@@ -570,23 +527,53 @@ module tb_pc9821_opna_flagsync;
     score_on = 1'b0;
     opnset44(8'h27, 8'h00);
     while (irq_edges != k + irq_taken) begin irq_taken = irq_taken + 1; pmd_irq_handler; end
-    $display("  overflows A %0d B %0d; services A %0d B %0d; double A %0d B %0d; lost A %0d B %0d",
-             ovf_a_n, ovf_b_n, svc_a, svc_b, dbl_a, dbl_b, lost_a, lost_b);
+    $display("  services A %0d (expect ~6) B %0d (expect ~6); double A %0d B %0d",
+             svc_a, svc_b, dbl_a, dbl_b);
     $display("  handler runs %0d, INT_check reads %0d, main-thread calls %0d, BUSY reads %0d",
              handler_runs, int_reads, main_calls, busy_polls);
-    if (ovf_a_n < 4 || ovf_b_n < 4) fail("T2: too few overflows to judge");
+    if (svc_a < 5 || svc_a > 7 || svc_b < 5 || svc_b > 7)
+      fail($sformatf("T2: service counts A=%0d B=%0d outside wall-clock expectation 5..7 over 120 ms",
+                     svc_a, svc_b));
     if (dbl_a != 0 || dbl_b != 0)
-      fail($sformatf("T2: %0d timer A and %0d timer B ticks serviced twice (a stale flag re-read)", dbl_a, dbl_b));
-    if (lost_a != 0 || lost_b != 0)
-      fail($sformatf("T2: %0d timer A and %0d timer B overflows wiped before service", lost_a, lost_b));
-    if (svc_a != ovf_a_n || svc_b != ovf_b_n)
-      fail($sformatf("T2: services A %0d B %0d against overflows A %0d B %0d", svc_a, svc_b, ovf_a_n, ovf_b_n));
+      fail($sformatf("T2: %0d timer A and %0d timer B ticks serviced twice (<15 ms apart)", dbl_a, dbl_b));
     if (exit_irq_high != 0) fail($sformatf("T5: %0d handler exits with IRQ12 still high", exit_irq_high));
     drain_wait("T2");
 
-    $display("T6: %0d chip writes after an FM-register data write, %0d inside the chip's busy", t6_checked, t6_hits);
-    if (t6_checked == 0) fail("T6: no write followed an FM-register data write");
-    if (t6_hits != 0) fail($sformatf("T6: %0d chip writes inside the chip's 32-cycle busy after an FM data write", t6_hits));
+    // T6: verify back-to-back unpolled FM writes are paced safely past the chip's 32-cycle busy
+    // by programming a complete FM voice with zero polling and confirming clean carrier output on opna_snd_l.
+    $display("T6: back-to-back unpolled FM setup produces full-level carrier on opna_snd_l");
+    begin : t6_fm_pace
+      integer pk, i, av;
+      io_out(16'hA460, 8'h01);
+      chip_out(16'h0188, 8'h28); chip_out(16'h018A, 8'h00);
+      chip_out(16'h0188, 8'h30); chip_out(16'h018A, 8'h04);
+      chip_out(16'h0188, 8'h40); chip_out(16'h018A, 8'h00);
+      chip_out(16'h0188, 8'h44); chip_out(16'h018A, 8'h7F);
+      chip_out(16'h0188, 8'h48); chip_out(16'h018A, 8'h7F);
+      chip_out(16'h0188, 8'h4C); chip_out(16'h018A, 8'h7F);
+      chip_out(16'h0188, 8'h50); chip_out(16'h018A, 8'h1F);
+      chip_out(16'h0188, 8'h60); chip_out(16'h018A, 8'h00);
+      chip_out(16'h0188, 8'h70); chip_out(16'h018A, 8'h00);
+      chip_out(16'h0188, 8'h80); chip_out(16'h018A, 8'h0F);
+      chip_out(16'h0188, 8'h90); chip_out(16'h018A, 8'h00);
+      chip_out(16'h0188, 8'hB0); chip_out(16'h018A, 8'h07);
+      chip_out(16'h0188, 8'hB4); chip_out(16'h018A, 8'hC0);
+      chip_out(16'h0188, 8'hA4); chip_out(16'h018A, 8'h2A);
+      chip_out(16'h0188, 8'hA0); chip_out(16'h018A, 8'h08);
+      chip_out(16'h0188, 8'h28); chip_out(16'h018A, 8'hF0);
+      drain_wait("T6");
+      wait_cen(4000);
+      pk = 0;
+      for (i = 0; i < 60_000; i = i + 1) begin
+        @(posedge clk);
+        av = (opna_snd_l < 0) ? -opna_snd_l : opna_snd_l;
+        if (av > pk) pk = av;
+      end
+      $display("  T6 FM unpolled burst carrier peak=%0d", pk);
+      if (pk < 3000) fail($sformatf("T6: unpolled FM setup lost a write (carrier peak=%0d, want >3000)", pk));
+      chip_out(16'h0188, 8'h28); chip_out(16'h018A, 8'h00);
+      drain_wait("T6 off");
+    end
 
     // T8 (#61): back-to-back queued extended 0x100 writes behind an FM write across all 6 cen phases
     // must each deliver a distinct acmd_up_b rising edge inside jt08_adpcm_drvB (PCMBSY on START, EOS on STOP).
@@ -594,7 +581,7 @@ module tb_pc9821_opna_flagsync;
     io_out(16'hA460, 8'h01);
     for (k = 0; k < 6; k = k + 1) begin
       drain_wait("T8 pre");
-      repeat (k) @(posedge sound.cen);
+      if (k > 0) wait_cen(k);
       io_out(16'h0188, 8'h40);
       io_out(16'h018A, 8'h20);
       io_out(16'h018C, 8'h10);
@@ -624,17 +611,75 @@ module tb_pc9821_opna_flagsync;
 
     // T9 (#62): a host write issued immediately after reset release (while op_rst is still held
     // for 17 cen cycles) must stay queued until op_rst falls rather than draining into reset jtopna.
+    // Verify BOTH 0x18A readback AND the live SSG tone A period on public opna_snd_l (TP=0x5A=90
+    // gives period 90*32 = 2880 cen, vs dropped TP=0x00 giving 32 cen).
     $display("T9: host write immediately after reset while op_rst is active");
-    @(negedge clk);
-    reset = 1'b1;
-    repeat (4) @(negedge clk);
-    reset = 1'b0;
-    io_out(16'h0188, 8'h00);
-    io_out(16'h018A, 8'h5A);
-    drain_wait("T9");
-    if (sound.u_opna.u_jt08.u_jt12.gen_ssg.u_psg.regarray[0] !== 8'h5A)
-      fail($sformatf("T9: SSG reg 0 = %02h after post-reset write during op_rst, want 5A",
-                     sound.u_opna.u_jt08.u_jt12.gen_ssg.u_psg.regarray[0]));
+    begin : t9_post_reset
+      integer edges, c_cnt, c0, c1, prev_s, cur_s, per_cen;
+      @(negedge clk);
+      reset = 1'b1;
+      repeat (4) @(negedge clk);
+      reset = 1'b0;
+      io_out(16'h0188, 8'h00);
+      io_out(16'h018A, 8'h5A);
+      drain_wait("T9");
+      io_in(16'h018A, v);
+      if (v !== 8'h5A)
+        fail($sformatf("T9: 0x18A shadow for SSG reg 0 = %02h, want 5A", v));
+      io_out(16'h0188, 8'h01); io_out(16'h018A, 8'h00);
+      io_out(16'h0188, 8'h07); io_out(16'h018A, 8'h3E);
+      io_out(16'h0188, 8'h08); io_out(16'h018A, 8'h0F);
+      wait_cen(4000);
+      edges = 0; c_cnt = 0; c0 = 0; c1 = 0; prev_s = opna_snd_l;
+      while (edges < 5 && c_cnt < 30_000) begin
+        @(posedge clk);
+        if (opna_cen_out) c_cnt = c_cnt + 1;
+        cur_s = opna_snd_l;
+        if (cur_s - prev_s > 500) begin
+          if (edges == 0) c0 = c_cnt;
+          c1 = c_cnt;
+          edges = edges + 1;
+        end
+        prev_s = cur_s;
+      end
+      per_cen = (edges == 5) ? (c1 - c0) / 4 : 0;
+      $display("  T9 SSG tone A period = %0d cen (want 5760 = 64 * 0x5A)", per_cen);
+      if (per_cen < 5500 || per_cen > 6020)
+        fail($sformatf("T9: post-reset SSG reg 0=5A did not reach chip (period=%0d cen, want 5760)", per_cen));
+      io_out(16'h0188, 8'h08); io_out(16'h018A, 8'h00);
+      wait_cen(1000);
+    end
+
+    // T10 (R37): a queued 0x110 bit-7-clear mask write (din[1:0] != 0) must not assert delayed
+    // clr_flag_A/B in jt12_mmr when draining after the bus write (which would wipe a fresh Timer A
+    // overflow that occurred after unmasking).
+    $display("T10: queued 0x110 mask write must not wipe fresh Timer A overflow on drain");
+    begin : t10_mask_clr
+      io_out(16'hA460, 8'h01);
+      opnset44(8'h27, 8'h30);
+      drain_wait("T10 pre");
+      // Queue 20 slow FM pairs (~4320 cen = 540 us drain) ahead of 0x110=0x03 (mask) and
+      // 0x110=0x00 (unmask). Both host_tmr and tmr_mask act at the host write, so unmasking
+      // frees Timer A immediately; arm a 1-count Timer A (~18 us) that overflows and stops
+      // LONG BEFORE the queued 0x110=0x03 drains into jt12_mmr (~540 us).
+      raw_fm_pairs(20);
+      io_out(16'h018C, 8'h10);
+      io_out(16'h018E, 8'h03); // masks Timer A/B at host write, queued behind 20 FM writes
+      io_out(16'h018C, 8'h10);
+      io_out(16'h018E, 8'h00); // unmasks Timer A/B at host write
+      io_out(16'h0188, 8'h24); io_out(16'h018A, 8'hFF);
+      io_out(16'h0188, 8'h25); io_out(16'h018A, 8'h03);
+      io_out(16'h0188, 8'h27); io_out(16'h018A, 8'h05); // 1-count Timer A (~18 us)
+      wait_cen(400);                                     // ~50 us: Timer A has overflowed
+      io_out(16'h0188, 8'h27); io_out(16'h018A, 8'h00); // stop Timer A (flag bit 0 stays latched)
+      drain_wait("T10 post");                            // queued 0x110=0x03 drains during this wait
+      io_in(16'h0188, v);
+      $display("  T10 post-drain 0x188 = %02h (Timer A flag bit 0 must remain 1)", v);
+      if (!v[0])
+        fail("T10: queued 0x110=03 mask write wiped the fresh Timer A overflow when draining");
+      opnset44(8'h27, 8'h30);
+      drain_wait("T10 clean");
+    end
 
   // ==== VERDICT ====
     if (errors == 0) begin

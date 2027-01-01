@@ -19,7 +19,7 @@ for arg in "$@"; do
       ;;
   esac
 done
-RUN_ARGS=(+USERDISK +banks)
+RUN_ARGS=()
 if [[ -n "${CYCLES:-}" ]]; then RUN_ARGS+=(+CYCLES=$CYCLES); fi
 #   TB_ARGS="+STOP_AT_PC=000fc6b5" bash tests/pc9821/run_userdisk.sh <image>
 if [[ -n "${TB_ARGS:-}" ]]; then read -r -a _extra <<< "$TB_ARGS"; RUN_ARGS+=("${_extra[@]}"); fi
@@ -71,13 +71,13 @@ elif [[ ! -f "$PACK" ]]; then
   echo "Build one from your own dumps, then re-run:" >&2
   echo "  make pack PC98_DUMPS=/path/to/your/dumps" >&2
   echo "or point PC98_PACK at a pack you already have." >&2
-  exit 77
+  exit 2
 fi
 PACK_MEM=${PACK%.*}.mem
 if [[ ! -f "$PACK_MEM" ]] && [[ $COMPILE_ONLY == 0 ]]; then
   echo "$PACK_MEM is missing: it is the benches' view of $PACK, written by 'make pack'." >&2
   echo "Rebuild the pair together:  make pack PC98_DUMPS=/path/to/your/dumps" >&2
-  exit 77
+  exit 2
 fi
 if [[ -f "$PACK" ]] && [[ -f "$PACK_MEM" ]]; then
 ln -sfn "$(cd "$(dirname "$PACK")" && pwd)/$(basename "$PACK")" "$RUN_DIR/pc98pack.bin"
@@ -108,11 +108,11 @@ if [[ -z "$IMAGE" ]] && [[ $COMPILE_ONLY == 0 ]]; then
   echo "   or:  PC98_USERDISK=/path/to/disk.img $0" >&2
   echo "example: $0 /path/to/<your-disk>.img 32768" >&2
   echo "firmware comes from build/pc98pack.bin ('make pack'); PC98_PACK overrides it." >&2
-  exit 2
+  exit 1
 fi
 if [[ -n "$IMAGE" ]] && [[ ! -f "$IMAGE" ]]; then
   echo "$0: no such disk image: $IMAGE" >&2
-  exit 2
+  exit 1
 fi
 
 WORDS=$((SECTORS * 256))
@@ -162,5 +162,14 @@ if [[ $COMPILE_ONLY == 1 ]]; then
   echo "USERDISK: COMPILE OK  (elaborated, not run)"
 else
   if [[ $USERDISK_IMG_FILE == 1 ]]; then RUN_ARGS+=("+IMG_FILE=$(cd "$(dirname "$IMAGE")" && pwd)/$(basename "$IMAGE")"); fi
-  (cd "$RUN_DIR" && timeout "${BENCH_TIMEOUT_INT:-600}" ./obj/Vtb_pc9821_userdisk "${RUN_ARGS[@]}")
+  USERDISK_LOG="$RUN_DIR/userdisk.log"
+  (cd "$RUN_DIR" && timeout "${BENCH_TIMEOUT_INT:-600}" ./obj/Vtb_pc9821_userdisk "${RUN_ARGS[@]}") | tee "$USERDISK_LOG"
+  if grep -qE '^(TB_PC9821_USERDISK: FAIL|[[:space:]]*(FAIL|MISMATCH))' "$USERDISK_LOG"; then
+    echo "run_userdisk.sh: log contains a FAIL/MISMATCH line (see $USERDISK_LOG)" >&2
+    exit 1
+  fi
+  if ! grep -qE '^TB_PC9821_USERDISK: (PASS[[:space:]]*$|MEASURED )' "$USERDISK_LOG"; then
+    echo "run_userdisk.sh: missing 'TB_PC9821_USERDISK: PASS' / 'MEASURED' verdict (see $USERDISK_LOG)" >&2
+    exit 1
+  fi
 fi

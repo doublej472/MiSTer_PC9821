@@ -13,10 +13,16 @@ module tb_pc9821_dbg_system;
   integer errors = 0;
 
   // ==== DUT ====
-  wire       off_we, on_we;
-  wire [7:0] off_byte, on_byte;
-  reg        on_acc_en = 1'b1;
-  wire       on_accept = on_we && on_acc_en;
+  reg         ioctl_download = 1'b0;
+  reg         ioctl_wr = 1'b0;
+  reg  [26:0] ioctl_addr = 27'd0;
+  reg  [15:0] ioctl_dout = 16'd0;
+  wire        ioctl_wait_off, ioctl_wait_on;
+  wire        off_we, on_we;
+  wire [7:0]  off_byte, on_byte;
+  reg         on_acc_en = 1'b1;
+  wire        on_accept = on_we && on_acc_en;
+
   pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0)) dut_off (
       .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
@@ -25,12 +31,14 @@ module tb_pc9821_dbg_system;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait_off),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0), .img_buff_addr(13'd0),
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(off_byte), .dbg_uart_we(off_we), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7));
+
   pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .DBG_GDC_EN(1'b1), .DBG_FDC_EN(1'b1), .DBG_CPU_EN(1'b1), .DBG_SAMPLE_MS(1), .DBG_SNOOP_EN(1'b1),
       .DBG_SNOOP_LO(32'h0001_0000), .DBG_SNOOP_HI(32'h0002_0000),
@@ -42,10 +50,11 @@ module tb_pc9821_dbg_system;
       .ext_mem0_dout(32'd0), .ext_mem0_resp_valid(1'b0), .ext_mem0_ready(1'b1),
       .ext_mem1_dout(32'd0), .ext_mem1_resp_valid(1'b0), .ext_mem1_ready(1'b1),
       .ext_mem2_dout(32'd0), .ext_mem2_resp_valid(1'b0), .ext_mem2_ready(1'b1),
-      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
+      .ioctl_download(ioctl_download), .ioctl_index(16'd0), .ioctl_wr(ioctl_wr),
+      .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait_on),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0), .img_buff_addr(13'd0),
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_byte(on_byte), .dbg_uart_we(on_we), .dbg_uart_accept(on_accept), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7));
 
@@ -76,27 +85,64 @@ module tb_pc9821_dbg_system;
   integer ncap = 0;
   always @(posedge clk_sys) if (on_accept && ncap < 100000) begin cap[ncap] = on_byte; ncap = ncap + 1; end
 
+  int id_off, id_on;
+
+  task automatic load_packs_and_wait_cpus();
+    integer waited;
+    begin
+      @(negedge clk_sys);
+      ioctl_download = 1'b1;
+      repeat (4) @(negedge clk_sys);
+      while (ioctl_wait_off || ioctl_wait_on) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait_off || ioctl_wait_on) @(negedge clk_sys);
+      repeat (2) @(negedge clk_sys);
+      ioctl_download = 1'b0;
+      waited = 0;
+      while (z486_bfm_pkg::obs_reset_n[id_off] !== 1'b1 ||
+             z486_bfm_pkg::obs_reset_n[id_on]  !== 1'b1) begin
+        @(negedge clk_sys);
+        waited = waited + 1;
+        if (waited > 1_200_000) $fatal(1, "TB_PC9821_DBG_SYSTEM: FAIL - CPUs never left reset after pack load");
+      end
+      repeat (16) @(negedge clk_sys);
+    end
+  endtask
+
+  task automatic kick_out8(input int id, input [15:0] port, input [7:0] data);
+    reg [31:0] wdata;
+    begin
+      wdata = 32'd0;
+      wdata[{port[1:0], 3'b000} +: 8] = data;
+      z486_bfm_pkg::req_io[id]    = 1'b1;
+      z486_bfm_pkg::req_write[id] = 1'b1;
+      z486_bfm_pkg::req_line[id]  = 1'b0;
+      z486_bfm_pkg::req_addr[id]  = {16'd0, port[15:2]};
+      z486_bfm_pkg::req_be[id]    = 4'b0001 << port[1:0];
+      z486_bfm_pkg::req_burst[id] = 8'd1;
+      z486_bfm_pkg::req_wdata[id] = wdata;
+      z486_bfm_pkg::req_tog[id]   = ~z486_bfm_pkg::req_tog[id];
+    end
+  endtask
+
   integer i, l, nalive, nsmp, nout16, nfalive, nfwr, ntrc, ntrg, ntrg_ok, bad, dump_fd;
   reg [8*256-1:0] dump_name;
   initial begin
     repeat (6) @(negedge clk_sys);
+    id_off = z486_bfm_pkg::find_inst("dut_off");
+    id_on  = z486_bfm_pkg::find_inst("dut_on");
     reset = 0;
+    load_packs_and_wait_cpus();
+
     for (i = 0; i < 320000; i = i + 1) begin
       @(negedge clk_sys);
       on_acc_en = (rnd() % 4 != 0);
-      if (i == 120000) begin
-        force dut_on.device_io_wr = 1'b1; force dut_on.device_io_addr = 16'h00A4; force dut_on.device_io_din = 8'h01;
-      end
-      if (i == 120002) begin release dut_on.device_io_wr; release dut_on.device_io_addr; release dut_on.device_io_din; end
-      if (i == 160000) begin
-        force dut_on.dbg_last_io_stb = 1'b1; force dut_on.dbg_last_io_wr = 1'b1;
-        force dut_on.dbg_last_io_addr = 16'h0092; force dut_on.dbg_last_io_data = 8'h03;
-      end
-      if (i == 160001) force dut_on.dbg_last_io_stb = 1'b0;
-      if (i == 160004) begin
-        release dut_on.dbg_last_io_stb; release dut_on.dbg_last_io_wr;
-        release dut_on.dbg_last_io_addr; release dut_on.dbg_last_io_data;
-      end
+      if (i == 120000) kick_out8(id_on, 16'h00A4, 8'h01);
+      if (i == 160000) kick_out8(id_on, 16'h0092, 8'h03);
     end
     on_acc_en = 1'b1;
     repeat (4000) @(negedge clk_sys);
@@ -126,10 +172,10 @@ module tb_pc9821_dbg_system;
     end
     if (off_rises != 0) begin $display("FAIL: the all-off build's debug arm rose %0d times", off_rises); errors = errors + 1; end
     if (nalive < 1) begin $display("FAIL: no display-log ALIVE record"); errors = errors + 1; end
-    if (nsmp < 4) begin $display("FAIL: only %0d CPU samples in 6 sampler periods", nsmp); errors = errors + 1; end
-    if (nout16 != 1) begin $display("FAIL: %0d records for the one forced OUT 0xA4 = 0x01 (expected 1)", nout16); errors = errors + 1; end
+    if (nsmp < 4) begin $display("FAIL: only %0d CPU samples in sampler periods", nsmp); errors = errors + 1; end
+    if (nout16 != 1) begin $display("FAIL: %0d records for the one OUT 0xA4 = 0x01 (expected 1)", nout16); errors = errors + 1; end
     if (nfalive < 1) begin $display("FAIL: no floppy-log ALIVE record"); errors = errors + 1; end
-    if (nfwr != 1) begin $display("FAIL: %0d records for the one forced FDC write 0x92 = 0x03 (expected 1)", nfwr); errors = errors + 1; end
+    if (nfwr != 1) begin $display("FAIL: %0d records for the one FDC write 0x92 = 0x03 (expected 1)", nfwr); errors = errors + 1; end
     if (ntrc != 64) begin $display("FAIL: %0d trace entries after the I/O trigger (expected 2^DBG_TRACE_AW = 64)", ntrc); errors = errors + 1; end
     if (ntrg != 1 || ntrg_ok != 1) begin $display("FAIL: %0d trigger records, %0d of them OUT 0x92 = 03 match 1 (expected 1, 1)", ntrg, ntrg_ok); errors = errors + 1; end
     $display("dbg_system: %0d bytes, %0d ALIVE, %0d samples, %0d OUT records", ncap, nalive, nsmp, nout16);
@@ -147,7 +193,7 @@ module tb_pc9821_dbg_system;
   end
 
   initial begin
-    #20_000_000;
+    #100_000_000;
     $fatal(1, "TB_PC9821_DBG_SYSTEM: TIMEOUT");
   end
 endmodule

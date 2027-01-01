@@ -22,10 +22,14 @@ module tb_pc9821_pegc_scan_wrap;
   wire       line_sel, line_ready;
   localparam [31:0] PEG_BASE = 32'h0200_0000;
 
-  wire [31:0] p3_addr, p3_din;
-  wire  [3:0] p3_be;
-  wire  [7:0] p3_burst;
-  wire        p3_valid, p3_write;
+  wire [16:0] p3_word_addr;
+  wire [31:0] p3_addr = {PEG_BASE[31:19], p3_word_addr, 2'b00};
+  wire [31:0] p3_din = 32'd0;
+  wire  [3:0] p3_be = 4'hF;
+  wire  [3:0] p3_burst4;
+  wire  [7:0] p3_burst = {4'd0, p3_burst4};
+  wire        p3_valid;
+  wire        p3_write = 1'b0;
   wire        p3_ready, p3_resp_valid;
   wire [31:0] p3_dout;
 
@@ -46,9 +50,7 @@ module tb_pc9821_pegc_scan_wrap;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .dot_in_col(dot_in_col), .dot_ce(1'b0), .line_rd_act(1'b1),
       .packed_idx(packed_idx), .line_sel(line_sel), .line_ready(line_ready),
-      .peg_base(PEG_BASE),
-      .mem_addr(p3_addr), .mem_valid(p3_valid), .mem_write(p3_write),
-      .mem_be(p3_be), .mem_burstcount(p3_burst), .mem_din(p3_din),
+      .mem_word_addr(p3_word_addr), .mem_valid(p3_valid), .mem_burst(p3_burst4),
       .mem_ready(p3_ready), .mem_dout(p3_dout), .mem_resp_valid(p3_resp_valid)
   );
 
@@ -57,22 +59,22 @@ module tb_pc9821_pegc_scan_wrap;
   wire [12:0] SDRAM_A;
   wire  [1:0] SDRAM_BA, SDRAM_DQM;
   wire        nWE, nRAS, nCAS, nCS, CKE;
-  sdram_sync_bridge #(.SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)) backend (
-      .clk(clk_sys), .resetn(resetn),
+  sdram_backend #(.SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)) backend (
+      .clk(clk_sys), .reset(~resetn), .warm_reset(1'b0),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
-      .valid0(p0_valid), .ready0(p0_ready), .wr0(p0_write), .addr0(p0_addr[26:0]),
-      .din0(p0_din), .din0_hi(32'd0), .dout0(p0_dout), .resp_valid0(p0_resp_valid),
-      .be0(p0_be), .burst_cnt0(p0_burst[3:0]),
-      .valid1(1'b0), .ready1(), .wr1(1'b0), .addr1(27'd0), .din1(32'd0),
-      .dout1(), .resp_valid1(), .be1(4'd0), .burst_cnt1(4'd0),
-      .valid2(1'b0), .ready2(), .wr2(1'b0), .addr2(27'd0), .din2(32'd0),
-      .dout2(), .resp_valid2(), .be2(4'd0), .burst_cnt2(4'd0),
-      .valid3(p3_valid), .ready3(p3_ready), .wr3(p3_write), .addr3(p3_addr[26:0]),
-      .din3(p3_din), .dout3(p3_dout), .resp_valid3(p3_resp_valid),
-      .be3(p3_be), .burst_cnt3(p3_burst[3:0]),
-      .SDRAM_DQ(DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQM(SDRAM_DQM), .SDRAM_BA(SDRAM_BA),
-      .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS),
-      .SDRAM_CKE(CKE)
+      .mem0_valid(p0_valid), .mem0_ready(p0_ready), .mem0_write(p0_write), .mem0_addr(p0_addr[26:0]),
+      .mem0_din(p0_din), .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
+      .mem0_dout(p0_dout), .mem0_resp_valid(p0_resp_valid),
+      .mem0_be(p0_be), .mem0_burst(p0_burst[3:0]),
+      .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+      .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+      .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(27'd0), .mem2_din(32'd0),
+      .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF),
+      .mem3_valid(p3_valid), .mem3_ready(p3_ready), .mem3_addr(p3_addr[26:0]),
+      .mem3_dout(p3_dout), .mem3_resp_valid(p3_resp_valid), .mem3_burst(p3_burst4),
+      .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_dqm(SDRAM_DQM), .sdram_ba(SDRAM_BA),
+      .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS),
+      .sdram_cke(CKE)
   );
 
   sdram_chip_model #(.T_RP(`TB_CHIP_TRP), .T_WR(`TB_CHIP_TWR)) chip (

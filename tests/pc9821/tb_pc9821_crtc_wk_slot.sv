@@ -40,6 +40,15 @@ module tb_pc9821_crtc_wk_slot;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
+  wire [9:0]  o_hdot, o_vline, o_htotal, o_vtotal;
+  wire [5:0]  o_vbp;
+  wire        o_frame_end, o_cfg_pending;
+  wire [15:0] o_v_sad;
+  wire        o_wk_go;
+  wire [9:0]  o_wk_k;
+  wire [1:0]  o_wk_bank, jc_rd_bank;
+  wire [10:0] gdc_ff2_state;
+  wire        gfx_pegc_256;
   reg cg_record_restore = 0;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
@@ -58,7 +67,7 @@ module tb_pc9821_crtc_wk_slot;
   wire         gfx_disp;
   wire cg_rd_hold, cg_win_byte_hold;
   wire gfx_odd_line;
-  reg [2:0] cfg_fdd_mode = 3'd0;
+  reg [2:0] boot_order_sel = 3'd0;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (.*);
@@ -83,14 +92,15 @@ module tb_pc9821_crtc_wk_slot;
   endtask
   task automatic next_frame();
     begin
-      while (dut.u_crtc.frame_end) @(negedge clk_sys);
-      while (!dut.u_crtc.frame_end) @(negedge clk_sys);
-      wait (dut.u_crtc.vline == 0);
+      while (o_frame_end) @(negedge clk_sys);
+      while (!o_frame_end) @(negedge clk_sys);
+      wait (o_vline == 0);
     end
   endtask
 
   always @(posedge clk_sys)
-    if (rst_n_sys && dut.u_crtc.stale_slot && (dut.u_crtc.hdot == 10'd0)) rewalks = rewalks + 1;
+    if (rst_n_sys && o_wk_go && !pix_v_active && (o_wk_k == 10'd0) && (o_hdot == 10'd0))
+      rewalks = rewalks + 1;
 
   task automatic run_frames(input string name);
     reg [15:0] skips0;
@@ -98,13 +108,14 @@ module tb_pc9821_crtc_wk_slot;
       skips0 = dbg_wk_skips;
       rewalks = 0;
       for (f = 0; f < 5; f = f + 1) begin
-        wait (dut.u_crtc.vline == 10'd420);
+        wait (o_vline == 10'd420);
         write_io(8'h62, 8'h70);
         write_io(8'h60, f[0] ? 8'h50 : 8'h00); write_io(8'h60, 8'h00);
         write_io(8'h60, 8'h00); write_io(8'h60, 8'h19);
         next_frame();
-        if (dut.u_cg.wk_state !== 3'd0)
-          fail($sformatf("%0s frame %0d: the walker is still busy at line 0 (state %0d)", name, f, dut.u_cg.wk_state));
+        repeat (2) @(negedge clk_sys);
+        if (dbg_wk_skips !== skips0)
+          fail($sformatf("%0s frame %0d: the walker was still busy at line 0 (skips=%0d)", name, f, dbg_wk_skips - skips0));
       end
       repeat (2000) @(negedge clk_sys);
       if (rewalks < 4) fail($sformatf("%0s: only %0d row-0 re-walks issued (vacuous case)", name, rewalks));
@@ -129,7 +140,7 @@ module tb_pc9821_crtc_wk_slot;
     write_io(8'h60, 8'h07); write_io(8'h60, 8'h0D); write_io(8'h60, 8'h90); write_io(8'h60, 8'h89);
     write_io(8'h62, 8'h0D);
     next_frame(); next_frame(); next_frame();
-    if (dut.u_crtc.VTOTAL !== 10'd449) fail($sformatf("the 31 kHz block gives %0d lines, want 449", dut.u_crtc.VTOTAL));
+    if (o_vtotal !== 10'd449) fail($sformatf("the 31 kHz block gives %0d lines, want 449", o_vtotal));
     run_frames("449-line");
 
     // ==== VERDICT ====

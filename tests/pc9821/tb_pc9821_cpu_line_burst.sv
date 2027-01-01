@@ -80,19 +80,22 @@ module tb_pc9821_cpu_line_burst;
   wire [1:0]  SDRAM_BA, SDRAM_DQM;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
-  sdram_sync_bridge #(.SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)) backend (
-      .clk(clk_sys), .resetn(resetn),
+  sdram_backend #(.SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)) backend (
+      .clk(clk_sys), .reset(~resetn), .warm_reset(1'b0),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(sdram_size),
-      .valid0(p0_valid), .ready0(p0_ready), .wr0(p0_write), .addr0(p0_addr[26:0]),
-      .din0(p0_din), .din0_hi(32'd0), .dout0(p0_dout), .resp_valid0(p0_resp_valid),
-      .be0(p0_be), .burst_cnt0(p0_burst[3:0]),
-      .valid1(1'b0), .ready1(), .wr1(1'b0), .addr1(27'd0), .din1(32'd0),
-      .dout1(), .resp_valid1(), .be1(4'hF), .burst_cnt1(4'd1),
-      .valid2(1'b0), .ready2(), .wr2(1'b0), .addr2(27'd0), .din2(32'd0),
-      .dout2(), .resp_valid2(), .be2(4'hF), .burst_cnt2(4'd1),
-      .SDRAM_DQ(DQ), .SDRAM_A(SDRAM_A), .SDRAM_BA(SDRAM_BA), .SDRAM_DQM(SDRAM_DQM),
-      .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS),
-      .SDRAM_CKE(CKE)
+      .mem0_valid(p0_valid), .mem0_ready(p0_ready), .mem0_write(p0_write), .mem0_addr(p0_addr[26:0]),
+      .mem0_din(p0_din), .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0),
+      .mem0_dout(p0_dout), .mem0_resp_valid(p0_resp_valid),
+      .mem0_be(p0_be), .mem0_burst(p0_burst[3:0]),
+      .mem1_valid(1'b0), .mem1_ready(), .mem1_addr(27'd0),
+      .mem1_dout(), .mem1_resp_valid(), .mem1_burst(4'd1),
+      .mem2_valid(1'b0), .mem2_ready(), .mem2_write(1'b0), .mem2_addr(27'd0), .mem2_din(32'd0),
+      .mem2_dout(), .mem2_resp_valid(), .mem2_be(4'hF),
+      .mem3_valid(1'b0), .mem3_ready(), .mem3_addr(27'd0),
+      .mem3_dout(), .mem3_resp_valid(), .mem3_burst(4'd1),
+      .sdram_dq(DQ), .sdram_a(SDRAM_A), .sdram_ba(SDRAM_BA), .sdram_dqm(SDRAM_DQM),
+      .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS),
+      .sdram_cke(CKE)
   );
 
   sdram_chip_model #(.CAS(CAS), .T_RP(`TB_CHIP_TRP), .T_WR(`TB_CHIP_TWR)) chip (

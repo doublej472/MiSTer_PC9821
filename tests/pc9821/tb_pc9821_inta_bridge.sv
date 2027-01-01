@@ -220,6 +220,44 @@ module tb_pc9821_inta_bridge;
     step(1'b1); step(1'b0); step(1'b1); step(1'b0);
     reset_in_state(10, 8'h55);
 
+    // Case 11 (fail-first): INTA2 accepted, cpu_inta drops for 1 cycle in S_ACK then rises in
+    // S_XFER and stays held across the INTA2 ready cycle. Must produce exactly one cpu_inta_ready
+    // for INTA2, must NOT re-arm INTA1 while held, and must accept a fresh INTA1 once cpu_inta
+    // drops for 1 cycle after ready.
+    reset_dut();
+    pic_do = 1'b1; pic_vec = 8'h33;
+    step(1'b1);
+    check(11, "intake1_ready",         {31'b0, rdy}, 32'h1);
+    check(11, "intake1_ack",           {31'b0, ack}, 32'h1);
+    step(1'b0); // S_INTA1 -> S_INTA2
+    step(1'b1); // S_INTA2 -> S_ACK
+    check(11, "intake2_no_ack",        {31'b0, ack}, 32'h0);
+    check(11, "intake2_not_ready",     {31'b0, rdy}, 32'h0);
+    step(1'b0); // S_ACK -> S_XFER (cpu_inta low 1 cycle!)
+    check(11, "ack_state_not_ready",   {31'b0, rdy}, 32'h0);
+    step(1'b1); // S_XFER -> S_IDLE (cpu_inta high; emits INTA2 ready + vector)
+    check(11, "xfer_ready",            {31'b0, rdy}, 32'h1);
+    check(11, "xfer_vector",           din,          32'h0000_0033);
+    check(11, "xfer_no_ack",           {31'b0, ack}, 32'h0);
+    step(1'b1); // S_IDLE with cpu_inta held: must NOT accept INTA1 or emit consecutive ready!
+    check(11, "held_after_xfer_no_rdy", {31'b0, rdy}, 32'h0);
+    check(11, "held_after_xfer_no_ack", {31'b0, ack}, 32'h0);
+    step(1'b1); // still held: still must NOT accept INTA1 until cpu_inta drops after ready
+    check(11, "still_held_no_rdy",      {31'b0, rdy}, 32'h0);
+    check(11, "still_held_no_ack",      {31'b0, ack}, 32'h0);
+    step(1'b0); // drop cpu_inta after ready -> clears taken flag
+    check(11, "drop_after_rdy_quiet",   {31'b0, rdy}, 32'h0);
+    pic_vec = 8'h44;
+    step(1'b1); // fresh INTA1 accepted cleanly
+    check(11, "fresh_intake1_ready",    {31'b0, rdy}, 32'h1);
+    check(11, "fresh_intake1_ack",      {31'b0, ack}, 32'h1);
+    step(1'b0);
+    step(1'b1);
+    step(1'b0);
+    step(1'b0);
+    check(11, "fresh_intake2_vector",   din,          32'h0000_0044);
+    step(1'b0);
+
     // ==== VERDICT ====
     $display("NOTE inta_bridge: %0d cases, %0d mismatched", cases, errors);
     if (errors == 0) begin

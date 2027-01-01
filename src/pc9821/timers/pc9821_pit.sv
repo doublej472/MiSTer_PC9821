@@ -1,7 +1,59 @@
-// The 8254 timer at 0x71-0x77, clocked at 2.4576 MHz. Under the Xe10's BIOS channel 0 reads status 30h and wraps at
-// 65536: docs/probes/XE10Y-XE10-RUN3-KATA.TXT:37 `PIT_CH0_STATUS was=30` docs/probes/XE10T-XE10.TXT:20 `PITEDGE
-// edges=19 art=155647 vmax=65535 vmin=0`
+// Intel 8254 programmable interval timer at 0x71-0x77, clocked at INPUT_CLOCK_HZ (default
+// 2.4576 MHz). Under the Xe10's BIOS channel 0 reads status 30h and wraps at 65536:
+// docs/probes/XE10Y-XE10-RUN3-KATA.TXT:37 `PIT_CH0_STATUS was=30` docs/probes/XE10T-XE10.TXT:20
+// `PITEDGE edges=19 art=155647 vmax=65535 vmin=0`.
+//
+// Port-group contract:
+// 1. Clock, Reset & Parameters:
+//    - Single synchronous clock `clk`; synchronous active-low `rst_n`.
+//    - Parameters: `SYS_CLOCK_HZ` (default 0, must be > 0), `INPUT_CLOCK_HZ` (default 2457600,
+//      must be > 0 and `< SYS_CLOCK_HZ`); all three bounds are guarded at elaboration with safe
+//      clamped localparams before `gcd()`.
+//    - Reset state: all 3 channels reset with `count=0`, `reload=0`, `rw_mode=2'd3`, `mode=3'd0`,
+//      `bcd=0`, `running=0`, `loaded=0`, `null_count=1`, `out0=out1=out2=1'b0`, `pit_phase=0`.
+// 2. Handshake:
+//    - Register port (`cs`, `addr[1:0]`, `wr`, `rd`, `din`, `dout`): 1-cycle synchronous `cs && wr`
+//      or `cs && rd` strobes; simultaneous `cs && rd && wr` while `rst_n` is forbidden (sim-only
+//      `$fatal`).
+//    - Read side effects (`cs && rd && addr != 2'd3`): pops pending status latch (`read_stat_pend`)
+//      first; otherwise toggles `read_hi` (in `rw_mode == 2'd3`) and releases `read_latched` /
+//      `read_latch_2nd`.
+//    - `dout`: combinational, returning `8'hFF` whenever `!cs`, `!rd`, or `addr == 2'd3`.
+//    - `out0`, `out1`, `out2`: registered channel outputs (reset to `0`).
+// 3. Latency & Mode Asymmetry:
+//    - `dout`: 0-cycle combinational.
+//    - Clock divider: exact-average fractional Bresenham accumulator (`INPUT_CLOCK_HZ / SYS_CLOCK_HZ`)
+//      producing `pit_tick` with up to 1 `clk` cycle of instantaneous tick jitter.
+//    - Same-cycle tick + write output conflict: tick transition applies immediately and a
+//      conflicting write transition is deferred by 1 cycle (`out_pend`).
+//    - PC-9821 channel asymmetry & Xe10 8254 edge cases:
+//      - Channel 0 (`addr == 2'd0`): no GATE input edge — count writes in Mode 1 or Mode 5 are
+//        ignored (do not load or start counting; `docs/probes/XAUTO2-XE10-IRQS.TXT`).
+//      - Channels 1 and 2 (`addr == 2'd1`, `2'd2`): load immediately on count write in all modes;
+//        Mode 5 falls back to the Mode 4 one-shot strobe branch (`default:`).
+//      - Single-byte count writes (`rw_mode == 2'd1` LSB-only or `2'd2` MSB-only) zero the other
+//        byte of the counter/reload register (`docs/probes/XE10Y-XE10-K3M.TXT`).
+//      - A second counter latch command (or read-back count latch) issued before the prior latch is
+//        completely read is ignored (`docs/probes/KIT13-XE10-PITX.TXT`); byte read phase (`read_hi`)
+//        advances on word reads and resets only on a mode-word write (`docs/probes/PIT-fixed.TXT`).
+//      - Mode 0 LSB write (`rw_mode == 2'd3`) stops counting and drives `OUT` low until MSB write
+//        (`docs/probes/KIT13-XE10-PITX.TXT`).
+//      - Mode 2 count write while running & loaded stages `reload` (`null_count=1`) until terminal
+//        count (`docs/probes/XAUTO2-XE10-IRQS.TXT`); Mode 2 count of `1` cycles `1, 0, 1` with `OUT`
+//        low at `0` (`docs/probes/KIT14-XE10-PITY.TXT`).
+//      - Mode 3 count of `1` immediately drives `OUT` low and holds it low while counting 65536
+//        (10000 BCD) down by 2 (`docs/probes/KIT14-XE10-PITY.TXT`).
+//      - BCD counters hold 4 decimal digits and wrap `0x0000 -> 0x9999` (`docs/probes/KIT13-XE10-PITX.TXT`).
+// 4. Packing & Valid Ranges:
+//    - `addr[1:0]`: `0` = ch0, `1` = ch1, `2` = ch2, `3` = control/read-back (`0x77`, write-only;
+//      reads `8'hFF` on Xe10).
+//    - Control word (`addr == 2'd3`, `din[7:6] != 2'd3`): `{SC[7:6], RW[5:4], M[3:1], BCD[0]}`
+//      (`M == 6 -> 2`, `M == 7 -> 3`).
+//    - Read-Back (`addr == 2'd3`, `din[7:6] == 2'd3`): `{2'b11, ~cnt_latch, ~stat_latch, ch2, ch1,
+//      ch0, 1'b0}`.
+//    - Status byte (when status latched): `{OUT[7], NULL_COUNT[6], RW[5:4], M[3:1], BCD[0]}`.
 
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_pit #(
@@ -69,13 +121,23 @@ module pc9821_pit #(
     end
   endfunction
 
-  localparam integer DIV_GCD = gcd(INPUT_CLOCK_HZ, SYS_CLOCK_HZ);
-  localparam integer INC_VAL = INPUT_CLOCK_HZ / DIV_GCD;
-  localparam integer MOD_VAL = SYS_CLOCK_HZ / DIV_GCD;
-  localparam integer PHASE_W = $clog2(MOD_VAL + 1);
-  generate if (INC_VAL >= MOD_VAL) begin : g_input_too_fast
-    pc9821_pit_input_clock_needs_to_be_below_clk_sys too_fast ();
-  end endgenerate
+  localparam integer SAFE_IN_HZ  = (INPUT_CLOCK_HZ > 0) ? INPUT_CLOCK_HZ : 1;
+  localparam integer SAFE_SYS_HZ = (SYS_CLOCK_HZ > 0)   ? SYS_CLOCK_HZ   : 2;
+  localparam integer DIV_GCD     = gcd(SAFE_IN_HZ, SAFE_SYS_HZ);
+  localparam integer INC_VAL     = SAFE_IN_HZ / DIV_GCD;
+  localparam integer MOD_VAL     = SAFE_SYS_HZ / DIV_GCD;
+  localparam integer PHASE_W     = (MOD_VAL > 1) ? $clog2(MOD_VAL + 1) : 2;
+  generate
+    if (INPUT_CLOCK_HZ <= 0) begin : g_bad_input_clk
+      pc9821_pit_requires_input_clock_hz_gt_0 u_err ();
+    end
+    if (SYS_CLOCK_HZ <= 0) begin : g_bad_sysclk
+      pc9821_pit_requires_sys_clock_hz_gt_0 u_err ();
+    end
+    if ((INPUT_CLOCK_HZ > 0) && (SYS_CLOCK_HZ > 0) && (INC_VAL >= MOD_VAL)) begin : g_input_too_fast
+      pc9821_pit_input_clock_needs_to_be_below_clk_sys too_fast ();
+    end
+  endgenerate
 
   reg [PHASE_W-1:0] pit_phase;
   localparam [PHASE_W-1:0] PHASE_LAST = PHASE_W'(MOD_VAL - INC_VAL);
@@ -226,6 +288,19 @@ module pc9821_pit #(
   reg w_out_val [0:2];
   reg arm_load  [0:2];
   reg arm_clear [0:2];
+  reg        t_cnt_ev   [0:2];
+  reg [15:0] t_cnt_val  [0:2];
+  reg        t_one_ev   [0:2];
+  reg        t_one_val  [0:2];
+  reg        t_pend_clr [0:2];
+  reg        w_cnt_ev   [0:2];
+  reg [15:0] w_cnt_val  [0:2];
+  reg        w_one_ev   [0:2];
+  reg        w_one_val  [0:2];
+  reg        w_pend_ev  [0:2];
+  reg        w_pend_val [0:2];
+  reg        w_null_ev  [0:2];
+  reg        w_null_val [0:2];
   reg out_pend     [0:2];
   reg out_pend_val [0:2];
   always @(posedge clk) begin
@@ -235,12 +310,25 @@ module pc9821_pit #(
     write_h_hi = 16'd0;
     write_odd  = 1'b0;
     for (ch = 0; ch < 3; ch = ch + 1) begin
-      t_out_ev[ch]  = 1'b0;
-      t_out_val[ch] = 1'b0;
-      w_out_ev[ch]  = 1'b0;
-      w_out_val[ch] = 1'b0;
-      arm_load[ch]  = 1'b0;
-      arm_clear[ch] = 1'b0;
+      t_out_ev[ch]   = 1'b0;
+      t_out_val[ch]  = 1'b0;
+      w_out_ev[ch]   = 1'b0;
+      w_out_val[ch]  = 1'b0;
+      arm_load[ch]   = 1'b0;
+      arm_clear[ch]  = 1'b0;
+      t_cnt_ev[ch]   = 1'b0;
+      t_cnt_val[ch]  = 16'd0;
+      t_one_ev[ch]   = 1'b0;
+      t_one_val[ch]  = 1'b0;
+      t_pend_clr[ch] = 1'b0;
+      w_cnt_ev[ch]   = 1'b0;
+      w_cnt_val[ch]  = 16'd0;
+      w_one_ev[ch]   = 1'b0;
+      w_one_val[ch]  = 1'b0;
+      w_pend_ev[ch]  = 1'b0;
+      w_pend_val[ch] = 1'b0;
+      w_null_ev[ch]  = 1'b0;
+      w_null_val[ch] = 1'b0;
     end
     if (!rst_n) begin
       for (ch = 0; ch < 3; ch = ch + 1) begin
@@ -278,14 +366,14 @@ module pc9821_pit #(
         for (ch = 0; ch < 3; ch = ch + 1) begin
           if (running[ch]) begin
             if ((mode[ch] == 3'd2) && m2_term[ch]) begin
-              count[ch]   <= reload[ch];
-              cur_one[ch] <= count_one[ch];
-              if (pend_load[ch]) begin
-                pend_load[ch]  <= 1'b0;
-                null_count[ch] <= 1'b0;
-              end
+              t_cnt_ev[ch]  = 1'b1;
+              t_cnt_val[ch] = reload[ch];
+              t_one_ev[ch]  = 1'b1;
+              t_one_val[ch] = count_one[ch];
+              if (pend_load[ch]) t_pend_clr[ch] = 1'b1;
             end else begin
-              count[ch] <= pit_tick_next(count[ch], reload[ch], mode[ch], output_ff[ch], bcd[ch], m3_odd[ch]);
+              t_cnt_ev[ch]  = 1'b1;
+              t_cnt_val[ch] = pit_tick_next(count[ch], reload[ch], mode[ch], output_ff[ch], bcd[ch], m3_odd[ch]);
             end
             case (mode[ch])
               // Counts on through the terminal count (QEMU hw/timer/i8254-pc98.c:97, NP2kai).
@@ -380,13 +468,13 @@ module pc9821_pit #(
               bcd[ch] <= din[0];
               lsb_written[ch] <= 1'b0;
               loaded[ch]      <= 1'b0;
-              pend_load[ch]   <= 1'b0;
+              w_pend_ev[ch]   = 1'b1; w_pend_val[ch] = 1'b0;
               // NP2kai pit_setflag, io/pit.c:246-249; QEMU keeps count_latched.
               read_hi[ch] <= 1'b0;
               read_latched[ch]   <= 1'b0;
               read_latch_2nd[ch] <= 1'b0;
               read_stat_pend[ch] <= 1'b0;
-              null_count[ch] <= 1'b1;
+              w_null_ev[ch] = 1'b1; w_null_val[ch] = 1'b1;
               w_out_ev[ch]  = 1'b1;
               // A mode set must not stop the channel: ITF self-test BANK4@0x373, NP2kai pit.c:244-254. OUT goes high
               // except in mode 0 (8254).
@@ -435,23 +523,23 @@ module pc9821_pit #(
             write_load = 1'b0;
 
           if (write_load && (mode[ch] == 3'd2) && running[ch] && loaded[ch]) begin
-            reload[ch]     <= write_val;
-            pend_load[ch]  <= 1'b1;
-            null_count[ch] <= 1'b1;
+            reload[ch]    <= write_val;
+            w_pend_ev[ch] = 1'b1; w_pend_val[ch] = 1'b1;
+            w_null_ev[ch] = 1'b1; w_null_val[ch] = 1'b1;
           end else if (write_load) begin
             write_h_lo = mode3_hlo(write_val, bcd[ch]);
             write_odd  = write_val[0] && (write_val[15:1] != 15'd0);
             write_h_hi = write_odd ? (bcd[ch] ? bcd_inc(write_h_lo) : (write_h_lo + 16'd1)) : write_h_lo;
-            reload[ch] <= (mode[ch] == 3'd3) ? write_h_lo : write_val;
-            cur_one[ch] <= (write_val == 16'd1);
-            m3_odd[ch] <= write_odd;
-            loaded[ch] <= 1'b1;
-            pend_load[ch] <= 1'b0;
-            running[ch] <= 1'b1;
-            arm_load[ch] = 1'b1;
+            reload[ch]    <= (mode[ch] == 3'd3) ? write_h_lo : write_val;
+            w_one_ev[ch]  = 1'b1; w_one_val[ch]  = (write_val == 16'd1);
+            m3_odd[ch]    <= write_odd;
+            loaded[ch]    <= 1'b1;
+            w_pend_ev[ch] = 1'b1; w_pend_val[ch] = 1'b0;
+            running[ch]   <= 1'b1;
+            arm_load[ch]  = 1'b1;
             // NP2kai pit_setcount, io/pit.c:285-307
-            null_count[ch] <= 1'b0;
-            count[ch] <= (mode[ch] == 3'd3) ? write_h_hi : write_val;
+            w_null_ev[ch] = 1'b1; w_null_val[ch] = 1'b0;
+            w_cnt_ev[ch]  = 1'b1; w_cnt_val[ch]  = (mode[ch] == 3'd3) ? write_h_hi : write_val;
             // A mode-2/3 count write leaves OUT alone (NP2kai pit_o71), but a mode-3 count of 1 takes it low:
             // docs/probes/KIT14-XE10-PITY.TXT:30 `X PITY PM3L1_0 sc=D6 sl=16 sm=EE`
             if ((mode[ch] == 3'd0) || (mode[ch] == 3'd1) || ((mode[ch] == 3'd3) && (write_val == 16'd1))) begin
@@ -462,7 +550,11 @@ module pc9821_pit #(
       end
 
       for (ch = 0; ch < 3; ch = ch + 1) begin
-        armed[ch] <= arm_load[ch] || (armed[ch] && !arm_clear[ch]);
+        count[ch]      <= w_cnt_ev[ch]  ? w_cnt_val[ch]  : t_cnt_ev[ch]   ? t_cnt_val[ch] : count[ch];
+        cur_one[ch]    <= w_one_ev[ch]  ? w_one_val[ch]  : t_one_ev[ch]   ? t_one_val[ch] : cur_one[ch];
+        pend_load[ch]  <= w_pend_ev[ch] ? w_pend_val[ch] : t_pend_clr[ch] ? 1'b0          : pend_load[ch];
+        null_count[ch] <= w_null_ev[ch] ? w_null_val[ch] : t_pend_clr[ch] ? 1'b0          : null_count[ch];
+        armed[ch]      <= arm_load[ch] || (armed[ch] && !arm_clear[ch]);
         if (t_out_ev[ch]) begin
           output_ff[ch] <= t_out_val[ch];
           if (w_out_ev[ch]) begin
@@ -484,9 +576,10 @@ module pc9821_pit #(
   /* verilator lint_on BLKSEQ */
 
   reg [7:0] dout_reg;
-  wire        read_held = read_latched[addr] || read_latch_2nd[addr];
-  wire [15:0] read_w = count_element(read_held ? read_latch[addr] : count[addr],
-                                     read_held ? read_latch_odd[addr] : odd_high[addr], mode[addr], bcd[addr]);
+  wire [1:0]  raddr     = (addr == 2'd3) ? 2'd0 : addr;
+  wire        read_held = read_latched[raddr] || read_latch_2nd[raddr];
+  wire [15:0] read_w = count_element(read_held ? read_latch[raddr] : count[raddr],
+                                     read_held ? read_latch_odd[raddr] : odd_high[raddr], mode[raddr], bcd[raddr]);
   always @(*) begin
     if (cs && rd) begin
       if (addr == 2'd3) begin

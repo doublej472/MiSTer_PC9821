@@ -143,17 +143,30 @@ def load_image(path, src_geometry=None):
     with open(path, "rb") as f:
         raw = f.read()
     if raw[:15] == NHD_SIG:
+        if len(raw) < 0x11E:
+            raise ConvertError("%s: truncated NHD header (%d bytes)" % (path, len(raw)))
         hsize, cyls = struct.unpack_from("<II", raw, 0x110)
         heads, spt, ss = struct.unpack_from("<HHH", raw, 0x118)
+        if hsize < 0x11E or hsize > len(raw):
+            raise ConvertError("%s: invalid NHD header size %d (file %d bytes)"
+                               % (path, hsize, len(raw)))
+        if ss <= 0 or heads <= 0 or spt <= 0:
+            raise ConvertError("%s: invalid NHD geometry %d/%d/%d" % (path, ss, heads, spt))
         return Image(raw[hsize:], ss, heads, spt, cyls, "nhd")
     if src_geometry is None and len(raw) > HDI_HEADER and raw[:4] == b"\0\0\0\0":
         (_, hddtype, hsize, dsize, ss, spt, heads, cyls) = struct.unpack_from("<8I", raw, 0)
         if hsize >= 32 and ss in (256, 512, 1024) and 0 < heads < 256 and 0 < spt < 256:
+            if hsize + dsize > len(raw):
+                raise ConvertError("%s: truncated HDI image (header %d + data %d > file %d bytes)"
+                                   % (path, hsize, dsize, len(raw)))
             return Image(raw[hsize:hsize + dsize], ss, heads, spt, cyls, "hdi", hddtype)
     if src_geometry is None:
         raise ConvertError("%s: not an HDI/NHD image; give --src-geometry SS,HEADS,SPT for "
                            "a raw image" % path)
     ss, heads, spt = src_geometry
+    if ss <= 0 or heads <= 0 or spt <= 0:
+        raise ConvertError("%s: --src-geometry values must be positive (got %d,%d,%d)"
+                           % (path, ss, heads, spt))
     return Image(raw, ss, heads, spt, len(raw) // (ss * heads * spt), "raw")
 
 
@@ -918,6 +931,7 @@ def selftest():
     fails += selftest_verify_keys(payload, quiet)
     fails += selftest_no_files(quiet)
     fails += selftest_new(quiet)
+    fails += selftest_invalid_inputs()
     for f in fails:
         print("FAIL: " + f)
     print("selftest: %s (%d layouts, FAT32 refusal, safe output, blank disk)"
@@ -1157,6 +1171,40 @@ def selftest_safe_output(payload):
 
 
 
+def selftest_invalid_inputs():
+    """Zero geometry, truncated NHD/HDI headers, and missing input files return clean errors."""
+    fails = []
+    with tempfile.TemporaryDirectory() as td:
+        empty = os.path.join(td, "empty.img")
+        with open(empty, "wb") as f:
+            f.write(b"")
+        if main_quiet(["--src-geometry", "0,0,0", "--info", empty]) != 1:
+            fails.append("--src-geometry 0,0,0 did not exit 1")
+        if main_quiet(["--info", os.path.join(td, "nonexistent.hdi")]) != 1:
+            fails.append("missing input file did not exit 1")
+        bad_nhd = os.path.join(td, "trunc.nhd")
+        with open(bad_nhd, "wb") as f:
+            f.write(NHD_SIG + b"\0" * 16)
+        if main_quiet(["--info", bad_nhd]) != 1:
+            fails.append("truncated NHD header did not exit 1")
+        zero_nhd = os.path.join(td, "zero.nhd")
+        hdr = bytearray(0x200)
+        hdr[:15] = NHD_SIG
+        struct.pack_into("<II", hdr, 0x110, 0x200, 10)
+        struct.pack_into("<HHH", hdr, 0x118, 0, 17, 512)
+        with open(zero_nhd, "wb") as f:
+            f.write(bytes(hdr))
+        if main_quiet(["--info", zero_nhd]) != 1:
+            fails.append("NHD with zero heads did not exit 1")
+        trunc_hdi = os.path.join(td, "trunc.hdi")
+        with open(trunc_hdi, "wb") as f:
+            f.write(struct.pack("<8I", 0, 0, HDI_HEADER, 65536, 512, 17, 8, 10)
+                    + b"\0" * (HDI_HEADER - 32 + 512))
+        if main_quiet(["--info", trunc_hdi]) != 1:
+            fails.append("truncated HDI image did not exit 1")
+    return fails
+
+
 def parse_geometry(s):
     try:
         v = tuple(int(x, 0) for x in s.split(","))
@@ -1248,7 +1296,7 @@ def main(argv=None):
         print("wrote %s: %s, 512-byte sectors, %d heads x %d sectors x %d cylinders (verified)"
               % (args.dst, fmt.upper(), dst.heads, dst.spt, dst.cyls))
         return 0
-    except ConvertError as e:
+    except (ConvertError, OSError) as e:
         print("error: %s" % e, file=sys.stderr)
         return 1
 

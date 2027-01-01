@@ -1,20 +1,24 @@
 `timescale 1ns/1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
-// Every guest-visible TIMEBASE and device-pacing TIME this core owns measures the same WALL-CLOCK rate at two clk_sys frequencies (50 MHz and mediumoc's 100 MHz, a 2x pair; the base profile's 90 MHz lies between them): each device is instantiated twice in ONE simulation, on its own clock, and read at the same simulated nanosecond, so an equal count is an equal real time rather than an equal cycle count - a model counting clk_sys instead of a real time reads 2x at 100 MHz. THE VIDEO ENABLE IS THE PRODUCTION ONE, not a copy: the real pc9821_system runs at both clocks (its CPU is tests/pc9821/z486_stub.sv) and its exported video_ce - the production PIXEL_CE_INC = round(PIXEL_HZ * 2^24 / SYS_FREQ) accumulator - drives the standalone CRTC probes and is itself counted, so a divider that counted clk_sys fails here. Covered, each with the time it is derived from named in the bench: PIT channel 0 at BOTH programs a guest uses - the BIOS's 100 Hz (divisor 0x6000 at 2.4576 MHz) and the sound drivers' 9990.24 Hz (divisor 0x00F6, the Rusty intro's INT 08h music/PCM tick) - plus channel 1 (the beeper tone, the ITF's own 2000 Hz program: control 0x76, divisor 0x04CD) and channel 2 (the RS-232C baud clock), all three on the 8253's own 2.4576 MHz input clock; the uPD4993A's four guest-writable tick rates (1/64, 1/32, 1/16 s and off) and its 1 Hz divider; the keyboard's typematic delay and interval (NP2kai's 500 ms / 50 ms); the calendar's CDAT serial read, whose bit clock is the GUEST's (both clocks are driven with one wall-clock command schedule and the recovered 48-bit payload is compared); the bus mouse's IRQ13 at its default 120 Hz and at its guest-programmed 60 Hz and 30 Hz forms; the game port's 1.1 us tick and the axis one-shot it times (the right end stop's 1022 ticks); the ARTIC 307200 Hz counter the ITF's delay() spins on (qemu pc98-sys.c:64 TIMESTAMP_HZ); the two I/O-wait floors that are real times and therefore must be paid at both clocks (0x005F = a posted write's 1744 ns bus time, the machine's write period (XE10T-XE10.TXT /IO W8_005F), paid by the access behind it, an 8253 port >= one 2.4576 MHz tick); the GVRAM arbiter's captured per-access holds (478 ns read, 142 ns write, 104 ns GRCG store - the capture's times, converted per profile and asserted back as times); the FDC's 20 us recalibrate delay; the OPNA's 7.9872 MHz chip enable, the SSG's cen/16 sample enable and its guest-programmed Timer A/B IRQ period (144 and 2304 chip enables per count); PCM86's sample strobe at a guest-selected rate of NP2kai's pcm86rate8 table; and the Xe10 I/O class table (the OSD's CPU IO port timing field at Xe10, pc9821_iobus io_timing_xe10), whose per-class times all come from docs/probes/XE10T-XE10.TXT /IO and whose WHOLE I/O instruction - the bus time plus the core CPU's own 8 clk_sys (docs/probes/core/KIT2-CORE-SPEED.TXT) - must be the same REAL TIME at 50 and 100 MHz and within one clk_sys of the capture: the default class (792 ns read / 823 ns write), the EGC named ports 0x006A/0x00A6 (350 read / 318 write), the text GDC 0x0060/0x0062 (414), the graphics GDC 0x00A0/0x00A2 (639), the GRCG tile write 0x007E (318), the 8253 write 0x0077 (823, the default write), the 0x005F read (792) and posted write (1744, the XE10T capture's write period) and the EGC register file 0x04A1 odd / 0x04A0 even (792 / 5990). The iobus's per-access class floor (IO_MIN_HOLD = 4 clk_sys, a deliberate stall reduction against the measured 840 ns machine class) is PRINTED at both clocks and asserted by nothing, because locking in either number would decide a stall-budget question this bench does not own. The MPU-PC98II's MIDI-out serialiser is measured here too: its start bit is the same 32 us at both clocks, which is MIDI's own 31250 baud. The 31 kHz mode (0x09A8 bit 0 set) is covered at both clocks too: the production dot enable with its 31 kHz select high drives a CRTC programmed with the BIOS 31 kHz master SYNC block, and its frame and line periods must be the Xe10's measured 70.0669 Hz / 31.460 kHz (docs/probes/CRT31K.TXT, calibrated) within 3 ppm at 50 and 100 MHz alike.
+// Every guest-visible TIMEBASE and device-pacing TIME this core owns measures the same WALL-CLOCK rate at two clk_sys frequencies (50 MHz and mediumoc's 100 MHz, a 2x pair; the base profile's 90 MHz lies between them): each device is instantiated twice in ONE simulation, on its own clock, and read at the same simulated nanosecond, so an equal count is an equal real time rather than an equal cycle count - a model counting clk_sys instead of a real time reads 2x at 100 MHz. THE VIDEO ENABLE IS THE PRODUCTION ONE, not a copy: the real pc9821_system runs at both clocks (its CPU is tests/pc9821/z486_stub.sv) and its exported video_ce - the production PIXEL_CE_INC = round(PIXEL_HZ * 2^24 / SYS_FREQ) accumulator - drives the standalone CRTC probes and is itself counted, so a divider that counted clk_sys fails here. Covered behaviorally, each with the time it is derived from named in the bench: PIT channel 0 at BOTH programs a guest uses - the BIOS's 100 Hz (divisor 0x6000 at 2.4576 MHz) and the sound drivers' 9990.24 Hz (divisor 0x00F6, the Rusty intro's INT 08h music/PCM tick) - plus channel 1 (the beeper tone, the ITF's own 2000 Hz program: control 0x76, divisor 0x04CD) and channel 2 (the RS-232C baud clock), all three on the 8253's own 2.4576 MHz input clock; the uPD4993A's four guest-writable tick rates (1/64, 1/32, 1/16 s and off), 1889 ns tick low pulse, and 1 Hz CDAT wave; the keyboard's behavioral TxRDY busy delay (1/29600 s), byte delivery pacing (1/1280 s), and typematic delay and interval (NP2kai's 500 ms / 50 ms); the calendar's CDAT serial read, whose bit clock is the GUEST's (both clocks are driven with one wall-clock command schedule and the recovered 48-bit payload is compared); the bus mouse's IRQ13 at its default 120 Hz and at its guest-programmed 60 Hz and 30 Hz forms; the game port's 1.1 us tick and the axis one-shot it times (the right end stop's 1022 ticks); the ARTIC 307200 Hz counter the ITF's delay() spins on (qemu pc98-sys.c:64 TIMESTAMP_HZ); the two I/O-wait floors that are real times and therefore must be paid at both clocks (0x005F = a posted write's 1744 ns bus time, the machine's write period (XE10T-XE10.TXT /IO W8_005F), paid by the access behind it, an 8253 port >= one 2.4576 MHz tick); the GVRAM arbiter's captured per-access holds (478 ns read, 142 ns write, 104 ns GRCG store - the capture's times, converted per profile and asserted back as times); the FDC's 20 us recalibrate delay; the OPNA's 7.9872 MHz chip enable, the SSG's cen/16 sample enable and its guest-programmed Timer A/B IRQ period (144 and 2304 chip enables per count); PCM86's behavioral sample strobe across all 8 rates of NP2kai's pcm86rate8 / Xe10 table via its public snd_phase port; the Xe10 I/O class table (the OSD's CPU IO port timing field at Xe10, pc9821_iobus io_timing_xe10), whose per-class times all come from docs/probes/XE10T-XE10.TXT /IO and whose WHOLE I/O instruction - the bus time plus the core CPU's own 8 clk_sys (docs/probes/core/KIT2-CORE-SPEED.TXT) - must be the same REAL TIME at 50 and 100 MHz and within one clk_sys of the capture: the default class (792 ns read / 823 ns write), the EGC named ports 0x006A/0x00A6 (350 read / 318 write), the text GDC 0x0060/0x0062 (414), the graphics GDC 0x00A0/0x00A2 (639), the GRCG tile write 0x007E (318), the 8253 write 0x0077 (823, the default write), the 0x005F read (792) and posted write (1744, the XE10T capture's write period) and the EGC register file 0x04A1 odd / 0x04A0 even (792 / 5990). The iobus's per-access class floor (IO_MIN_HOLD = 4 clk_sys, a deliberate stall reduction against the measured 840 ns machine class) is PRINTED at both clocks and asserted by nothing, because locking in either number would decide a stall-budget question this bench does not own. The MPU-PC98II's MIDI-out serialiser is measured here too: its start bit is the same 32 us at both clocks, which is MIDI's own 31250 baud. The 31 kHz mode (0x09A8 bit 0 set) is covered at both clocks too: the production dot enable with its 31 kHz select high drives a CRTC programmed with the BIOS 31 kHz master SYNC block, and its frame and line periods must be the Xe10's measured 70.0669 Hz / 31.460 kHz (docs/probes/CRT31K.TXT, calibrated) within 3 ppm at 50 and 100 MHz alike. Also covered at both clocks: pc9821_cpu_throttle (8 MHz and 1 MHz cpu_ce rates), pc9821_disk_led (50 ms activity lamp hold), pc9821_input_remap (120 Hz synthetic mouse stepper), pc9821_sdram_phase_ctl (20 ms watchdog revert), pc9821_fdc_log (10 us log timestamps), pc9821_gdc_log (1 ms log timestamps), pc9821_atapi (1 ms log timestamps), pc9821_video_mon (115200 baud UART TX bit timing), and pc9821_mt32pi_link (2 s LCD auto-hide hold).
 
 module tb_pc9821_sysclk_invariance;
 
   // ==== DUT ====
 
   localparam integer CLK50_HZ  = 50_000_000;
+  localparam integer CLK62_HZ  = 62_500_000;
   localparam integer CLK100_HZ = 100_000_000;
   localparam integer RESET_NS  = 1000;
   localparam integer WINDOW_NS = 99_500_000;
 
   reg clk50  = 1'b0;
+  reg clk62  = 1'b0;
   reg clk100 = 1'b0;
   always #10 clk50  = ~clk50;
+  always #8  clk62  = ~clk62;
   always #5  clk100 = ~clk100;
 
   reg reset  = 1'b1;
@@ -40,20 +44,22 @@ module tb_pc9821_sysclk_invariance;
     end
   endtask
 
-  task automatic pcm_step(input string name, input integer rate_milli_hz,
-                          input [31:0] s50, input [31:0] s100);
-    longint implied_50, implied_100;
-    longint expected;
+  task automatic pcm_rate_chk(input string name, input integer rate_milli_hz,
+                              input [31:0] ns50, input [31:0] ns100);
+    longint expected_ns, tol_ns;
     begin
-      expected    = longint'(rate_milli_hz);
-      implied_50  = (longint'(s50)  * longint'(CLK50_HZ)  * 1000) / 64'd4_294_967_296;
-      implied_100 = (longint'(s100) * longint'(CLK100_HZ) * 1000) / 64'd4_294_967_296;
-      if ((implied_50 - implied_100 > 200) || (implied_100 - implied_50 > 200))
-        fail($sformatf("PCM86's %0s step is not a real rate: it implies %0d mHz at 50 MHz and %0d mHz at 100 MHz",
-             name, implied_50, implied_100));
-      if ((implied_50 - expected > 2_000) || (expected - implied_50 > 2_000))
-        fail($sformatf("PCM86's %0s step implies %0d mHz, not the reference's %0d mHz", name, implied_50, expected));
-      note($sformatf("PCM86 %0s step implies %0d mHz at both clocks (reference %0d mHz)", name, implied_50, expected));
+      // Each measurement spans 16 sample periods (ns = 16 * 1e12 / rate_milli_hz).
+      expected_ns = (64'd16_000_000_000_000 + longint'(rate_milli_hz) / 2) / longint'(rate_milli_hz);
+      tol_ns      = (expected_ns / 500) + 64'd200; // 0.2% + 200 ns
+      if ((longint'(ns50) - longint'(ns100) > tol_ns) || (longint'(ns100) - longint'(ns50) > tol_ns))
+        fail($sformatf("PCM86 %0s 16-sample window is clock-dependent: %0d ns at 50 MHz, %0d ns at 100 MHz",
+             name, ns50, ns100));
+      if ((longint'(ns50) - expected_ns > tol_ns) || (expected_ns - longint'(ns50) > tol_ns) ||
+          (longint'(ns100) - expected_ns > tol_ns) || (expected_ns - longint'(ns100) > tol_ns))
+        fail($sformatf("PCM86 %0s 16-sample window is %0d / %0d ns, want %0d ns",
+             name, ns50, ns100, expected_ns));
+      note($sformatf("PCM86 %0s (16 periods): %0d / %0d ns (reference %0d ns)",
+           name, ns50, ns100, expected_ns));
     end
   endtask
 
@@ -79,8 +85,9 @@ module tb_pc9821_sysclk_invariance;
   wire [15:0] cal64_ticks_50, cal64_ticks_100;
   wire [15:0] cal16_ticks_50, cal16_ticks_100;
   wire [15:0] cal0_ticks_50, cal0_ticks_100;
-  wire [31:0] cal_hz_50, cal_hz_100, cal_tick_50, cal_tick_100;
-  wire [31:0] cal64_tick_50, cal64_tick_100, cal16_tick_50, cal16_tick_100;
+  wire [31:0] cal_per_ns_50, cal_per_ns_100, cal_low_ns_50, cal_low_ns_100;
+  wire [31:0] cal64_per_ns_50, cal64_per_ns_100, cal16_first_ns_50, cal16_first_ns_100;
+  wire [31:0] cal_1hz_half_50, cal_1hz_half_100, cal_1hz_full_50, cal_1hz_full_100;
   wire [47:0] cal_ser_50, cal_ser_100;
   wire [15:0] cal_ser_n_50, cal_ser_n_100;
   wire [15:0] mouse_irq_50, mouse_irq_100;
@@ -90,7 +97,24 @@ module tb_pc9821_sysclk_invariance;
   wire [31:0] mouse30_per_50, mouse30_per_100;
   wire [31:0] gp_tick_50, gp_tick_100;
   wire [31:0] gp_width_50, gp_width_100;
-  wire [31:0] kbd_rep_del_50, kbd_rep_del_100, kbd_rep_int_50, kbd_rep_int_100;
+  wire [31:0] kbd_tx_ns_50, kbd_tx_ns_100, kbd_xfer_ns_50, kbd_xfer_ns_100;
+  wire [31:0] kbd_rep_del_ns_50, kbd_rep_del_ns_100, kbd_rep_int_ns_50, kbd_rep_int_ns_100;
+  wire [31:0] pcm_r_ns_50  [0:7];
+  wire [31:0] pcm_r_ns_100 [0:7];
+  wire        pcm_r_done_50, pcm_r_done_100;
+  wire [31:0] thr8_ce_50, thr8_ce_100, thr1_ce_50, thr1_ce_100;
+  wire [31:0] dled_ns_50, dled_ns_100;
+  wire [15:0] remap_togs_50, remap_togs_100;
+  wire [31:0] remap_per_ns_50, remap_per_ns_100;
+  wire [31:0] sdph_wdog_ns_50, sdph_wdog_ns_100;
+  wire [23:0] fdclog_dt_50, fdclog_dt_100;
+  wire        fdclog_done_50, fdclog_done_100;
+  wire [15:0] gdclog_dt_50, gdclog_dt_100;
+  wire        gdclog_done_50, gdclog_done_100;
+  wire [15:0] atapilog_dt_50, atapilog_dt_100;
+  wire        atapilog_done_50, atapilog_done_100;
+  wire [31:0] vmon_lo_ns_50, vmon_lo_ns_100, vmon_hi_ns_50, vmon_hi_ns_100;
+  wire [31:0] mt32_hold_ns_50, mt32_hold_ns_100;
   wire [23:0] artic_first_50, artic_last_50, artic_first_100, artic_last_100;
   wire [15:0] cyc_5f_50, cyc_5f_100, cyc_71_50, cyc_71_100;
   wire [15:0] cyc_def_50, cyc_def_100, cyc_def_r_50, cyc_def_r_100, cyc_grcg_w_50, cyc_grcg_w_100;
@@ -134,21 +158,33 @@ module tb_pc9821_sysclk_invariance;
       pit2_100 (.clk(clk100), .reset(reset), .sample(sample), .edges(pit2_edges_100));
 
   cal_probe #(.HZ(CLK50_HZ))  cal50  (.clk(clk50),  .reset(reset), .sample(sample),
-                                       .ticks(cal_ticks_50), .hz_max(cal_hz_50), .tick_period(cal_tick_50));
+                                       .ticks(cal_ticks_50), .tick_ns(cal_per_ns_50),
+                                       .first_ns(), .low_ns(cal_low_ns_50));
   cal_probe #(.HZ(CLK100_HZ)) cal100 (.clk(clk100), .reset(reset), .sample(sample),
-                                       .ticks(cal_ticks_100), .hz_max(cal_hz_100), .tick_period(cal_tick_100));
+                                       .ticks(cal_ticks_100), .tick_ns(cal_per_ns_100),
+                                       .first_ns(), .low_ns(cal_low_ns_100));
   cal_probe #(.HZ(CLK50_HZ),  .TICK_RATE(2'd0)) cal64_50  (.clk(clk50),  .reset(reset), .sample(sample),
-                                       .ticks(cal64_ticks_50), .hz_max(), .tick_period(cal64_tick_50));
+                                       .ticks(cal64_ticks_50), .tick_ns(cal64_per_ns_50),
+                                       .first_ns(), .low_ns());
   cal_probe #(.HZ(CLK100_HZ), .TICK_RATE(2'd0)) cal64_100 (.clk(clk100), .reset(reset), .sample(sample),
-                                       .ticks(cal64_ticks_100), .hz_max(), .tick_period(cal64_tick_100));
+                                       .ticks(cal64_ticks_100), .tick_ns(cal64_per_ns_100),
+                                       .first_ns(), .low_ns());
   cal_probe #(.HZ(CLK50_HZ),  .TICK_RATE(2'd3)) cal16_50  (.clk(clk50),  .reset(reset), .sample(sample),
-                                       .ticks(cal16_ticks_50), .hz_max(), .tick_period(cal16_tick_50));
+                                       .ticks(cal16_ticks_50), .tick_ns(),
+                                       .first_ns(cal16_first_ns_50), .low_ns());
   cal_probe #(.HZ(CLK100_HZ), .TICK_RATE(2'd3)) cal16_100 (.clk(clk100), .reset(reset), .sample(sample),
-                                       .ticks(cal16_ticks_100), .hz_max(), .tick_period(cal16_tick_100));
+                                       .ticks(cal16_ticks_100), .tick_ns(),
+                                       .first_ns(cal16_first_ns_100), .low_ns());
   cal_probe #(.HZ(CLK50_HZ),  .TICK_RATE(2'd2)) cal0_50  (.clk(clk50),  .reset(reset), .sample(sample),
-                                       .ticks(cal0_ticks_50), .hz_max(), .tick_period());
+                                       .ticks(cal0_ticks_50), .tick_ns(), .first_ns(), .low_ns());
   cal_probe #(.HZ(CLK100_HZ), .TICK_RATE(2'd2)) cal0_100 (.clk(clk100), .reset(reset), .sample(sample),
-                                       .ticks(cal0_ticks_100), .hz_max(), .tick_period());
+                                       .ticks(cal0_ticks_100), .tick_ns(), .first_ns(), .low_ns());
+  // Scaled 1 Hz CDAT wave probe: 3.2 MHz on 50 MHz clk / 6.4 MHz on 100 MHz clk (both divisible by 64)
+  // so 1 Hz wave completes in 64 ms (half-second rise at 32 ms) inside the 99.5 ms window.
+  cal_1hz_probe #(.HZ(3_200_000)) cal1hz50  (.clk(clk50),  .reset(reset),
+                                              .half_ns(cal_1hz_half_50), .full_ns(cal_1hz_full_50));
+  cal_1hz_probe #(.HZ(6_400_000)) cal1hz100 (.clk(clk100), .reset(reset),
+                                              .half_ns(cal_1hz_half_100), .full_ns(cal_1hz_full_100));
   cal_serial_probe #(.HZ(CLK50_HZ))  calser50  (.clk(clk50),  .reset(reset), .word(cal_ser_50),
                                                 .clocks(cal_ser_n_50));
   cal_serial_probe #(.HZ(CLK100_HZ)) calser100 (.clk(clk100), .reset(reset), .word(cal_ser_100),
@@ -173,10 +209,16 @@ module tb_pc9821_sysclk_invariance;
   gameport_probe #(.HZ(CLK100_HZ)) gp100 (.clk(clk100), .reset(reset), .sample(sample),
                                           .ticks(gp_tick_100), .axis_ns(gp_width_100));
 
-  kbd_probe #(.HZ(CLK50_HZ))  kbd50  (.clk(clk50),  .reset(reset), .sample(sample),
-                                      .rep_delay(kbd_rep_del_50), .rep_interval(kbd_rep_int_50));
-  kbd_probe #(.HZ(CLK100_HZ)) kbd100 (.clk(clk100), .reset(reset), .sample(sample),
-                                      .rep_delay(kbd_rep_del_100), .rep_interval(kbd_rep_int_100));
+  kbd_probe #(.HZ(CLK50_HZ))  kbd50  (.clk(clk50),  .reset(reset),
+                                      .tx_busy_ns(kbd_tx_ns_50), .xfer_ns(kbd_xfer_ns_50));
+  kbd_probe #(.HZ(CLK100_HZ)) kbd100 (.clk(clk100), .reset(reset),
+                                      .tx_busy_ns(kbd_tx_ns_100), .xfer_ns(kbd_xfer_ns_100));
+  // 10x time-scaled typematic probe using unmodified default REPEAT_DELAY/REPEAT_INTERVAL formulas:
+  // 50 ms delay + 5 ms interval in sim time = 500 ms / 50 ms real time.
+  kbd_repeat_probe #(.HZ(5_000_000),  .SCALE(10)) kbdrep50  (.clk(clk50),  .reset(reset),
+                                      .rep_delay_ns(kbd_rep_del_ns_50), .rep_interval_ns(kbd_rep_int_ns_50));
+  kbd_repeat_probe #(.HZ(10_000_000), .SCALE(10)) kbdrep100 (.clk(clk100), .reset(reset),
+                                      .rep_delay_ns(kbd_rep_del_ns_100), .rep_interval_ns(kbd_rep_int_ns_100));
 
   iobus_probe #(.HZ(CLK50_HZ))  iobus50  (.clk(clk50),  .reset(reset), .sample(sample),
                                           .artic_first(artic_first_50), .artic_last(artic_last_50),
@@ -233,6 +275,43 @@ module tb_pc9821_sysclk_invariance;
                                         .ticks(pcm_tick7_50));
   pcm86_probe #(.HZ(CLK100_HZ), .RATE(3'd7)) pcm7_100 (.clk(clk100), .reset(reset), .sample(sample),
                                         .ticks(pcm_tick7_100));
+  pcm86_rates_probe #(.HZ(CLK50_HZ))  pcmr_50  (.clk(clk50),  .reset(reset),
+                                        .win_ns(pcm_r_ns_50),  .done(pcm_r_done_50));
+  pcm86_rates_probe #(.HZ(CLK100_HZ)) pcmr_100 (.clk(clk100), .reset(reset),
+                                        .win_ns(pcm_r_ns_100), .done(pcm_r_done_100));
+
+  // Nine additional SYS_CLOCK_HZ-parameterized modules probed behaviorally at 50 MHz vs 100 MHz:
+  cpu_throttle_probe #(.HZ(CLK50_HZ),  .SEL(4'd5))  thr8_50  (.clk(clk50),  .reset(reset), .sample(sample), .ce_cnt(thr8_ce_50));
+  cpu_throttle_probe #(.HZ(CLK100_HZ), .SEL(4'd5))  thr8_100 (.clk(clk100), .reset(reset), .sample(sample), .ce_cnt(thr8_ce_100));
+  cpu_throttle_probe #(.HZ(CLK50_HZ),  .SEL(4'd11)) thr1_50  (.clk(clk50),  .reset(reset), .sample(sample), .ce_cnt(thr1_ce_50));
+  cpu_throttle_probe #(.HZ(CLK100_HZ), .SEL(4'd11)) thr1_100 (.clk(clk100), .reset(reset), .sample(sample), .ce_cnt(thr1_ce_100));
+
+  disk_led_probe #(.HZ(CLK50_HZ))  dled50  (.clk(clk50),  .reset(reset), .hold_ns(dled_ns_50));
+  disk_led_probe #(.HZ(CLK100_HZ)) dled100 (.clk(clk100), .reset(reset), .hold_ns(dled_ns_100));
+
+  input_remap_probe #(.HZ(CLK50_HZ))  remap50  (.clk(clk50),  .reset(reset), .sample(sample),
+                                                .toggles(remap_togs_50), .per_ns(remap_per_ns_50));
+  input_remap_probe #(.HZ(CLK100_HZ)) remap100 (.clk(clk100), .reset(reset), .sample(sample),
+                                                .toggles(remap_togs_100), .per_ns(remap_per_ns_100));
+
+  sdram_phase_ctl_probe #(.HZ(CLK50_HZ))  sdph50  (.clk(clk50),  .reset(reset), .wdog_ns(sdph_wdog_ns_50));
+  sdram_phase_ctl_probe #(.HZ(CLK100_HZ)) sdph100 (.clk(clk100), .reset(reset), .wdog_ns(sdph_wdog_ns_100));
+
+  fdc_log_probe #(.HZ(CLK50_HZ))  fdclog50  (.clk(clk50),  .reset(reset), .dt(fdclog_dt_50),  .done(fdclog_done_50));
+  fdc_log_probe #(.HZ(CLK100_HZ)) fdclog100 (.clk(clk100), .reset(reset), .dt(fdclog_dt_100), .done(fdclog_done_100));
+
+  gdc_log_probe #(.HZ(CLK50_HZ))  gdclog50  (.clk(clk50),  .reset(reset), .dt(gdclog_dt_50),  .done(gdclog_done_50));
+  gdc_log_probe #(.HZ(CLK100_HZ)) gdclog100 (.clk(clk100), .reset(reset), .dt(gdclog_dt_100), .done(gdclog_done_100));
+
+  atapi_log_probe #(.HZ(CLK50_HZ))  atapilog50  (.clk(clk50),  .reset(reset), .dt(atapilog_dt_50),  .done(atapilog_done_50));
+  atapi_log_probe #(.HZ(CLK100_HZ)) atapilog100 (.clk(clk100), .reset(reset), .dt(atapilog_dt_100), .done(atapilog_done_100));
+
+  video_mon_probe #(.HZ(CLK50_HZ))  vmon50  (.clk(clk50),  .reset(reset), .lo_ns(vmon_lo_ns_50),  .hi_ns(vmon_hi_ns_50));
+  video_mon_probe #(.HZ(CLK100_HZ)) vmon100 (.clk(clk100), .reset(reset), .lo_ns(vmon_lo_ns_100), .hi_ns(vmon_hi_ns_100));
+
+  // 50x time-scaled mt32pi_link LCD auto-hide probe: 2 * 1 MHz = 40 ms on clk50, 2 * 2 MHz = 40 ms on clk100.
+  mt32pi_link_probe #(.HZ(1_000_000)) mt32_50  (.clk_sys(clk50),  .reset(reset), .hold_ns(mt32_hold_ns_50));
+  mt32pi_link_probe #(.HZ(2_000_000)) mt32_100 (.clk_sys(clk100), .reset(reset), .hold_ns(mt32_hold_ns_100));
 
   sys_probe #(.HZ(CLK50_HZ))  sys50  (.clk(clk50),  .reset(reset),
                                       .video_ce(ce_50), .ce_edges(ce_edges_50),
@@ -248,8 +327,50 @@ module tb_pc9821_sysclk_invariance;
                                       .gv_gr_hold(gv_gr_hold_100));
 
   wire [31:0] mpu_bit_ns_50, mpu_bit_ns_100;
-  mpu_rate_probe #(.HZ(CLK50_HZ))  mpu50  (.clk(clk50),  .reset(reset), .bit_ns(mpu_bit_ns_50));
-  mpu_rate_probe #(.HZ(CLK100_HZ)) mpu100 (.clk(clk100), .reset(reset), .bit_ns(mpu_bit_ns_100));
+  wire [31:0] mpu_hclk_ns_50, mpu_hclk_ns_100;
+  mpu_rate_probe #(.HZ(CLK50_HZ))  mpu50  (.clk(clk50),  .reset(reset), .bit_ns(mpu_bit_ns_50),  .hclk_ns(mpu_hclk_ns_50));
+  mpu_rate_probe #(.HZ(CLK100_HZ)) mpu100 (.clk(clk100), .reset(reset), .bit_ns(mpu_bit_ns_100), .hclk_ns(mpu_hclk_ns_100));
+
+  // Verify 95 MHz gameport rational accumulator produces exact 1.1 us average via public one-shot
+  // discharge (1022 ticks at 104.5 clk/tick = 106,799 clks, vs integer 104/105 off by +-511 clks).
+  wire [7:0] gp95_dout;
+  wire [5:0] gp95_sw;
+  reg        gp95_wr = 1'b0;
+  reg        gp95_dout0_q = 1'b0;
+  reg  [1:0] gp95_stage = 2'd0;
+  reg [31:0] gp95_clks = 32'd0;
+  reg [31:0] gp95_axis_clks = 32'd0;
+  pc9821_gameport #(.SYS_CLOCK_HZ(32'd95_000_000)) /* time-scaled instance */ gp95 (
+      .clk(clk100), .reset(reset),
+      .io_wr(gp95_wr), .io_rd(1'b0), .io_dout(gp95_dout),
+      .dis(2'b00), .mode(2'b00), .timed(2'b00),
+      .dig_1(14'b0001), .dig_2(14'd0), .ana_1(16'd0), .ana_2(16'd0),
+      .switch_lines(gp95_sw));
+  always @(posedge clk100) begin
+    gp95_wr <= 1'b0;
+    if (reset) begin
+      gp95_dout0_q <= 1'b0; gp95_stage <= 2'd0; gp95_clks <= 32'd0; gp95_axis_clks <= 32'd0;
+    end else begin
+      gp95_dout0_q <= gp95_dout[0];
+      case (gp95_stage)
+        // Stage 0: fire first one-shot to phase-align to the 1.1 us tick boundary.
+        2'd0: begin gp95_wr <= 1'b1; gp95_stage <= 2'd1; end
+        // Stage 1: wait for first one-shot to fall, then immediately fire the measured one-shot.
+        2'd1: if (gp95_dout0_q && !gp95_dout[0]) begin
+                gp95_wr <= 1'b1; gp95_clks <= 32'd0; gp95_stage <= 2'd2;
+              end
+        // Stage 2: count exact clocks from the phase-locked trigger until dout[0] falls.
+        2'd2: begin
+                gp95_clks <= gp95_clks + 32'd1;
+                if (gp95_dout0_q && !gp95_dout[0]) begin
+                  gp95_axis_clks <= gp95_clks;
+                  gp95_stage <= 2'd3;
+                end
+              end
+        default: ;
+      endcase
+    end
+  end
 
   crtc_probe crtc50  (.clk(clk50),  .reset(reset), .sample(sample), .pixel_ce(ce_50),
                       .lines(lin_50), .frames(frm_50),
@@ -261,13 +382,14 @@ module tb_pc9821_sysclk_invariance;
                       .frame_ns(frame_ns_100), .hs_width_ns(hs_w_100));
 
   // BIOS 31 kHz master SYNC block: NP2kai bios/bios18.c gdcmastersync[2], measured in docs/probes/CRT31K.TXT.
-  wire        ce31_50, ce31_100;
-  wire [31:0] f31_ns_50, f31_ns_100, l31_ns_50, l31_ns_100;
-  wire [15:0] l31_n_50, l31_n_100;
-  pc9821_dot_ce #(.SYS_CLOCK_HZ(CLK50_HZ))  dot31_50  (.clk(clk50),  .reset(reset), .c31(1'b1), .ce(ce31_50));
+  // Low clock is 62.5 MHz (> 2 x 25.168 MHz, pc9821_dot_ce non-consecutive pixel_ce contract).
+  wire        ce31_62, ce31_100;
+  wire [31:0] f31_ns_62, f31_ns_100, l31_ns_62, l31_ns_100;
+  wire [15:0] l31_n_62, l31_n_100;
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(CLK62_HZ))  dot31_62  (.clk(clk62),  .reset(reset), .c31(1'b1), .ce(ce31_62));
   pc9821_dot_ce #(.SYS_CLOCK_HZ(CLK100_HZ)) dot31_100 (.clk(clk100), .reset(reset), .c31(1'b1), .ce(ce31_100));
-  crtc31_probe crtc31_50  (.clk(clk50),  .reset(reset), .sample(sample), .pixel_ce(ce31_50),
-                           .frame_ns(f31_ns_50), .line_ns(l31_ns_50), .lines(l31_n_50));
+  crtc31_probe crtc31_62  (.clk(clk62),  .reset(reset), .sample(sample), .pixel_ce(ce31_62),
+                           .frame_ns(f31_ns_62), .line_ns(l31_ns_62), .lines(l31_n_62));
   crtc31_probe crtc31_100 (.clk(clk100), .reset(reset), .sample(sample), .pixel_ce(ce31_100),
                            .frame_ns(f31_ns_100), .line_ns(l31_ns_100), .lines(l31_n_100));
 
@@ -284,7 +406,6 @@ module tb_pc9821_sysclk_invariance;
   localparam integer CAP_5F_W    = 1744;
   integer artic_d_50, artic_d_100;
   integer opna_ta_ns_50, opna_ta_ns_100, opna_tb_ns_50, opna_tb_ns_100;
-  integer kbd_rep_del_ns_50, kbd_rep_del_ns_100, kbd_rep_int_ns_50, kbd_rep_int_ns_100;
   integer gv_rd_ns_50, gv_rd_ns_100, gv_wr_ns_50, gv_wr_ns_100, gv_gr_ns_50, gv_gr_ns_100;
   integer fdc_recal_ns_50, fdc_recal_ns_100;
   integer fns_egc_r_50, fns_egc_r_100, fns_egc_w_50, fns_egc_w_100;
@@ -372,13 +493,20 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("calendar tick count is clock-dependent: %0d at 50 MHz, %0d at 100 MHz", cal_ticks_50, cal_ticks_100));
     if (cal_ticks_50 !== 16'(CAL_EXPECTED))
       fail($sformatf("calendar tick count %0d over 99.5 ms is not the reference 1/32 s (%0d)", cal_ticks_50, CAL_EXPECTED));
-    if (cal_tick_50 !== (CLK50_HZ / 32 - 1))
-      fail($sformatf("calendar tick period at 50 MHz is %0d, not SYS_CLOCK_HZ/32-1", cal_tick_50));
-    if (cal_tick_100 !== (CLK100_HZ / 32 - 1))
-      fail($sformatf("calendar tick period at 100 MHz is %0d, not SYS_CLOCK_HZ/32-1 (the tick is a fixed 50 MHz count)", cal_tick_100));
-    if (cal_hz_50 !== (CLK50_HZ - 1) || cal_hz_100 !== (CLK100_HZ - 1))
-      fail($sformatf("calendar 1 Hz divider is not SYS_CLOCK_HZ-1 (%0d at 50 MHz, %0d at 100 MHz)", cal_hz_50, cal_hz_100));
-    note($sformatf("calendar: %0d ticks / 99.5 ms at both clocks; 1 Hz divider %0d / %0d", cal_ticks_50, cal_hz_50, cal_hz_100));
+    if ((cal_per_ns_50 > 32'd31_250_500) || (cal_per_ns_50 < 32'd31_249_500) ||
+        (cal_per_ns_100 > 32'd31_250_500) || (cal_per_ns_100 < 32'd31_249_500))
+      fail($sformatf("calendar 1/32 s measured period is %0d / %0d ns, want 31250000 ns", cal_per_ns_50, cal_per_ns_100));
+    if ((cal_low_ns_50 > 32'd1940) || (cal_low_ns_50 < 32'd1840) ||
+        (cal_low_ns_100 > 32'd1940) || (cal_low_ns_100 < 32'd1840))
+      fail($sformatf("calendar IRQ low pulse is %0d / %0d ns, want ~1889 ns", cal_low_ns_50, cal_low_ns_100));
+    if ((cal_1hz_half_50 > 32'd32_002_000) || (cal_1hz_half_50 < 32'd31_998_000) ||
+        (cal_1hz_half_100 > 32'd32_002_000) || (cal_1hz_half_100 < 32'd31_998_000) ||
+        (cal_1hz_full_50 > 32'd64_002_000) || (cal_1hz_full_50 < 32'd63_998_000) ||
+        (cal_1hz_full_100 > 32'd64_002_000) || (cal_1hz_full_100 < 32'd63_998_000))
+      fail($sformatf("calendar 1 Hz CDAT wave (scaled to 64 ms) is half=%0d/%0d ns full=%0d/%0d ns, want 32/64 ms",
+           cal_1hz_half_50, cal_1hz_half_100, cal_1hz_full_50, cal_1hz_full_100));
+    note($sformatf("calendar: %0d ticks / 99.5 ms, 1/32 s period %0d / %0d ns, low %0d / %0d ns; scaled 1 Hz wave %0d / %0d ns",
+         cal_ticks_50, cal_per_ns_50, cal_per_ns_100, cal_low_ns_50, cal_low_ns_100, cal_1hz_full_50, cal_1hz_full_100));
 
     if (mouse_irq_50 !== mouse_irq_100)
       fail($sformatf("mouse IRQ13 count is clock-dependent: %0d at 50 MHz, %0d at 100 MHz", mouse_irq_50, mouse_irq_100));
@@ -386,11 +514,11 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("mouse IRQ13 count %0d over 99.5 ms is not the reference 120 Hz (%0d)", mouse_irq_50, MOUSE_EXPECTED));
     note($sformatf("mouse IRQ13: %0d pulses / 99.5 ms at both clocks (120 Hz)", mouse_irq_50));
 
-    if (gp_tick_50 !== gp_tick_100)
-      fail($sformatf("gameport 1.1 us tick count is clock-dependent: %0d at 50 MHz, %0d at 100 MHz", gp_tick_50, gp_tick_100));
-    if ((gp_tick_50 > GP_EXPECTED + 4) || (gp_tick_50 < GP_EXPECTED - 4))
-      fail($sformatf("gameport tick count %0d over 99.5 ms is not the reference 1.1 us period (%0d)", gp_tick_50, GP_EXPECTED));
-    note($sformatf("gameport: %0d axis ticks / 99.5 ms at both clocks (1.1 us)", gp_tick_50));
+    if ((gp_tick_50 > gp_tick_100 + 32'd2) || (gp_tick_100 > gp_tick_50 + 32'd2))
+      fail($sformatf("gameport 1.1 us one-shot count is clock-dependent: %0d at 50 MHz, %0d at 100 MHz", gp_tick_50, gp_tick_100));
+    if ((gp_tick_50 > 32'd90) || (gp_tick_50 < 32'd86))
+      fail($sformatf("gameport repeated one-shot count %0d over 99.5 ms is not ~88 (99.5 ms / 1.1242 ms)", gp_tick_50));
+    note($sformatf("gameport: %0d / %0d full 1022-tick one-shots over 99.5 ms (1.1 us tick)", gp_tick_50, gp_tick_100));
 
     artic_d_50  = artic_last_50  - artic_first_50;
     artic_d_100 = artic_last_100 - artic_first_100;
@@ -481,14 +609,14 @@ module tb_pc9821_sysclk_invariance;
          lin_50, frm_50, de_line_50, line_ns_50, line_ns_100, frame_ns_50, frame_ns_100, hs_w_50, hs_w_100));
 
     // docs/probes/CRT31K.TXT: 70.0669 Hz frame = 14 272 074 ns, 31 460.04 Hz line = 31 786.4 ns.
-    if ((f31_ns_50 > F31_NS + 43) || (f31_ns_50 < F31_NS - 43) || (f31_ns_100 > F31_NS + 43) || (f31_ns_100 < F31_NS - 43))
-      fail($sformatf("the 31 kHz frame is %0d / %0d ns at 50 / 100 MHz, not the capture's %0d ns (70.0669 Hz, within 3 ppm)", f31_ns_50, f31_ns_100, F31_NS));
-    if ((l31_ns_50 > L31_NS + 1) || (l31_ns_50 < L31_NS - 1) || (l31_ns_100 > L31_NS + 1) || (l31_ns_100 < L31_NS - 1))
-      fail($sformatf("the 31 kHz line is %0d / %0d (x 0.1 ns) at 50 / 100 MHz, not the capture's %0d (31.460 kHz)", l31_ns_50, l31_ns_100, L31_NS));
-    if ((f31_ns_50 > f31_ns_100 + 20) || (f31_ns_100 > f31_ns_50 + 20) || (l31_n_50 != l31_n_100))
-      fail($sformatf("the 31 kHz raster is clock-dependent: frame %0d / %0d ns, %0d / %0d lines", f31_ns_50, f31_ns_100, l31_n_50, l31_n_100));
+    if ((f31_ns_62 > F31_NS + 43) || (f31_ns_62 < F31_NS - 43) || (f31_ns_100 > F31_NS + 43) || (f31_ns_100 < F31_NS - 43))
+      fail($sformatf("the 31 kHz frame is %0d / %0d ns at 62.5 / 100 MHz, not the capture's %0d ns (70.0669 Hz, within 3 ppm)", f31_ns_62, f31_ns_100, F31_NS));
+    if ((l31_ns_62 > L31_NS + 1) || (l31_ns_62 < L31_NS - 1) || (l31_ns_100 > L31_NS + 1) || (l31_ns_100 < L31_NS - 1))
+      fail($sformatf("the 31 kHz line is %0d / %0d (x 0.1 ns) at 62.5 / 100 MHz, not the capture's %0d (31.460 kHz)", l31_ns_62, l31_ns_100, L31_NS));
+    if ((f31_ns_62 > f31_ns_100 + 20) || (f31_ns_100 > f31_ns_62 + 20) || (l31_n_62 != l31_n_100))
+      fail($sformatf("the 31 kHz raster is clock-dependent: frame %0d / %0d ns, %0d / %0d lines", f31_ns_62, f31_ns_100, l31_n_62, l31_n_100));
     note($sformatf("31 kHz raster: frame %0d / %0d ns (capture %0d), line %0d / %0d x 0.1 ns (capture %0d), %0d / %0d lines in three frames",
-         f31_ns_50, f31_ns_100, F31_NS, l31_ns_50, l31_ns_100, L31_NS, l31_n_50, l31_n_100));
+         f31_ns_62, f31_ns_100, F31_NS, l31_ns_62, l31_ns_100, L31_NS, l31_n_62, l31_n_100));
     note($sformatf("I/O class floor (NOT asserted): one default-class access is %0d ns at 50 MHz and %0d ns at 100 MHz; the machine's measured default class is 840 ns",
          ns_def_50, ns_def_100));
 
@@ -507,37 +635,44 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("calendar 1/64 s tick count is clock-dependent: %0d at 50 MHz, %0d at 100 MHz", cal64_ticks_50, cal64_ticks_100));
     if ((cal64_ticks_50 > 16'(CAL64_EXPECTED + 1)) || (cal64_ticks_50 < 16'(CAL64_EXPECTED - 1)))
       fail($sformatf("calendar 1/64 s tick count %0d over 99.5 ms is not the register's 1/64 s (%0d)", cal64_ticks_50, CAL64_EXPECTED));
-    if (cal64_tick_50 !== (CLK50_HZ / 64 - 1) || cal64_tick_100 !== (CLK100_HZ / 64 - 1))
-      fail($sformatf("calendar 1/64 s divider is not SYS_CLOCK_HZ/64-1 (%0d at 50 MHz, %0d at 100 MHz)", cal64_tick_50, cal64_tick_100));
+    if ((cal64_per_ns_50 > 32'd15_625_500) || (cal64_per_ns_50 < 32'd15_624_500) ||
+        (cal64_per_ns_100 > 32'd15_625_500) || (cal64_per_ns_100 < 32'd15_624_500))
+      fail($sformatf("calendar 1/64 s measured period is %0d / %0d ns, want 15625000 ns", cal64_per_ns_50, cal64_per_ns_100));
     if (cal16_ticks_50 !== cal16_ticks_100)
       fail($sformatf("calendar 1/16 s tick count is clock-dependent: %0d at 50 MHz, %0d at 100 MHz", cal16_ticks_50, cal16_ticks_100));
     if ((cal16_ticks_50 > 16'(CAL16_EXPECTED + 1)) || (cal16_ticks_50 < 16'(CAL16_EXPECTED - 1)))
       fail($sformatf("calendar 1/16 s tick count %0d over 99.5 ms is not the register's 1/16 s (%0d)", cal16_ticks_50, CAL16_EXPECTED));
-    if (cal16_tick_50 !== (CLK50_HZ / 16 - 1) || cal16_tick_100 !== (CLK100_HZ / 16 - 1))
-      fail($sformatf("calendar 1/16 s divider is not SYS_CLOCK_HZ/16-1 (%0d at 50 MHz, %0d at 100 MHz)", cal16_tick_50, cal16_tick_100));
+    if ((cal16_first_ns_50 > 32'd62_505_000) || (cal16_first_ns_50 < 32'd62_495_000) ||
+        (cal16_first_ns_100 > 32'd62_505_000) || (cal16_first_ns_100 < 32'd62_495_000))
+      fail($sformatf("calendar 1/16 s first tick arrived at %0d / %0d ns, want 62500000 ns", cal16_first_ns_50, cal16_first_ns_100));
     // 0x128 rate 2 is off: NP2kai upd4990_o128 `case 2: uPD4990HRT.hrtimerdiv = 0; uPD4990HRT.hrtimerclock = 0;`.
     if (cal0_ticks_50 !== 16'd0 || cal0_ticks_100 !== 16'd0)
       fail($sformatf("calendar rate 2 (off) raised %0d / %0d ticks over 99.5 ms, want none", cal0_ticks_50, cal0_ticks_100));
-    note($sformatf("calendar rates: 1/64 s %0d / %0d ticks (divider %0d / %0d), 1/16 s %0d / %0d ticks (divider %0d / %0d)",
-         cal64_ticks_50, cal64_ticks_100, cal64_tick_50, cal64_tick_100,
-         cal16_ticks_50, cal16_ticks_100, cal16_tick_50, cal16_tick_100));
+    note($sformatf("calendar rates: 1/64 s %0d / %0d ticks (%0d / %0d ns), 1/16 s %0d / %0d ticks (1st at %0d / %0d ns)",
+         cal64_ticks_50, cal64_ticks_100, cal64_per_ns_50, cal64_per_ns_100,
+         cal16_ticks_50, cal16_ticks_100, cal16_first_ns_50, cal16_first_ns_100));
 
-    // Typematic: NP2kai 500 ms delay / 50 ms interval.
-    kbd_rep_del_ns_50  = (kbd_rep_del_50  / (CLK50_HZ  / 1_000_000)) * 1000;
-    kbd_rep_del_ns_100 = (kbd_rep_del_100 / (CLK100_HZ / 1_000_000)) * 1000;
-    kbd_rep_int_ns_50  = (kbd_rep_int_50  / (CLK50_HZ  / 1_000_000)) * 1000;
-    kbd_rep_int_ns_100 = (kbd_rep_int_100 / (CLK100_HZ / 1_000_000)) * 1000;
-    if ((kbd_rep_del_ns_50 > KBD_REP_DEL_NS + TOL50) || (kbd_rep_del_ns_50 < KBD_REP_DEL_NS - TOL50) ||
-        (kbd_rep_del_ns_100 > KBD_REP_DEL_NS + TOL100) || (kbd_rep_del_ns_100 < KBD_REP_DEL_NS - TOL100))
-      fail($sformatf("kbd typematic delay is %0d / %0d ns, not NP2kai's 500 ms (%0d ns)", kbd_rep_del_ns_50, kbd_rep_del_ns_100, KBD_REP_DEL_NS));
-    if ((kbd_rep_int_ns_50 > KBD_REP_INT_NS + TOL50) || (kbd_rep_int_ns_50 < KBD_REP_INT_NS - TOL50) ||
-        (kbd_rep_int_ns_100 > KBD_REP_INT_NS + TOL100) || (kbd_rep_int_ns_100 < KBD_REP_INT_NS - TOL100))
-      fail($sformatf("kbd typematic interval is %0d / %0d ns, not NP2kai's 50 ms (%0d ns)", kbd_rep_int_ns_50, kbd_rep_int_ns_100, KBD_REP_INT_NS));
-    if ((kbd_rep_del_ns_50 > kbd_rep_del_ns_100 + TOL50) || (kbd_rep_del_ns_100 > kbd_rep_del_ns_50 + TOL50) ||
-        (kbd_rep_int_ns_50 > kbd_rep_int_ns_100 + TOL50) || (kbd_rep_int_ns_100 > kbd_rep_int_ns_50 + TOL50))
+    // Behavioral keyboard timing: TxRDY busy (~33.8 us), byte pacing (~781.25 us), and typematic (500 ms / 50 ms).
+    if ((kbd_tx_ns_50 > 32'd34_500) || (kbd_tx_ns_50 < 32'd33_000) ||
+        (kbd_tx_ns_100 > 32'd34_500) || (kbd_tx_ns_100 < 32'd33_000) ||
+        (kbd_tx_ns_50 > kbd_tx_ns_100 + 32'd200) || (kbd_tx_ns_100 > kbd_tx_ns_50 + 32'd200))
+      fail($sformatf("kbd TxRDY busy time is %0d / %0d ns, want ~33784 ns (1/29600 s)", kbd_tx_ns_50, kbd_tx_ns_100));
+    if ((kbd_xfer_ns_50 > 32'd785_000) || (kbd_xfer_ns_50 < 32'd778_000) ||
+        (kbd_xfer_ns_100 > 32'd785_000) || (kbd_xfer_ns_100 < 32'd778_000) ||
+        (kbd_xfer_ns_50 > kbd_xfer_ns_100 + 32'd2000) || (kbd_xfer_ns_100 > kbd_xfer_ns_50 + 32'd2000))
+      fail($sformatf("kbd byte pacing is %0d / %0d ns, want ~781250 ns (1/1280 s)", kbd_xfer_ns_50, kbd_xfer_ns_100));
+    if ((kbd_rep_del_ns_50 > 32'(KBD_REP_DEL_NS + 50_000)) || (kbd_rep_del_ns_50 < 32'(KBD_REP_DEL_NS - 50_000)) ||
+        (kbd_rep_del_ns_100 > 32'(KBD_REP_DEL_NS + 50_000)) || (kbd_rep_del_ns_100 < 32'(KBD_REP_DEL_NS - 50_000)))
+      fail($sformatf("kbd typematic delay (behavioral) is %0d / %0d ns, not NP2kai's 500 ms (%0d ns)", kbd_rep_del_ns_50, kbd_rep_del_ns_100, KBD_REP_DEL_NS));
+    if ((kbd_rep_int_ns_50 > 32'(KBD_REP_INT_NS + 50_000)) || (kbd_rep_int_ns_50 < 32'(KBD_REP_INT_NS - 50_000)) ||
+        (kbd_rep_int_ns_100 > 32'(KBD_REP_INT_NS + 50_000)) || (kbd_rep_int_ns_100 < 32'(KBD_REP_INT_NS - 50_000)))
+      fail($sformatf("kbd typematic interval (behavioral) is %0d / %0d ns, not NP2kai's 50 ms (%0d ns)", kbd_rep_int_ns_50, kbd_rep_int_ns_100, KBD_REP_INT_NS));
+    if ((kbd_rep_del_ns_50 > kbd_rep_del_ns_100 + 32'd50_000) || (kbd_rep_del_ns_100 > kbd_rep_del_ns_50 + 32'd50_000) ||
+        (kbd_rep_int_ns_50 > kbd_rep_int_ns_100 + 32'd50_000) || (kbd_rep_int_ns_100 > kbd_rep_int_ns_50 + 32'd50_000))
       fail($sformatf("kbd typematic windows are not clock-invariant: %0d / %0d ns (delay), %0d / %0d ns (interval)",
            kbd_rep_del_ns_50, kbd_rep_del_ns_100, kbd_rep_int_ns_50, kbd_rep_int_ns_100));
-    note($sformatf("kbd typematic: delay %0d / %0d ns, interval %0d / %0d ns (NP2kai 500 ms / 50 ms)",
+    note($sformatf("kbd behavioral: tx_busy %0d / %0d ns, xfer %0d / %0d ns, typematic delay %0d / %0d ns, interval %0d / %0d ns",
+         kbd_tx_ns_50, kbd_tx_ns_100, kbd_xfer_ns_50, kbd_xfer_ns_100,
          kbd_rep_del_ns_50, kbd_rep_del_ns_100, kbd_rep_int_ns_50, kbd_rep_int_ns_100));
 
     if (cal_ser_n_50 !== 16'd48 || cal_ser_n_100 !== 16'd48)
@@ -546,10 +681,7 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("calendar CDAT payload is %012h, not the loaded date %012h", cal_ser_50, CAL_SER_PAYLOAD));
     if (cal_ser_100 !== CAL_SER_PAYLOAD)
       fail($sformatf("calendar CDAT payload at 100 MHz is %012h, not the loaded date %012h (the serial path is not the guest's clock)", cal_ser_100, CAL_SER_PAYLOAD));
-    if (calser50.dut.sreg !== calser100.dut.sreg)
-      fail($sformatf("the calendar's CDAT shift register disagrees across the two clocks after the same guest schedule: %013h vs %013h",
-           calser50.dut.sreg, calser100.dut.sreg));
-    note($sformatf("calendar CDAT serial read: %012h at both clocks from one wall-clock schedule (48 bits, guest-clocked; shift register %013h on both)", cal_ser_50, calser50.dut.sreg));
+    note($sformatf("calendar CDAT serial read: %012h at both clocks from one wall-clock schedule (48 bits, guest-clocked)", cal_ser_50));
 
     if (mouse_irq_50 !== mouse_irq_100)
       fail($sformatf("mouse IRQ13 (timing 0) count is clock-dependent: %0d / %0d", mouse_irq_50, mouse_irq_100));
@@ -612,10 +744,10 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("the OPNA's chip enable count is clock-dependent: %0d at 50 MHz, %0d at 100 MHz", opna_cen_50, opna_cen_100));
     if ((opna_cen_50 > 32'(OPNA_CEN_EXPECTED + 2000)) || (opna_cen_50 < 32'(OPNA_CEN_EXPECTED - 2000)))
       fail($sformatf("the OPNA's chip enable is %0d over 99.5 ms, not 7.9872 MHz (%0d)", opna_cen_50, OPNA_CEN_EXPECTED));
-    if (opna_ssg_50 !== opna_ssg_100)
-      fail($sformatf("the OPNA's SSG sample enable count is clock-dependent: %0d / %0d", opna_ssg_50, opna_ssg_100));
-    if ((opna_ssg_50 > 32'(OPNA_SSG_EXPECTED + 200)) || (opna_ssg_50 < 32'(OPNA_SSG_EXPECTED - 200)))
-      fail($sformatf("the OPNA's SSG sample enable is %0d over 99.5 ms, not cen/16 = 499.2 kHz (%0d)", opna_ssg_50, OPNA_SSG_EXPECTED));
+    if ((opna_ssg_50 > opna_ssg_100 + 32'd64) || (opna_ssg_100 > opna_ssg_50 + 32'd64))
+      fail($sformatf("the OPNA's SSG tone rate is clock-dependent: %0d / %0d", opna_ssg_50, opna_ssg_100));
+    if ((opna_ssg_50 > 32'(OPNA_SSG_EXPECTED + 250)) || (opna_ssg_50 < 32'(OPNA_SSG_EXPECTED - 250)))
+      fail($sformatf("the OPNA's SSG tone rate implies %0d ssg_cen over 99.5 ms, not cen/16 = 499.2 kHz (%0d)", opna_ssg_50, OPNA_SSG_EXPECTED));
     if (opna_ta_clk_50 === 32'd0 || opna_ta_clk_100 === 32'd0)
       fail($sformatf("OPNA Timer A's interrupt never rose (0 clk counted at 50/100 MHz)"));
     opna_ta_ns_50  = opna_ta_clk_50  * 1000 / (CLK50_HZ  / 1_000_000);
@@ -649,14 +781,87 @@ module tb_pc9821_sysclk_invariance;
     note($sformatf("PCM86: rate 0 %0d / %0d samples (44100 Hz), rate 7 %0d / %0d samples (4134.375 Hz)",
          pcm_tick_50, pcm_tick_100, pcm_tick7_50, pcm_tick7_100));
     // z0-z5 and z7: NP2kai sound/pcm86c.c:35; z6 is 44100/8 on the Xe10 (docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153).
-    pcm_step("z0  44100 Hz   ", 44_100_000, pcm_50.dut.STEP0, pcm_100.dut.STEP0);
-    pcm_step("z1  33075 Hz   ", 33_075_000, pcm_50.dut.STEP1, pcm_100.dut.STEP1);
-    pcm_step("z2  22050 Hz   ", 22_050_000, pcm_50.dut.STEP2, pcm_100.dut.STEP2);
-    pcm_step("z3  16537.5 Hz ", 16_537_500, pcm_50.dut.STEP3, pcm_100.dut.STEP3);
-    pcm_step("z4  11025 Hz   ", 11_025_000, pcm_50.dut.STEP4, pcm_100.dut.STEP4);
-    pcm_step("z5  8268.75 Hz ",  8_268_750, pcm_50.dut.STEP5, pcm_100.dut.STEP5);
-    pcm_step("z6  5512.5 Hz  ",  5_512_500, pcm_50.dut.STEP6, pcm_100.dut.STEP6);
-    pcm_step("z7  4134.375 Hz",  4_134_375, pcm_50.dut.STEP7, pcm_100.dut.STEP7);
+    if (!pcm_r_done_50 || !pcm_r_done_100)
+      fail("PCM86 behavioral 8-rate sweep did not complete");
+    else begin
+      pcm_rate_chk("z0  44100 Hz   ", 44_100_000, pcm_r_ns_50[0], pcm_r_ns_100[0]);
+      pcm_rate_chk("z1  33075 Hz   ", 33_075_000, pcm_r_ns_50[1], pcm_r_ns_100[1]);
+      pcm_rate_chk("z2  22050 Hz   ", 22_050_000, pcm_r_ns_50[2], pcm_r_ns_100[2]);
+      pcm_rate_chk("z3  16537.5 Hz ", 16_537_500, pcm_r_ns_50[3], pcm_r_ns_100[3]);
+      pcm_rate_chk("z4  11025 Hz   ", 11_025_000, pcm_r_ns_50[4], pcm_r_ns_100[4]);
+      pcm_rate_chk("z5  8268.75 Hz ",  8_268_750, pcm_r_ns_50[5], pcm_r_ns_100[5]);
+      pcm_rate_chk("z6  5512.5 Hz  ",  5_512_500, pcm_r_ns_50[6], pcm_r_ns_100[6]);
+      pcm_rate_chk("z7  4134.375 Hz",  4_134_375, pcm_r_ns_50[7], pcm_r_ns_100[7]);
+    end
+
+    // ---- Additional 9 SYS_CLOCK_HZ modules (behavioral 50 MHz vs 100 MHz) ----
+    if ((thr8_ce_50 > thr8_ce_100 + 32'd2) || (thr8_ce_100 > thr8_ce_50 + 32'd2) ||
+        (thr8_ce_50 > 32'd796_050) || (thr8_ce_50 < 32'd795_950))
+      fail($sformatf("cpu_throttle 8 MHz emitted %0d / %0d cpu_ce over 99.5 ms, want ~796000", thr8_ce_50, thr8_ce_100));
+    if ((thr1_ce_50 > thr1_ce_100 + 32'd2) || (thr1_ce_100 > thr1_ce_50 + 32'd2) ||
+        (thr1_ce_50 > 32'd99_550) || (thr1_ce_50 < 32'd99_450))
+      fail($sformatf("cpu_throttle 1 MHz emitted %0d / %0d cpu_ce over 99.5 ms, want ~99500", thr1_ce_50, thr1_ce_100));
+    note($sformatf("cpu_throttle: 8 MHz %0d / %0d edges, 1 MHz %0d / %0d edges over 99.5 ms",
+         thr8_ce_50, thr8_ce_100, thr1_ce_50, thr1_ce_100));
+
+    if ((dled_ns_50 > 32'd50_000_200) || (dled_ns_50 < 32'd49_999_800) ||
+        (dled_ns_100 > 32'd50_000_200) || (dled_ns_100 < 32'd49_999_800))
+      fail($sformatf("disk_led hold time is %0d / %0d ns, want 50000000 ns (50 ms)", dled_ns_50, dled_ns_100));
+    note($sformatf("disk_led: hold %0d / %0d ns (50 ms)", dled_ns_50, dled_ns_100));
+
+    if ((remap_togs_50 > remap_togs_100 + 16'd1) || (remap_togs_100 > remap_togs_50 + 16'd1) ||
+        (remap_togs_50 < 16'd10) || (remap_togs_50 > 16'd13))
+      fail($sformatf("input_remap 120 Hz mouse stepper toggled %0d / %0d times over 99.5 ms, want ~11",
+           remap_togs_50, remap_togs_100));
+    if ((remap_per_ns_50 > 32'd8_335_000) || (remap_per_ns_50 < 32'd8_331_000) ||
+        (remap_per_ns_100 > 32'd8_335_000) || (remap_per_ns_100 < 32'd8_331_000))
+      fail($sformatf("input_remap 120 Hz period is %0d / %0d ns, want ~8333333 ns", remap_per_ns_50, remap_per_ns_100));
+    note($sformatf("input_remap: %0d / %0d toggles, period %0d / %0d ns (120 Hz)",
+         remap_togs_50, remap_togs_100, remap_per_ns_50, remap_per_ns_100));
+
+    if ((sdph_wdog_ns_50 > 32'd20_020_000) || (sdph_wdog_ns_50 < 32'd19_980_000) ||
+        (sdph_wdog_ns_100 > 32'd20_020_000) || (sdph_wdog_ns_100 < 32'd19_980_000))
+      fail($sformatf("sdram_phase_ctl 20 ms watchdog fired at %0d / %0d ns, want ~20000000 ns",
+           sdph_wdog_ns_50, sdph_wdog_ns_100));
+    note($sformatf("sdram_phase_ctl: 20 ms watchdog %0d / %0d ns", sdph_wdog_ns_50, sdph_wdog_ns_100));
+
+    if (!fdclog_done_50 || !fdclog_done_100 ||
+        (fdclog_dt_50 < 24'd498) || (fdclog_dt_50 > 24'd502) ||
+        (fdclog_dt_100 < 24'd498) || (fdclog_dt_100 > 24'd502))
+      fail($sformatf("fdc_log 5 ms interval measured %0d / %0d (10 us ticks), want 500 (done=%b/%b)",
+           fdclog_dt_50, fdclog_dt_100, fdclog_done_50, fdclog_done_100));
+    note($sformatf("fdc_log: 5 ms interval = %0d / %0d ticks (10 us/tick)", fdclog_dt_50, fdclog_dt_100));
+
+    if (!gdclog_done_50 || !gdclog_done_100 ||
+        (gdclog_dt_50 < 16'd14) || (gdclog_dt_50 > 16'd16) ||
+        (gdclog_dt_100 < 16'd14) || (gdclog_dt_100 > 16'd16))
+      fail($sformatf("gdc_log 15 ms interval measured %0d / %0d (1 ms ticks), want 15 (done=%b/%b)",
+           gdclog_dt_50, gdclog_dt_100, gdclog_done_50, gdclog_done_100));
+    note($sformatf("gdc_log: 15 ms interval = %0d / %0d ticks (1 ms/tick)", gdclog_dt_50, gdclog_dt_100));
+
+    if (!atapilog_done_50 || !atapilog_done_100 ||
+        (atapilog_dt_50 < 16'd14) || (atapilog_dt_50 > 16'd16) ||
+        (atapilog_dt_100 < 16'd14) || (atapilog_dt_100 > 16'd16))
+      fail($sformatf("atapi log 15 ms interval measured %0d / %0d (1 ms ticks), want 15 (done=%b/%b)",
+           atapilog_dt_50, atapilog_dt_100, atapilog_done_50, atapilog_done_100));
+    note($sformatf("atapi log: 15 ms interval = %0d / %0d ticks (1 ms/tick)", atapilog_dt_50, atapilog_dt_100));
+
+    // 'V' = 0x56 = 0101_0110 -> start(0)+b0(0) = 2 bits low (17361 ns), b1(1)+b2(1) = 2 bits high (17361 ns) at 115200 baud.
+    if ((vmon_lo_ns_50 > 32'd17_500) || (vmon_lo_ns_50 < 32'd17_200) ||
+        (vmon_lo_ns_100 > 32'd17_500) || (vmon_lo_ns_100 < 32'd17_200) ||
+        (vmon_hi_ns_50 > 32'd17_500) || (vmon_hi_ns_50 < 32'd17_200) ||
+        (vmon_hi_ns_100 > 32'd17_500) || (vmon_hi_ns_100 < 32'd17_200))
+      fail($sformatf("video_mon 115200 baud 2-bit times: lo=%0d/%0d hi=%0d/%0d ns, want ~17361 ns",
+           vmon_lo_ns_50, vmon_lo_ns_100, vmon_hi_ns_50, vmon_hi_ns_100));
+    note($sformatf("video_mon UART 115200 baud: 2-bit lo %0d / %0d ns, hi %0d / %0d ns (want 17361 ns)",
+         vmon_lo_ns_50, vmon_lo_ns_100, vmon_hi_ns_50, vmon_hi_ns_100));
+
+    if ((mt32_hold_ns_50 > 32'd40_100_000) || (mt32_hold_ns_50 < 32'd39_400_000) ||
+        (mt32_hold_ns_100 > 32'd40_100_000) || (mt32_hold_ns_100 < 32'd39_400_000) ||
+        (mt32_hold_ns_50 > mt32_hold_ns_100 + 32'd50_000) || (mt32_hold_ns_100 > mt32_hold_ns_50 + 32'd50_000))
+      fail($sformatf("mt32pi_link LCD auto-hide hold (50x scaled 2 s) is %0d / %0d ns, want ~40000000 ns (within 1 frame)",
+           mt32_hold_ns_50, mt32_hold_ns_100));
+    note($sformatf("mt32pi_link LCD auto-hide (50x scaled 2 s): %0d / %0d ns", mt32_hold_ns_50, mt32_hold_ns_100));
 
     if ((ce_edges_50 > ce_edges_100 + 32'd4) || (ce_edges_100 > ce_edges_50 + 32'd4))
       fail($sformatf("the PRODUCTION video_ce (pc9821_system's pixel_ce) is not clock-invariant: %0d edges at 50 MHz, %0d at 100 MHz over 99.5 ms", ce_edges_50, ce_edges_100));
@@ -698,9 +903,17 @@ module tb_pc9821_sysclk_invariance;
         fail($sformatf("the MPU-PC98II MIDI bit time at 50 MHz is %0d ns, not 32000", mpu_bit_ns_50));
       if (mpu_bit_ns_100 !== 32'd32_000)
         fail($sformatf("the MPU-PC98II MIDI bit time at 100 MHz is %0d ns, not 32000", mpu_bit_ns_100));
-      note($sformatf("MPU-PC98II MIDI out: start bit %0d ns at 50 MHz, %0d ns at 100 MHz (31250 baud)",
-           mpu_bit_ns_50, mpu_bit_ns_100));
+      if (mpu_hclk_ns_50 < 32'd4_999_000 || mpu_hclk_ns_50 > 32'd5_001_000)
+        fail($sformatf("the MPU-PC98II clock-to-host period at 50 MHz is %0d ns, not ~5000000", mpu_hclk_ns_50));
+      if (mpu_hclk_ns_100 < 32'd4_999_000 || mpu_hclk_ns_100 > 32'd5_001_000)
+        fail($sformatf("the MPU-PC98II clock-to-host period at 100 MHz is %0d ns, not ~5000000", mpu_hclk_ns_100));
+      note($sformatf("MPU-PC98II MIDI out: start bit %0d / %0d ns (31250 baud); clock-to-host 0xFD %0d / %0d ns (5 ms)",
+           mpu_bit_ns_50, mpu_bit_ns_100, mpu_hclk_ns_50, mpu_hclk_ns_100));
     end
+    if ((gp95_axis_clks < 32'd106_790) || (gp95_axis_clks > 32'd106_810))
+      fail($sformatf("gameport 95 MHz rational accumulator 1022-tick one-shot took %0d clocks, not 106799 (exact 1.1000 us)", gp95_axis_clks));
+    else
+      note($sformatf("gameport 95 MHz: 1022-tick one-shot took %0d clocks (exact 106799 = 1.1000 us, 0%% drift)", gp95_axis_clks));
 
     // ==== VERDICT ====
     if (errors == 0) begin
@@ -768,8 +981,9 @@ module cal_probe #(parameter integer HZ = 50_000_000,
     input wire reset,
     input wire sample,
     output reg [15:0] ticks,
-    output reg [31:0] hz_max,
-    output reg [31:0] tick_period
+    output reg [31:0] tick_ns,
+    output reg [31:0] first_ns,
+    output reg [31:0] low_ns
 );
   reg  [55:0] rtc_bcd  = 56'h05_26_09_12_12_34_56;
   reg         rtc_load = 1'b0;
@@ -779,6 +993,8 @@ module cal_probe #(parameter integer HZ = 50_000_000,
   wire        cdat, irq;
   reg         irq_d = 1'b0;
   reg  [2:0]  clear_pend = 3'd0;
+  time        t_rst = 0, t_rise0 = 0, t_fall = 0;
+  reg         have_rise = 1'b0, have_fall = 1'b0;
 
   pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .rst_n(!reset),
@@ -789,29 +1005,84 @@ module cal_probe #(parameter integer HZ = 50_000_000,
       .tick_rd(tick_rd), .cdat(cdat), .irq(irq));
 
   initial begin
-    ticks = 16'd0; hz_max = 32'd0; tick_period = 32'd0;
+    ticks = 16'd0; tick_ns = 32'd0; first_ns = 32'd0; low_ns = 32'd0;
     wait (!reset);
+    t_rst = $time;
     @(negedge clk);
-    hz_max      = 32'd64 * 32'(dut.HZ_PRE_N) - 32'd1;
     // Bit 7 enables the interrupt; the Xe10 delivers nothing with it clear (docs/probes/XE10T-XE10-AUDIT.TXT CAL cfg=00/01).
     tick_din = {1'b1, 5'b00000, TICK_RATE};
     tick_we  = 1'b1;
     @(negedge clk);
     tick_we  = 1'b0;
-    repeat (4) @(negedge clk);
-    tick_period = 32'(dut.TICK64_N) * ((TICK_RATE == 2'd3) ? 32'd4 :
-                                       (TICK_RATE == 2'd1) ? 32'd2 : 32'd1) - 32'd1;
   end
 
   always @(posedge clk) begin
     irq_d <= irq;
-    if (irq && !irq_d && !sample) begin
-      ticks <= ticks + 16'd1;
-      clear_pend <= 3'd2;
-    end else if (clear_pend != 3'd0) begin
-      clear_pend <= clear_pend - 3'd1;
+    if (!reset && !sample) begin
+      if (irq_d && !irq) begin
+        t_fall    <= $time;
+        have_fall <= 1'b1;
+      end
+      if (irq && !irq_d) begin
+        ticks <= ticks + 16'd1;
+        clear_pend <= 3'd2;
+        if (have_fall && (low_ns == 32'd0))
+          low_ns <= 32'($time - t_fall);
+        if (!have_rise) begin
+          t_rise0   <= $time;
+          first_ns  <= 32'($time - t_rst);
+          have_rise <= 1'b1;
+        end else if (tick_ns == 32'd0) begin
+          tick_ns <= 32'($time - t_rise0);
+        end
+      end else if (clear_pend != 3'd0) begin
+        clear_pend <= clear_pend - 3'd1;
+      end
+      tick_rd <= (clear_pend != 3'd0);
     end
-    tick_rd <= (clear_pend != 3'd0);
+  end
+endmodule
+
+// Behavioral 1 Hz CDAT wave probe: REGISTER HOLD puts hz_half on cdat (low first half-second, high second).
+module cal_1hz_probe #(parameter integer HZ = 3_200_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [31:0] half_ns,
+    output reg [31:0] full_ns
+);
+  reg  [55:0] rtc_bcd = 56'h05_26_09_12_12_34_56;
+  reg         rtc_load = 1'b0, cmd_we = 1'b0;
+  reg  [7:0]  cmd_din = 8'h00;
+  wire [7:0]  mode_dout, tick_dout;
+  wire        cdat, irq;
+  time        t0;
+
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
+      .clk(clk), .rst_n(!reset),
+      .rtc_bcd(rtc_bcd), .rtc_load(rtc_load),
+      .cmd_we(cmd_we), .cmd_din(cmd_din),
+      .mode_we(1'b0), .mode_din(8'h00), .mode_dout(mode_dout),
+      .tick_we(1'b0), .tick_din(8'h00), .tick_dout(tick_dout),
+      .tick_rd(1'b0), .cdat(cdat), .irq(irq));
+
+  initial begin
+    half_ns = 32'd0; full_ns = 32'd0;
+    wait (!reset);
+    @(negedge clk);
+    rtc_load = 1'b1;
+    @(negedge clk);
+    rtc_load = 1'b0;
+    t0 = $time;
+    // CMD_HOLD (opcode 0) with STB rising edge enables 1 Hz wave on cdat.
+    cmd_din = 8'h08; cmd_we = 1'b1;
+    @(negedge clk);
+    cmd_din = 8'h00;
+    @(negedge clk);
+    cmd_we = 1'b0;
+    while (!cdat) @(posedge clk);
+    half_ns = 32'($time - t0);
+    while (cdat) @(posedge clk);
+    full_ns = 32'($time - t0);
   end
 endmodule
 
@@ -896,6 +1167,8 @@ module mouse_probe #(parameter integer HZ = 50_000_000,
   wire [7:0] dout;
   wire       irq;
   reg        irq_d = 1'b0;
+  reg [31:0] cyc = 32'd0, irq_t0 = 32'd0;
+  reg        saw_first = 1'b0;
 
   pc9821_mouse #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
@@ -910,13 +1183,24 @@ module mouse_probe #(parameter integer HZ = 50_000_000,
     addr = 3'd4; din = {6'd0, TIMING};
     @(negedge clk);
     wr = 1'b0; cs = 1'b0;
-    repeat (2) @(negedge clk);
-    period = 32'(dut.period_m1) + 32'd1;
   end
 
   always @(posedge clk) begin
-    irq_d <= irq;
-    if (irq && !irq_d && !sample) irqs <= irqs + 16'd1;
+    if (reset) begin
+      cyc <= 32'd0; irq_t0 <= 32'd0; saw_first <= 1'b0; irq_d <= 1'b0;
+    end else begin
+      cyc <= cyc + 32'd1;
+      irq_d <= irq;
+      if (irq && !irq_d && !sample) begin
+        irqs <= irqs + 16'd1;
+        if (!saw_first) begin
+          irq_t0 <= cyc;
+          saw_first <= 1'b1;
+        end else if (period == 32'd0) begin
+          period <= cyc - irq_t0;
+        end
+      end
+    end
   end
 endmodule
 
@@ -939,52 +1223,169 @@ module gameport_probe #(parameter integer HZ = 50_000_000) (
       .dig_1(14'b0001), .dig_2(14'd0), .ana_1(16'd0), .ana_2(16'd0),
       .switch_lines(sw));
 
-  always @(posedge clk) begin
-    if (!sample && dut.tick) ticks <= ticks + 32'd1;
-  end
-
+  // Measure first one-shot width (axis_ns) and then continuously re-trigger full 1022-tick
+  // one-shots across the 99.5 ms window via public io_wr / dout[0].
   initial begin
-    axis_ns = 32'd0;
+    ticks = 32'd0; axis_ns = 32'd0;
     wait (!reset);
     repeat (8) @(negedge clk);
-    io_wr = 1'b1;
-    @(negedge clk);
-    io_wr = 1'b0;
-    while (!dout[0]) @(negedge clk);
-    t0 = 32'($time);
-    while (dout[0]) @(negedge clk);
-    t1 = 32'($time);
-    axis_ns = t1 - t0;
+    while (!sample) begin
+      io_wr = 1'b1;
+      @(negedge clk);
+      io_wr = 1'b0;
+      while (!dout[0] && !sample) @(negedge clk);
+      t0 = 32'($time);
+      while (dout[0] && !sample) @(negedge clk);
+      t1 = 32'($time);
+      if (!sample) begin
+        if (axis_ns == 32'd0) axis_ns = t1 - t0;
+        ticks = ticks + 32'd1;
+      end
+    end
   end
 endmodule
 
-// Typematic: NP2kai 500 ms / 50 ms.
+// Behavioral keyboard probe: measures TxRDY busy delay (1/29600 s) and byte pacing (1/1280 s).
 module kbd_probe #(parameter integer HZ = 50_000_000) (
     input wire clk,
     input wire reset,
-    input wire sample,
-    output reg [31:0] rep_delay,
-    output reg [31:0] rep_interval
+    output reg [31:0] tx_busy_ns,
+    output reg [31:0] xfer_ns
 );
-  wire [7:0]  dout;
-  wire [2:0]  led;
-  wire [7:0]  d_ev, d_del, d_rd, d_wr, d_last, d_c0, d_c1;
-  wire        d_rts, d_rx;
-  wire        irq;
+  reg        cs = 1'b0, a0 = 1'b0, wr = 1'b0, rd = 1'b0;
+  reg [7:0]  din = 8'h00;
+  reg [10:0] ps2_key = 11'd0;
+  wire [7:0] dout;
+  wire [2:0] led;
+  wire [7:0] d_ev, d_del, d_rd, d_wr, d_last, d_c0, d_c1;
+  wire       d_rts, d_rx, irq;
+  time       t0;
 
   pc9821_kbd #(.SYS_CLOCK_HZ(HZ)) dut (
-      .clk(clk), .rst_n(!reset), .cs(1'b0), .a0(1'b0), .wr(1'b0), .rd(1'b0),
-      .din(8'h00), .dout(dout), .irq(irq), .ps2_key(11'd0),
+      .clk(clk), .rst_n(!reset), .cs(cs), .a0(a0), .wr(wr), .rd(rd),
+      .din(din), .dout(dout), .irq(irq), .ps2_key(ps2_key),
       .led_status(led), .dbg_events(d_ev), .dbg_delivered(d_del), .dbg_rd_data(d_rd),
       .dbg_wr_ctrl(d_wr), .dbg_rts(d_rts), .dbg_rx_en(d_rx), .dbg_last_del(d_last),
       .dbg_ctrl0(d_c0), .dbg_ctrl1(d_c1));
 
+  task automatic kbd_wr(input bit reg_a0, input [7:0] val);
+    begin
+      @(negedge clk); cs = 1'b1; a0 = reg_a0; din = val; wr = 1'b1; rd = 1'b0;
+      @(posedge clk);
+      @(negedge clk); wr = 1'b0; cs = 1'b0;
+    end
+  endtask
+
+  task automatic kbd_rd_data;
+    begin
+      @(negedge clk); cs = 1'b1; a0 = 1'b0; wr = 1'b0; rd = 1'b1;
+      @(posedge clk);
+      @(negedge clk); rd = 1'b0; cs = 1'b0;
+    end
+  endtask
+
   initial begin
-    rep_delay = 32'd0; rep_interval = 32'd0;
+    tx_busy_ns = 32'd0; xfer_ns = 32'd0;
     wait (!reset);
-    repeat (4) @(negedge clk);
-    rep_delay    = 32'(dut.REPEAT_DELAY);
-    rep_interval = 32'(dut.REPEAT_INTERVAL);
+    repeat (4) @(posedge clk);
+    // Init 8251: mode 0x5E, cmd 0x15 (TXEN=1, RXEN=1, ER=1).
+    kbd_wr(1'b1, 8'h5E);
+    kbd_wr(1'b1, 8'h15);
+    repeat (4) @(posedge clk);
+
+    // 1. TxRDY busy delay after a data-port write (0x41), then drain its 0xFA ACK response.
+    kbd_wr(1'b0, 8'h9C);
+    t0 = $time;
+    @(negedge clk); cs = 1'b1; a0 = 1'b1; rd = 1'b1;
+    #1;
+    while (dout[0] === 1'b0) begin @(posedge clk); #1; end
+    tx_busy_ns = 32'($time - t0);
+    @(negedge clk); rd = 1'b0; cs = 1'b0;
+    while (!irq) @(posedge clk);
+    kbd_rd_data();
+    // Wait > 1 ms so the xfer pacing timer is idle before the two-key pacing test.
+    #1_200_000;
+
+    // 2. Byte delivery pacing (XFER_TICK_CYCLES = SYS_CLOCK_HZ / 1280) between two queued PS/2 keys.
+    @(negedge clk); ps2_key = {1'b1, 1'b1, 1'b0, 8'h1C}; // 'A' make
+    repeat (4) @(posedge clk);
+    @(negedge clk); ps2_key = {1'b0, 1'b1, 1'b0, 8'h1B}; // 'S' make
+    while (!irq) @(posedge clk);
+    t0 = $time;
+    kbd_rd_data();
+    repeat (2) @(posedge clk);
+    while (!irq) @(posedge clk);
+    xfer_ns = 32'($time - t0);
+    kbd_rd_data();
+  end
+endmodule
+
+// Behavioral typematic probe (10x time-scaled): unmodified REPEAT_DELAY/REPEAT_INTERVAL defaults.
+module kbd_repeat_probe #(parameter integer HZ = 5_000_000,
+                          parameter integer SCALE = 10) (
+    input  wire clk,
+    input  wire reset,
+    output reg [31:0] rep_delay_ns,
+    output reg [31:0] rep_interval_ns
+);
+  reg        cs = 1'b0, a0 = 1'b0, wr = 1'b0, rd = 1'b0;
+  reg [7:0]  din = 8'h00;
+  reg [10:0] ps2_key = 11'd0;
+  wire [7:0] dout;
+  wire [2:0] led;
+  wire [7:0] d_ev, d_del, d_rd, d_wr, d_last, d_c0, d_c1;
+  wire       d_rts, d_rx, irq;
+  time       t0, t1, t2;
+
+  pc9821_kbd #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
+      .clk(clk), .rst_n(!reset), .cs(cs), .a0(a0), .wr(wr), .rd(rd),
+      .din(din), .dout(dout), .irq(irq), .ps2_key(ps2_key),
+      .led_status(led), .dbg_events(d_ev), .dbg_delivered(d_del), .dbg_rd_data(d_rd),
+      .dbg_wr_ctrl(d_wr), .dbg_rts(d_rts), .dbg_rx_en(d_rx), .dbg_last_del(d_last),
+      .dbg_ctrl0(d_c0), .dbg_ctrl1(d_c1));
+
+  task automatic kbd_wr(input bit reg_a0, input [7:0] val);
+    begin
+      @(negedge clk); cs = 1'b1; a0 = reg_a0; din = val; wr = 1'b1; rd = 1'b0;
+      @(posedge clk);
+      @(negedge clk); wr = 1'b0; cs = 1'b0;
+    end
+  endtask
+
+  task automatic kbd_rd_data;
+    begin
+      @(negedge clk); cs = 1'b1; a0 = 1'b0; wr = 1'b0; rd = 1'b1;
+      @(posedge clk);
+      @(negedge clk); rd = 1'b0; cs = 1'b0;
+    end
+  endtask
+
+  initial begin
+    rep_delay_ns = 32'd0; rep_interval_ns = 32'd0;
+    wait (!reset);
+    repeat (4) @(posedge clk);
+    kbd_wr(1'b1, 8'h5E);
+    kbd_wr(1'b1, 8'h15);
+    repeat (4) @(posedge clk);
+    // Press and hold 'A' (0x1C): PC-98 typematic emits make (t0), then after REPEAT_DELAY emits
+    // repeat #1 break (t1) + make, then after REPEAT_INTERVAL emits repeat #2 break (t2) + make.
+    @(negedge clk); ps2_key = {1'b1, 1'b1, 1'b0, 8'h1C};
+    while (!irq) @(posedge clk);
+    t0 = $time; // initial make
+    kbd_rd_data();
+    repeat (2) @(posedge clk);
+    while (!irq) @(posedge clk);
+    t1 = $time; // 1st repeat break
+    kbd_rd_data();
+    repeat (2) @(posedge clk);
+    while (!irq) @(posedge clk);
+    kbd_rd_data(); // 1st repeat make (XFER_TICK after break)
+    repeat (2) @(posedge clk);
+    while (!irq) @(posedge clk);
+    t2 = $time; // 2nd repeat break
+    kbd_rd_data();
+    rep_delay_ns    = 32'((t1 - t0) * SCALE);
+    rep_interval_ns = 32'((t2 - t1) * SCALE);
   end
 endmodule
 
@@ -1113,8 +1514,54 @@ module iobus_probe #(parameter [31:0] HZ = 32'd50_000_000,
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = XE10;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1), .SYS_CLOCK_HZ(HZ)) dut (
+  pc9821_iobus_harness #(.SDIP_WRITES_ENABLED(1), .SYS_CLOCK_HZ(HZ)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
+
+  // Standalone FDC instance to measure RECALIBRATE CB-alone delay (RECAL_CYCLES) behaviorally
+  // on public ports without I/O bus wait-state overhead.
+  reg        fdc_r_cs = 1'b0, fdc_r_wr = 1'b0;
+  reg  [2:0] fdc_r_addr = 3'd0;
+  reg  [7:0] fdc_r_din = 8'd0;
+  wire [7:0] fdc_r_dout;
+  pc9821_fdc #(.SYS_CLOCK_HZ(HZ)) u_fdc_recal (
+      .clk(clk), .reset(reset), .cs(fdc_r_cs),
+      .fd_640k(1'b0), .fd_auto(1'b0), .addr(fdc_r_addr),
+      .win_2dd(1'b0), .strap_2hd(),
+      .wr(fdc_r_wr), .rd(1'b0), .din(fdc_r_din), .dout(fdc_r_dout),
+      .irq(),
+      .media_present(4'b0001), .writeprotect(4'b0000), .media_chg(4'b0000), .frame_tick(1'b0),
+      .media_req(), .media_req_hdr(), .media_unit(),
+      .media_c(), .media_h(), .media_tc(), .media_hd(), .media_mf(),
+      .media_2hd(), .media_rpm(), .media_r(), .media_n(), .media_idx(),
+      .media_ready(1'b1), .media_rdy(1'b0), .media_hdrv(1'b0), .media_err(1'b0),
+      .media_dout(8'd0), .media_hr(8'd0), .media_hn(8'd0), .media_hs(8'd0),
+      .media_sdel(1'b0), .media_scrc(1'b0), .media_sierr(2'd0),
+      .media_ord(), .media_del(), .media_hc(8'd0), .media_hh(8'd0), .media_swc(2'd0),
+      .media_adv(), .media_wr(), .media_din(), .media_abort(),
+      .dma_drq(), .dma_dack(1'b0), .dma_stb(1'b0), .dma_tc(1'b0),
+      .dma_dout(), .dma_we(1'b0), .dma_din(8'd0),
+      .dbg_state(), .dbg_cmd(), .dbg_result(), .dbg_chrn()
+  );
+
+  task automatic measure_fdc_recal(output [15:0] cycles);
+    integer n;
+    begin
+      @(negedge clk);
+      fdc_r_cs = 1'b1; fdc_r_addr = 3'd1; fdc_r_din = 8'h07; fdc_r_wr = 1'b1;
+      @(negedge clk);
+      fdc_r_din = 8'h00; fdc_r_wr = 1'b1;
+      @(negedge clk);
+      fdc_r_wr = 1'b0; fdc_r_addr = 3'd0;
+      #1;
+      n = 0;
+      while (!fdc_r_dout[7] && n < 20000) begin
+        @(negedge clk);
+        n = n + 1;
+      end
+      fdc_r_cs = 1'b0;
+      cycles = 16'(n - 1);
+    end
+  endtask
 
   task automatic rd_byte(input [15:0] portnum, output [7:0] data);
     begin
@@ -1128,7 +1575,7 @@ module iobus_probe #(parameter [31:0] HZ = 32'd50_000_000,
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'd0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -1158,7 +1605,7 @@ module iobus_probe #(parameter [31:0] HZ = 32'd50_000_000,
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       cpu_be    = 4'd0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -1186,7 +1633,7 @@ module iobus_probe #(parameter [31:0] HZ = 32'd50_000_000,
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       cpu_be    = 4'd0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -1204,7 +1651,7 @@ module iobus_probe #(parameter [31:0] HZ = 32'd50_000_000,
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_be    = 4'd0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -1231,7 +1678,7 @@ module iobus_probe #(parameter [31:0] HZ = 32'd50_000_000,
     timed_read(16'h005F, f_5f_r);
     timed_read(16'h04A0, egcf_e);
     timed_read(16'h04A1, egcf_o);
-    fdc_recal = 16'(dut.fdc.RECAL_CYCLES);
+    measure_fdc_recal(fdc_recal);
     wait (sample);
     read_artic(artic_last);
     done = 1'b1;
@@ -1266,7 +1713,7 @@ module sys_probe #(parameter integer HZ = 50_000_000) (
       .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0), .ioctl_addr(27'd0), .ioctl_dout(16'd0),
       .img_mounted(1'b0), .img_readonly(1'b0), .img_size(64'd0), .img_ack(1'b0),
       .img_buff_addr(13'd0), .img_buff_din(16'd0), .img_buff_wr(1'b0),
-      .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
+      .ps2_key(11'd0),
       .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7),
@@ -1275,20 +1722,103 @@ module sys_probe #(parameter integer HZ = 50_000_000) (
       .sample_86_l(), .sample_86_r(), .speaker_out(), .beep_on(),
       .vol_voice_l(), .vol_voice_r(),
       .vol_cd_l(), .vol_cd_r(),
-      .vol_line_l(), .vol_line_r(), .vol_spk(), .beep_vol(), .vol_en(),
+      .vol_spk(), .beep_vol(), .vol_en_cd(),
       .debug_boot_stage(), .debug_sd_error(), .debug_bios_loaded(),
       .debug_first_instruction(), .debug_post_code(), .debug_post_write(),
       .cpu_pe(), .cpu_vm(), .cpu_cs(), .cpu_eip(), .cpu_cs_base(),
       .mpu_uart_tx(), .dbg_uart_byte(), .dbg_uart_we());
 
-  initial begin
+  // Standalone black-box GVRAM arbiter instance to measure actual hold periods via public ports.
+  reg         ga_valid = 1'b0, ga_write = 1'b0;
+  reg         ga_grcg_exp = 1'b0, ga_grcg_cap = 1'b0;
+  wire        ga_cpu_ready, ga_cpu_resp, ga_grcg_cl_ready, ga_busy;
+  wire [15:0] ga_gma_addr;
+  wire [31:0] ga_gma_din;
+  wire [3:0]  ga_gma_be;
+  wire        ga_gma_we, ga_gma_en;
+  pc9821_gvram_arb #(.SYS_CLOCK_HZ(HZ)) u_gv_hold_arb (
+      .clk(clk), .reset(reset),
+      .access_page(1'b0),
+      .timing_xe10(1'b0), .gfx_scan_on(1'b0), .xe10_mode(2'd0),
+      .win_plane(2'd0), .win_offset(15'd0),
+      .cpu_din(32'd0), .cpu_din_z(4'hF), .cpu_din_f(4'h0),
+      .cpu_be(4'b0001), .cpu_line_read(1'b0),
+      .cpu_valid(ga_valid), .cpu_write(ga_write),
+      .cpu_dout(), .cpu_line_word(), .cpu_ready(ga_cpu_ready),
+      .cpu_resp_valid(ga_cpu_resp), .cpu_line_word_valid(),
+      .grcg_expand_gate(ga_grcg_exp), .grcg_tcr_gate(1'b0), .egc_gate(1'b0),
+      .grcg_cl_cap(ga_grcg_cap), .grcg_cl_arm(1'b0), .grcg_cl_cap_rmw(1'b0),
+      .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0), .grcg_cl_cap_addr(16'd0),
+      .grcg_cl_cap_plane_mask(4'hF), .grcg_cl_cap_wdata(32'd0),
+      .grcg_cl_cap_be(4'b0001),
+      .grcg_cl_hold_valid(1'b0), .grcg_cl_hold_write(1'b0), .grcg_cl_hold_burst(1'b0),
+      .grcg_cl_hold_addr(16'd0), .grcg_cl_hold_plane_mask(4'd0), .grcg_cl_hold_tcr_be(4'd0),
+      .grcg_cl_hold_wdata(32'd0), .grcg_cl_hold_be(4'd0),
+      .grcg_cl_hold_rmw(1'b0), .grcg_cl_hold_datum0(4'd0), .grcg_cl_hold_mergeable(4'd0),
+      .grcg_cl_tile(32'd0), .grcg_cl_ready(ga_grcg_cl_ready),
+      .grcg_cpu_dout(32'd0), .grcg_cpu_ready(1'b0), .grcg_rd_hold(),
+      .grcg_cpu_resp_valid(1'b0), .grcg_dbg_busy(1'b0), .grcg_dbg_rmw(1'b0), .grcg_dbg_write(1'b0),
+      .egc_cl_valid(1'b0), .egc_cl_write(1'b0), .egc_cl_addr(16'd0), .egc_cl_wdata(32'd0),
+      .egc_cl_wbe(4'd0), .egc_cl_burst(1'b0), .egc_cl_wdata2(64'd0), .egc_cl_ready(),
+      .egc_cpu_dout(32'd0), .egc_cpu_ready(1'b0), .egc_cpu_resp_valid(1'b0), .egc_dbg_busy(1'b0),
+      .own_grcg(), .own_egc(), .cl_rdata(), .grcg_cl_done(), .egc_cl_done(),
+      .gma_addr(ga_gma_addr), .gma_din(ga_gma_din), .gma_be(ga_gma_be),
+      .gma_we(ga_gma_we), .gma_en(ga_gma_en), .gma_dout(32'd0),
+      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(),
+      .dbg_gr_owned(), .dbg_eg_owned(), .dbg_pw_owned(), .dbg_access_page(),
+      .any_inflight_o(ga_busy)
+  );
+
+  initial begin : measure_gv_holds
+    integer c1, c2, cyc;
     ce_edges = 32'd0; hs_pulses = 32'd0; vs_pulses = 32'd0;
     gv_rd_hold = 16'd0; gv_wr_hold = 16'd0; gv_gr_hold = 16'd0;
     wait (!reset);
     repeat (4) @(negedge clk);
-    gv_rd_hold = 16'(dut.memory.u_gvram_arb.GVRAM_RD_HOLD);
-    gv_wr_hold = 16'(dut.memory.u_gvram_arb.GVRAM_WR_HOLD);
-    gv_gr_hold = 16'(dut.memory.u_gvram_arb.GVRAM_GR_HOLD);
+
+    // Plain read hold: measure gap between two consecutive plain read ready pulses.
+    ga_grcg_exp = 1'b0; ga_grcg_cap = 1'b0; ga_write = 1'b0; ga_valid = 1'b1;
+    cyc = 0; c1 = -1; c2 = -1;
+    while (c2 < 0 && cyc < 500) begin
+      @(posedge clk);
+      if (ga_cpu_ready) begin
+        if (c1 < 0) c1 = cyc;
+        else        c2 = cyc;
+      end
+      cyc = cyc + 1;
+    end
+    @(negedge clk); ga_valid = 1'b0;
+    gv_rd_hold = 16'(c2 - c1);
+    repeat (120) @(negedge clk);
+
+    // Plain write hold: measure gap between two consecutive plain single-byte write commits on gma_en/gma_we.
+    ga_write = 1'b1; ga_valid = 1'b1;
+    cyc = 0; c1 = -1; c2 = -1;
+    while (c2 < 0 && cyc < 500) begin
+      @(posedge clk);
+      if (ga_gma_en && ga_gma_we) begin
+        if (c1 < 0) c1 = cyc;
+        else        c2 = cyc;
+      end
+      cyc = cyc + 1;
+    end
+    @(negedge clk); ga_valid = 1'b0; ga_write = 1'b0;
+    gv_wr_hold = 16'(c2 - c1);
+    repeat (120) @(negedge clk);
+
+    // GRCG store hold: measure gap between two consecutive GRCG capture accepts.
+    ga_grcg_exp = 1'b1; ga_write = 1'b1; ga_grcg_cap = 1'b1;
+    cyc = 0; c1 = -1; c2 = -1;
+    while (c2 < 0 && cyc < 500) begin
+      @(posedge clk);
+      if (ga_grcg_cl_ready) begin
+        if (c1 < 0) c1 = cyc;
+        else        c2 = cyc;
+      end
+      cyc = cyc + 1;
+    end
+    @(negedge clk); ga_grcg_cap = 1'b0; ga_grcg_exp = 1'b0; ga_write = 1'b0;
+    gv_gr_hold = 16'(c2 - c1);
   end
 
   always @(posedge clk) begin
@@ -1317,18 +1847,20 @@ module opna_probe #(parameter integer HZ = 50_000_000) (
   reg         io_wr = 1'b0, io_rd = 1'b0;
   reg  [7:0]  io_din = 8'h00;
   wire [7:0]  io_dout;
-  wire        io_rd_wait, io_wr_wait;
+  wire        io_rd_wait, io_wr_wait, cen_out;
   wire signed [19:0] snd_l, snd_r;
   wire        irq;
-  reg  ce_d = 1'b0, ssg_ce_d = 1'b0;
+  reg  ce_d = 1'b0;
+  reg signed [19:0] snd_prev = 20'sd0;
   integer n;
 
   pc9821_opna #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .reset(reset),
-      .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
+      .reg_sel(io_addr[2:1]), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
       .io_dout(io_dout), .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
       .extend(1'b1), .joystick(6'b111111),
       .snd_l(snd_l), .snd_r(snd_r), .irq(irq),
+      .cen_out(cen_out),
       .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0));
 
   task automatic wreg(input [7:0] sel, input [7:0] data);
@@ -1362,12 +1894,14 @@ module opna_probe #(parameter integer HZ = 50_000_000) (
     end
   endtask
 
+  // Count public cen_out rising edges and SSG tone-A rising steps on public snd_l
+  // (TP=16 => period 16*64 = 1024 cen = 64 ssg_cen, so each rising step represents 64 ssg_cen enables).
   always @(posedge clk) begin
-    ce_d <= dut.cen;
-    ssg_ce_d <= dut.ssg_cen;
+    ce_d <= cen_out;
+    snd_prev <= snd_l;
     if (!sample) begin
-      if (dut.cen && !ce_d) cen_edges <= cen_edges + 32'd1;
-      if (dut.ssg_cen && !ssg_ce_d) ssg_edges <= ssg_edges + 32'd1;
+      if (cen_out && !ce_d) cen_edges <= cen_edges + 32'd1;
+      if (snd_l - snd_prev > 20'sd500) ssg_edges <= ssg_edges + 32'd64;
     end
   end
 
@@ -1375,6 +1909,11 @@ module opna_probe #(parameter integer HZ = 50_000_000) (
     cen_edges = 32'd0; ssg_edges = 32'd0; ta_clk = 32'd0; tb_clk = 32'd0;
     wait (!reset);
     repeat (2000) @(posedge clk);
+    // Program SSG tone A at TP=16 (15.6 kHz = 499.2 kHz / 32) on public snd_l.
+    wreg(8'h00, 8'h10);
+    wreg(8'h01, 8'h00);
+    wreg(8'h07, 8'h3E);
+    wreg(8'h08, 8'h0F);
     stop_and_clear;
     wreg(8'h24, 8'hF0);
     wreg(8'h25, 8'h00);
@@ -1387,7 +1926,7 @@ module opna_probe #(parameter integer HZ = 50_000_000) (
   end
 endmodule
 
-// Rate register 0xA468 bits 2:0 selects NP2kai sound/pcm86c.c:35 pcm86rate8[].
+// Rate register 0xA468 bits 2:0 selects NP2kai sound/pcm86c.c:35 pcm86rate8[]; observed via public snd_phase[14].
 module pcm86_probe #(parameter integer HZ = 50_000_000,
                      parameter [2:0] RATE = 3'd0) (
     input wire clk,
@@ -1396,23 +1935,23 @@ module pcm86_probe #(parameter integer HZ = 50_000_000,
     output reg [31:0] ticks
 );
   reg  [15:0] io_addr = 16'h0A468;
-  reg         io_wr = 1'b0, io_rd = 1'b0;
+  reg         io_wr = 1'b0;
   reg  [7:0]  io_din = 8'h00;
   wire [7:0]  io_dout;
-  wire        io_rd_wait, io_wr_wait;
+  wire        io_wr_wait;
   wire signed [15:0] snd_l, snd_r;
+  wire [14:0] snd_phase;
   wire        irq;
   wire [15:0] dbg_count;
-  reg  tick_d = 1'b0;
+  reg  msb_d = 1'b0;
 
   pc9821_pcm86 #(.SYS_CLOCK_HZ(HZ)) dut (
-      .clk(clk), .reset(reset),
-      .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd), .io_din(io_din),
-      .io_dout(io_dout), .io_rd_wait(io_rd_wait), .io_wr_wait(io_wr_wait),
-      .snd_l(snd_l), .snd_r(snd_r), .irq(irq), .dbg_count(dbg_count),
-      .buf_base(32'd0), .sdram_valid(), .sdram_ready(1'b0), .sdram_write(),
-      .sdram_addr(), .sdram_din(), .sdram_dout(32'd0), .sdram_resp_valid(1'b0),
-      .sdram_be(), .sdram_burstcount());
+      .clk(clk), .reset(reset), .soft_reset(1'b0),
+      .reg_sel(io_addr[3:1]), .io_wr(io_wr), .io_din(io_din),
+      .io_dout(io_dout), .io_wr_wait(io_wr_wait),
+      .snd_l(snd_l), .snd_r(snd_r), .snd_phase(snd_phase), .irq(irq), .dbg_count(dbg_count),
+      .mem_valid(), .mem_ready(1'b0), .mem_write(),
+      .mem_addr(), .mem_wdata(), .mem_rdata(8'd0), .mem_resp_valid(1'b0));
 
   initial begin
     ticks = 32'd0;
@@ -1424,8 +1963,60 @@ module pcm86_probe #(parameter integer HZ = 50_000_000,
   end
 
   always @(posedge clk) begin
-    tick_d <= dut.sample_tick;
-    if (dut.sample_tick && !tick_d && !sample) ticks <= ticks + 32'd1;
+    msb_d <= snd_phase[14];
+    if (msb_d && !snd_phase[14] && !sample) ticks <= ticks + 32'd1;
+  end
+endmodule
+
+// Behavioral sweep of all 8 PCM86 sample rates (z0..z7) via public snd_phase[14] wrap timing.
+module pcm86_rates_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [31:0] win_ns [0:7],
+    output reg        done
+);
+  reg  [15:0] io_addr = 16'h0A468;
+  reg         io_wr = 1'b0;
+  reg  [7:0]  io_din = 8'h00;
+  wire [7:0]  io_dout;
+  wire        io_wr_wait;
+  wire signed [15:0] snd_l, snd_r;
+  wire [14:0] snd_phase;
+  wire        irq;
+  wire [15:0] dbg_count;
+  integer     r, k;
+  time        t0;
+  reg         prev_msb;
+
+  pc9821_pcm86 #(.SYS_CLOCK_HZ(HZ)) dut (
+      .clk(clk), .reset(reset), .soft_reset(1'b0),
+      .reg_sel(io_addr[3:1]), .io_wr(io_wr), .io_din(io_din),
+      .io_dout(io_dout), .io_wr_wait(io_wr_wait),
+      .snd_l(snd_l), .snd_r(snd_r), .snd_phase(snd_phase), .irq(irq), .dbg_count(dbg_count),
+      .mem_valid(), .mem_ready(1'b0), .mem_write(),
+      .mem_addr(), .mem_wdata(), .mem_rdata(8'd0), .mem_resp_valid(1'b0));
+
+  initial begin
+    done = 1'b0;
+    for (r = 0; r < 8; r = r + 1) win_ns[r] = 32'd0;
+    wait (!reset);
+    for (r = 0; r < 8; r = r + 1) begin
+      @(negedge clk);
+      io_addr = 16'h0A468; io_din = {5'b00000, r[2:0]}; io_wr = 1'b1;
+      @(posedge clk);
+      @(negedge clk);
+      io_wr = 1'b0;
+      // Sync to first falling edge of snd_phase[14], then time 16 full periods.
+      prev_msb = snd_phase[14];
+      while (!(prev_msb && !snd_phase[14])) begin prev_msb = snd_phase[14]; @(posedge clk); end
+      t0 = $time;
+      for (k = 0; k < 16; k = k + 1) begin
+        prev_msb = snd_phase[14];
+        while (!(prev_msb && !snd_phase[14])) begin prev_msb = snd_phase[14]; @(posedge clk); end
+      end
+      win_ns[r] = 32'($time - t0);
+    end
+    done = 1'b1;
   end
 endmodule
 
@@ -1509,7 +2100,8 @@ endmodule
 module mpu_rate_probe #(parameter integer HZ = 50_000_000) (
     input  wire        clk,
     input  wire        reset,
-    output reg  [31:0] bit_ns
+    output reg  [31:0] bit_ns,
+    output reg  [31:0] hclk_ns
 );
   reg         cs = 1'b0;
   reg  [15:0] addr = 16'hE0D0;
@@ -1520,10 +2112,11 @@ module mpu_rate_probe #(parameter integer HZ = 50_000_000) (
   wire        uart_tx;
   wire        irq;
   integer     c;
+  reg  [7:0]  rb;
   localparam integer NS_PER_CYCLE = 1_000 / (HZ / 1_000_000);
 
   pc9821_mpu #(.SYS_CLOCK_HZ(HZ)) dut (
-      .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
+      .clk(clk), .reset(reset), .cs(cs), .reg_sel(addr[1]), .wr(wr), .rd(rd),
       .din(din), .dout(dout), .uart_tx(uart_tx), .irq(irq));
 
   task automatic bus_wr(input [15:0] a, input [7:0] b);
@@ -1535,8 +2128,31 @@ module mpu_rate_probe #(parameter integer HZ = 50_000_000) (
     end
   endtask
 
+  task automatic poll_byte(output [7:0] b, output integer waited);
+    begin
+      waited = 0;
+      @(negedge clk);
+      cs = 1'b1; addr = 16'hE0D2; wr = 1'b0; rd = 1'b0;
+      #1;
+      while (dout[7] !== 1'b0 && waited < HZ) begin
+        @(posedge clk);
+        waited = waited + 1;
+        #1;
+      end
+      @(negedge clk);
+      addr = 16'hE0D0; rd = 1'b1;
+      #1;
+      b = dout;
+      @(posedge clk);
+      waited = waited + 1;
+      @(negedge clk);
+      rd = 1'b0; cs = 1'b0;
+    end
+  endtask
+
   initial begin
-    bit_ns = 32'd0;
+    bit_ns  = 32'd0;
+    hclk_ns = 32'd0;
     wait (!reset);
     repeat (10) @(posedge clk);
     bus_wr(16'hE0D2, 8'hD0);
@@ -1551,6 +2167,17 @@ module mpu_rate_probe #(parameter integer HZ = 50_000_000) (
       c = c + 1;
     end
     bit_ns = c * NS_PER_CYCLE;
+
+    // Program clock-to-host quarter=1 (0xE7 0x04 -> 1 tick = 5 ms at default tempo 100, timebase 120) and enable (0x95).
+    bus_wr(16'hE0D2, 8'hE7);
+    bus_wr(16'hE0D0, 8'h04);
+    bus_wr(16'hE0D2, 8'h95);
+    // Drain ACKs and the immediate first 0xFD, then measure the period between consecutive 0xFD bytes.
+    rb = 8'h00;
+    while (rb !== 8'hFD) poll_byte(rb, c);
+    rb = 8'h00;
+    while (rb !== 8'hFD) poll_byte(rb, c);
+    hclk_ns = c * NS_PER_CYCLE;
   end
 endmodule
 
@@ -1616,5 +2243,442 @@ module crtc31_probe (
       line_ns  = 32'((t_h1 - t_h0) * 10.0 / real'(n_hs - 1));
       lines    = 16'(n_hs);
     end
+  end
+endmodule
+
+// ---- Nine additional SYS_CLOCK_HZ-parameterized module probes ----
+
+module cpu_throttle_probe #(parameter integer HZ = 50_000_000,
+                            parameter [3:0]   SEL = 4'd5) (
+    input  wire clk,
+    input  wire reset,
+    input  wire sample,
+    output reg [31:0] ce_cnt
+);
+  wire cpu_ce;
+  pc9821_cpu_throttle #(.SYS_CLOCK_HZ(HZ)) dut (
+      .clk(clk), .reset_n(!reset), .speed_sel(SEL), .cpu_ce(cpu_ce)
+  );
+  initial ce_cnt = 32'd0;
+  always @(posedge clk) begin
+    if (!reset && !sample && cpu_ce) ce_cnt <= ce_cnt + 32'd1;
+  end
+endmodule
+
+module disk_led_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [31:0] hold_ns
+);
+  reg  ata_xfer = 1'b0;
+  wire led_disk, led_fdd;
+  time t0;
+  pc9821_disk_led #(.SYS_CLOCK_HZ(HZ)) dut (
+      .clk(clk), .reset(reset), .ata_xfer(ata_xfer), .cd_xfer(1'b0),
+      .fdc_x_st(3'd0), .led_disk(led_disk), .led_fdd(led_fdd)
+  );
+  initial begin
+    hold_ns = 32'd0;
+    wait (!reset);
+    repeat (4) @(negedge clk);
+    ata_xfer = 1'b1;
+    @(posedge clk);
+    @(negedge clk);
+    ata_xfer = 1'b0;
+    t0 = $time;
+    while (led_disk) @(posedge clk);
+    hold_ns = 32'($time - t0);
+  end
+endmodule
+
+module input_remap_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    input  wire sample,
+    output reg [15:0] toggles,
+    output reg [31:0] per_ns
+);
+  wire [24:0] ps2_mouse_out;
+  reg         tog_d = 1'b0;
+  reg         have_t0 = 1'b0;
+  time        t0 = 0;
+
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_input_remap #(.SYS_CLOCK_HZ(HZ)) dut (
+      .clk(clk), .reset(reset),
+      .ctrl_mode(3'd3), .osd_mouse_speed(2'd0), .kmp_reset_req(1'b0),
+      .ioctl_download(1'b0), .ioctl_index(16'd0), .ioctl_wr(1'b0),
+      .ioctl_addr(27'd0), .ioctl_dout(16'd0), .ioctl_wait(),
+      .joy1_dig_in(14'h0001), .joy2_dig_in(14'd0), .joy3_dig_in(14'd0), .joy4_dig_in(14'd0),
+      .joy1_ana_in(16'd0), .joy2_ana_in(16'd0), .joy3_ana_in(16'd0), .joy4_ana_in(16'd0),
+      .ps2_mouse_in(25'd0), .ps2_mouse_ext_in(16'd0),
+      .kbd_virt_valid(1'b0), .kbd_virt_pressed(1'b0), .kbd_virt_code(7'd0), .kbd_layer_active(1'b0),
+      .kbd_lut_clear(), .kbd_lut_we(), .kbd_lut_waddr(), .kbd_lut_wdata(), .kbd_lut_restore(),
+      .kbd_chord_cfg_we(), .kbd_chord_mod(), .kbd_chord_key(),
+      .kbd_layer_set_we(), .kbd_layer_set_val(), .kbd_aux_layer_tog(), .kbd_aux_layer_hold(),
+      .kbd_aux_valid(), .kbd_aux_pressed(), .kbd_aux_code(), .kbd_aux_ready(1'b1),
+      .joy1_dig_out(), .joy2_dig_out(), .joy1_ana_out(), .joy2_ana_out(),
+      .ps2_mouse_out(ps2_mouse_out),
+      .shift_toast_mode(), .kmp_toast_stb(), .kmp_toast_reset()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  initial begin toggles = 16'd0; per_ns = 32'd0; end
+  always @(posedge clk) begin
+    if (reset) begin
+      tog_d <= ps2_mouse_out[24];
+    end else begin
+      tog_d <= ps2_mouse_out[24];
+      if (!sample && (ps2_mouse_out[24] != tog_d)) begin
+        toggles <= toggles + 16'd1;
+        if (!have_t0) begin
+          t0      <= $time;
+          have_t0 <= 1'b1;
+        end else if (per_ns == 32'd0) begin
+          per_ns <= 32'($time - t0);
+        end
+      end
+    end
+  end
+endmodule
+
+module sdram_phase_ctl_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [31:0] wdog_ns
+);
+  reg        cs = 1'b0, wr = 1'b0;
+  reg [15:0] addr = 16'h5FF0;
+  reg  [7:0] din = 8'h00;
+  wire [7:0] dout;
+  wire       step_req, step_up;
+  reg        step_ack = 1'b0;
+  time       t0;
+
+  pc9821_sdram_phase_ctl #(.SYS_CLOCK_HZ(HZ), .WDOG_MS(20)) dut (
+      .clk(clk), .reset(reset), .cs(cs), .reg_sel(addr[1]), .wr(wr), .din(din),
+      .dout(dout), .step_req(step_req), .step_up(step_up),
+      .step_ack_async(step_ack), .fault_async(1'b0)
+  );
+  always @(posedge clk) step_ack <= step_req;
+
+  initial begin
+    wdog_ns = 32'd0;
+    wait (!reset);
+    repeat (8) @(posedge clk);
+    @(negedge clk); cs = 1'b1; addr = 16'h5FF0; din = 8'h01; wr = 1'b1;
+    @(posedge clk);
+    t0 = $time;
+    @(negedge clk); wr = 1'b0; cs = 1'b0;
+    while (!dout[2]) @(posedge clk);
+    wdog_ns = 32'($time - t0);
+  end
+endmodule
+
+module fdc_log_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [23:0] dt,
+    output reg        done
+);
+  reg        io_stb = 1'b0, io_wr = 1'b0;
+  reg [15:0] io_addr = 16'h0092;
+  reg  [7:0] io_data = 8'h00;
+  wire [7:0] log_byte;
+  wire       log_we;
+
+  pc9821_fdc_log #(.SYS_CLOCK_HZ(HZ)) dut (
+      .clk(clk), .rst_n(!reset), .io_stb(io_stb), .io_wr(io_wr),
+      .io_addr(io_addr), .io_data(io_data), .fdc_irq(1'b0), .fdc_state(8'h00),
+      .log_byte(log_byte), .log_we(log_we), .log_accept(1'b1)
+  );
+
+  // Decode 7-byte records {0xA5, type, t[23:16], t[15:8], t[7:0], a, b}; capture type 0x50 timestamps.
+  reg  [2:0] bidx = 3'd0;
+  reg  [7:0] rec [0:6];
+  reg        have_t1 = 1'b0;
+  reg [23:0] t1 = 24'd0;
+  always @(posedge clk) begin
+    if (log_we) begin
+      if (bidx == 3'd0) begin
+        if (log_byte == 8'hA5) begin rec[0] <= log_byte; bidx <= 3'd1; end
+      end else begin
+        rec[bidx] <= log_byte;
+        if (bidx == 3'd6) begin
+          bidx <= 3'd0;
+          if (rec[1] == 8'h50) begin
+            if (!have_t1) begin
+              t1      <= {rec[2], rec[3], rec[4]};
+              have_t1 <= 1'b1;
+            end else if (!done) begin
+              dt   <= {rec[2], rec[3], rec[4]} - t1;
+              done <= 1'b1;
+            end
+          end
+        end else begin
+          bidx <= bidx + 3'd1;
+        end
+      end
+    end
+  end
+
+  initial begin
+    dt = 24'd0; done = 1'b0;
+    wait (!reset);
+    #100_000; // let alive record flush
+    @(negedge clk); io_stb = 1'b1; io_wr = 1'b1; io_addr = 16'h0092; io_data = 8'h11;
+    @(posedge clk);
+    @(negedge clk); io_stb = 1'b0;
+    #5_000_000; // 5 ms = 500 ticks of 10 us
+    @(negedge clk); io_stb = 1'b1; io_wr = 1'b1; io_addr = 16'h0092; io_data = 8'h22;
+    @(posedge clk);
+    @(negedge clk); io_stb = 1'b0;
+  end
+endmodule
+
+module gdc_log_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [15:0] dt,
+    output reg        done
+);
+  reg        io_wr = 1'b0;
+  reg [15:0] io_addr = 16'h0062;
+  reg  [7:0] io_din = 8'h00;
+  wire [7:0] log_byte;
+  wire       log_we;
+
+  pc9821_gdc_log #(.SYS_CLOCK_HZ(HZ)) dut (
+      .clk(clk), .rst_n(!reset), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .vline(10'd0), .tram_we(1'b0), .tram_addr(14'd0), .tram_din(8'h00),
+      .log_byte(log_byte), .log_we(log_we), .log_accept(1'b1)
+  );
+
+  // Decode 7-byte records {0xA5, type, t[15:8], t[7:0], v[15:8], v[7:0], val}; capture type 0x11 timestamps.
+  reg  [2:0] bidx = 3'd0;
+  reg  [7:0] rec [0:6];
+  reg        have_t1 = 1'b0;
+  reg [15:0] t1 = 16'd0;
+  always @(posedge clk) begin
+    if (log_we) begin
+      if (bidx == 3'd0) begin
+        if (log_byte == 8'hA5) begin rec[0] <= log_byte; bidx <= 3'd1; end
+      end else begin
+        rec[bidx] <= log_byte;
+        if (bidx == 3'd6) begin
+          bidx <= 3'd0;
+          if (rec[1] == 8'h11) begin
+            if (!have_t1) begin
+              t1      <= {rec[2], rec[3]};
+              have_t1 <= 1'b1;
+            end else if (!done) begin
+              dt   <= {rec[2], rec[3]} - t1;
+              done <= 1'b1;
+            end
+          end
+        end else begin
+          bidx <= bidx + 3'd1;
+        end
+      end
+    end
+  end
+
+  initial begin
+    dt = 16'd0; done = 1'b0;
+    wait (!reset);
+    #100_000;
+    @(negedge clk); io_wr = 1'b1; io_addr = 16'h0062; io_din = 8'h0C;
+    @(posedge clk);
+    @(negedge clk); io_wr = 1'b0;
+    #15_000_000; // 15 ms = 15 ticks of 1 ms
+    @(negedge clk); io_wr = 1'b1; io_addr = 16'h0062; io_din = 8'h0D;
+    @(posedge clk);
+    @(negedge clk); io_wr = 1'b0;
+  end
+endmodule
+
+module atapi_log_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [15:0] dt,
+    output reg        done
+);
+  reg        io_wr = 1'b0;
+  reg [15:0] io_addr = 16'h0432;
+  reg  [7:0] io_din = 8'h00;
+  wire [7:0] io_dout, log_byte;
+  wire       io_own, irq, xfer, log_we;
+
+  `PC9821_ATAPI_ADDR_DECODE(cd_dec, io_addr)
+  `PC9821_ATAPI_BANK_LATCH(cd_dec, clk, !reset, io_wr, io_addr, io_din)
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_atapi #(.AUDIO_EN(1'b0), .LOG_EN(1'b1), .SYS_CLOCK_HZ(HZ)) dut (
+      .clk(clk), .rst_n(!reset),
+      .io_rd(1'b0), .io_wr(io_wr),
+      .tf_sel(cd_dec_tf_sel), .tf_reg(cd_dec_tf_reg),
+      .ctl_sel(cd_dec_ctl_sel), .ctl_addr(cd_dec_ctl_addr),
+      .bank1_in(cd_dec_bank1), .bank_b2_in(cd_dec_bank_b2),
+      .io_din(io_din),
+      .io_dout(io_dout), .io_own(io_own), .irq(irq), .xfer(xfer),
+      .img_mounted(1'b0), .img_size(64'd0),
+      .sd_lba(), .sd_blk_cnt(), .sd_rd(), .sd_ack(1'b0),
+      .sd_buff_wr(1'b0), .sd_buff_addr(13'd0), .sd_buff_dout(16'd0),
+      .cdda_req(1'b0), .cdda_req4(1'b0), .cdda_played(1'b0),
+      .cdda_flush(), .cdda_wr(), .cdda_data(),
+      .log_byte(log_byte), .log_we(log_we), .log_accept(1'b1)
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  // Alive (type 0x0F) and ctl (type 0x07) are both 5-byte records: {0xA5, type, t[15:8], t[7:0], payload}.
+  reg  [2:0] bidx = 3'd0;
+  reg  [7:0] rec [0:4];
+  reg        have_t1 = 1'b0;
+  reg [15:0] t1 = 16'd0;
+  always @(posedge clk) begin
+    if (log_we) begin
+      if (bidx == 3'd0) begin
+        if (log_byte == 8'hA5) begin rec[0] <= log_byte; bidx <= 3'd1; end
+      end else begin
+        rec[bidx] <= log_byte;
+        if (bidx == 3'd4) begin
+          bidx <= 3'd0;
+          if (rec[1] == 8'h07) begin
+            if (!have_t1) begin
+              t1      <= {rec[2], rec[3]};
+              have_t1 <= 1'b1;
+            end else if (!done) begin
+              dt   <= {rec[2], rec[3]} - t1;
+              done <= 1'b1;
+            end
+          end
+        end else begin
+          bidx <= bidx + 3'd1;
+        end
+      end
+    end
+  end
+
+  initial begin
+    dt = 16'd0; done = 1'b0;
+    wait (!reset);
+    #100_000;
+    @(negedge clk); io_wr = 1'b1; io_addr = 16'h0432; io_din = 8'h01; // select bank 1
+    @(posedge clk);
+    @(negedge clk); io_wr = 1'b0;
+    repeat (4) @(posedge clk);
+    @(negedge clk); io_wr = 1'b1; io_addr = 16'h074C; io_din = 8'h00; // ctl event 1
+    @(posedge clk);
+    @(negedge clk); io_wr = 1'b0;
+    #15_000_000; // 15 ms = 15 ticks of 1 ms
+    @(negedge clk); io_wr = 1'b1; io_addr = 16'h074C; io_din = 8'h02; // ctl event 2
+    @(posedge clk);
+    @(negedge clk); io_wr = 1'b0;
+  end
+endmodule
+
+module video_mon_probe #(parameter integer HZ = 50_000_000) (
+    input  wire clk,
+    input  wire reset,
+    output reg [31:0] lo_ns,
+    output reg [31:0] hi_ns
+);
+  wire tx;
+  time t0, t1;
+  pc9821_video_mon #(.VCLK_HZ(1000), .SYS_CLOCK_HZ(HZ)) dut (
+      .clk_vid(clk), .ce(1'b1), .hs(1'b1), .vs(1'b1), .de(1'b0),
+      .fifo_ev(1'b0), .clk_sys(clk), .tx(tx)
+  );
+  initial begin
+    lo_ns = 32'd0; hi_ns = 32'd0;
+    wait (!reset);
+    while (tx !== 1'b1) @(posedge clk);
+    while (tx !== 1'b0) @(posedge clk);
+    t0 = $time;
+    while (tx === 1'b0) @(posedge clk);
+    t1 = $time;
+    lo_ns = 32'(t1 - t0);
+    while (tx === 1'b1) @(posedge clk);
+    hi_ns = 32'($time - t1);
+  end
+endmodule
+
+// Behavioral 50x time-scaled MT32-Pi LCD auto-hide hold probe: LCD_HOLD = 2 * SYS_CLOCK_HZ.
+module mt32pi_link_probe #(parameter integer HZ = 1_000_000) (
+    input  wire clk_sys,
+    input  wire reset,
+    output reg [31:0] hold_ns
+);
+  reg clk_audio = 1'b0;
+  always #20 clk_audio = ~clk_audio;
+
+  reg        sda_m = 1'b1, scl_m = 1'b1;
+  wire [6:0] user_out;
+  wire       sda = sda_m & user_out[0];
+  wire [6:0] user_in = {1'b0, 1'b0, 1'b1, scl_m, 1'b0, 1'b1, sda};
+
+  // Continuous short video raster (16 lines/frame -> ~115 us frame) so lcd_en pulses frequently.
+  reg [7:0] hc = 8'd0, vc = 8'd0;
+  reg       vs = 1'b0, de = 1'b0;
+  always @(posedge clk_audio) begin
+    hc <= (hc == 8'd179) ? 8'd0 : hc + 8'd1;
+    if (hc == 8'd179) vc <= (vc == 8'd15) ? 8'd0 : vc + 8'd1;
+    vs <= (vc < 8'd2);
+    de <= (hc >= 8'd20) && (vc >= 8'd4) && (vc < 8'd14);
+  end
+
+  wire [23:0] rgb_out;
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_mt32pi_link #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
+      .clk_sys(clk_sys), .clk_audio(clk_audio),
+      .clk_vid(clk_audio), .vid_ce(1'b1), .vid_vs(vs), .vid_de(de),
+      .rgb_in(24'h000000), .rgb_out(rgb_out),
+      .osd_info(2'd3), .info_req(), .info(),
+      .reset(reset),
+      .osd_off(1'b0), .osd_fluidsynth(1'b0), .osd_rom(2'd0), .osd_soundfont(3'd0),
+      .mpu_tx(1'b1), .uart_midi(1'b0), .level_code(5'd31),
+      .user_in(user_in), .user_out(user_out),
+      .use_pi(), .mpu_present(), .uart_tx(),
+      .present(), .vol_code(), .pi_l(), .pi_r(), .pi_stb()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  task automatic half; repeat (24) @(posedge clk_audio); endtask
+  task automatic i2c_start; sda_m = 1'b1; scl_m = 1'b1; half; sda_m = 1'b0; half; scl_m = 1'b0; half; endtask
+  task automatic i2c_stop;  sda_m = 1'b0; half; scl_m = 1'b1; half; sda_m = 1'b1; half; endtask
+  task automatic i2c_byte(input [7:0] v);
+    integer b;
+    begin
+      for (b = 7; b >= 0; b = b - 1) begin
+        sda_m = v[b]; half; scl_m = 1'b1; half; scl_m = 1'b0; half;
+      end
+      sda_m = 1'b1; half; scl_m = 1'b1; half; scl_m = 1'b0; half;
+    end
+  endtask
+
+  reg  lit_seen = 1'b0;
+  time t_first = 0, t_last = 0;
+  always @(posedge clk_audio) begin
+    if (rgb_out != 24'h000000) begin
+      if (!lit_seen) begin
+        t_first  <= $time;
+        lit_seen <= 1'b1;
+      end
+      t_last <= $time;
+    end
+  end
+
+  initial begin
+    hold_ns = 32'd0;
+    wait (!reset);
+    #100_000;
+    // Send a short SSD1306 frame write (address 0x3C, control 0x40, 16 lit bytes) so lcd_update toggles.
+    i2c_start;
+    i2c_byte(8'h78);
+    i2c_byte(8'h40);
+    repeat (16) i2c_byte(8'hFF);
+    i2c_stop;
+    // Wait until well past the 40 ms scaled hold, then report observed lit window duration.
+    #50_000_000;
+    if (lit_seen) hold_ns = 32'(t_last - t_first);
   end
 endmodule

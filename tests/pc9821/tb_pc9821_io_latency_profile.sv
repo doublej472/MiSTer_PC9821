@@ -378,7 +378,7 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = xe10;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1), .SYS_CLOCK_HZ(HZ)) dut (
+  pc9821_iobus_harness #(.SDIP_WRITES_ENABLED(1), .SYS_CLOCK_HZ(HZ)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   task automatic measure(input [15:0] portnum, input [3:0] be, input wr, output [15:0] cycles);
@@ -400,7 +400,7 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       cpu_be    = 4'd0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
       repeat (200) @(negedge clk);
     end
   endtask

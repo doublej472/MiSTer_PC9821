@@ -29,7 +29,7 @@ module tb_pc9821_mt32pi_link;
   wire [6:0] user_in = {bclk, ws, 1'b1, scl_m, sdat, 1'b1, sda};
 
   // ==== DUT ====
-  wire        use_pi, present, mpu_present, uart_tx;
+  wire        use_pi, present, mpu_present, uart_tx, pi_stb;
   wire  [4:0] vol_code;
   wire [15:0] pi_l, pi_r;
   pc9821_mt32pi_link #(.SYS_CLOCK_HZ(90_000_000)) dut (
@@ -40,7 +40,32 @@ module tb_pc9821_mt32pi_link;
     .mpu_tx(mpu_tx), .uart_midi(uart_midi), .level_code(level),
     .user_in(user_in), .user_out(user_out),
     .use_pi(use_pi), .mpu_present(mpu_present), .uart_tx(uart_tx),
-    .present(present), .vol_code(vol_code), .pi_l(pi_l), .pi_r(pi_r));
+    .present(present), .vol_code(vol_code), .pi_l(pi_l), .pi_r(pi_r), .pi_stb(pi_stb));
+
+  // Standalone black-box pc9821_mt32pi_ctrl + synchronizer reset-stretch loop to verify
+  // back-to-back short resets arriving while reset_ack is still high from the prior reset.
+  reg  ctrl_rst_in = 1'b0;
+  wire ctrl_rst_hold, ctrl_rst_audio, ctrl_rst_ack;
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_mt32pi_ctrl #(.SYS_CLOCK_HZ(90_000_000)) u_ctrl_rst (
+    .clk_sys(clk_sys), .reset(ctrl_rst_in),
+    .available_sys(1'b0), .osd_off(1'b0), .osd_info(2'd0),
+    .osd_fluidsynth(1'b0), .osd_rom(2'd0), .osd_soundfont(3'd0),
+    .mpu_tx(1'b1), .uart_midi(1'b0), .level_code(5'd0), .ev_sys(6'd0),
+    .reset_ack(ctrl_rst_ack), .reset_hold(ctrl_rst_hold),
+    .req_sys(), .use_pi(), .mpu_present(), .uart_tx(), .midi_tx_pi(),
+    .vol_code(), .lcd_on(), .info_req(), .info()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+  synchronizer u_ctrl_rst_sync (.clk(clk_audio), .in(ctrl_rst_hold), .out(ctrl_rst_audio));
+  synchronizer u_ctrl_ack_sync (.clk(clk_sys),   .in(ctrl_rst_audio), .out(ctrl_rst_ack));
+
+  reg     ctrl_rst_audio_q = 1'b0;
+  integer ctrl_rst_rises   = 0;
+  always @(posedge clk_audio) begin
+    ctrl_rst_audio_q <= ctrl_rst_audio;
+    if (!ctrl_rst_audio_q && ctrl_rst_audio) ctrl_rst_rises <= ctrl_rst_rises + 1;
+  end
 
   wire [19:0] mix_l, mix_r;
   wire        mix_v;
@@ -104,11 +129,45 @@ module tb_pc9821_mt32pi_link;
       i2s_half; bclk = 1; i2s_half;
     end
   endtask
+  // Track pi_stb pulses and the exact samples committed on the strobe cycle.
+  reg        stb_mon_en = 1'b0;
+  reg        stb_prev   = 1'b0;
+  reg        stb_wide   = 1'b0;
+  integer    stb_cnt    = 0;
+  reg [15:0] stb_cap_l  = 16'd0;
+  reg [15:0] stb_cap_r  = 16'd0;
+  always @(posedge clk_audio) begin
+    if (stb_mon_en) begin
+      if (pi_stb) begin
+        if (stb_prev) stb_wide <= 1'b1;
+        stb_cnt   = stb_cnt + 1;
+        stb_cap_l = pi_l;
+        stb_cap_r = pi_r;
+      end
+      stb_prev <= pi_stb;
+    end else begin
+      stb_prev <= 1'b0;
+    end
+  end
+
   task automatic i2s_frames(input [15:0] l, input [15:0] r, input integer n);
     repeat (n) begin
       i2s_word(l, 1'b0, 1'b1);
       i2s_word(r, 1'b1, 1'b0);
     end
+  endtask
+
+  task automatic i2s_frame_checked(input [15:0] l, input [15:0] r, input string tag);
+    stb_cnt    = 0;
+    stb_wide   = 1'b0;
+    stb_mon_en = 1'b1;
+    i2s_word(l, 1'b0, 1'b1);
+    i2s_word(r, 1'b1, 1'b0);
+    stb_mon_en = 1'b0;
+    check(stb_cnt == 1, $sformatf("%s: got %0d pi_stb pulses, want 1", tag, stb_cnt));
+    check(!stb_wide, $sformatf("%s: pi_stb was wider than 1 clk_audio cycle", tag));
+    check(stb_cap_l === l && stb_cap_r === r,
+          $sformatf("%s: pi_stb sampled %04x/%04x, want %04x/%04x", tag, stb_cap_l, stb_cap_r, l, r));
   endtask
 
   // the mix output after the level settles: two full volume-stage rounds after a few valids
@@ -184,6 +243,47 @@ module tb_pc9821_mt32pi_link;
     pi_poll(m, r, f, acked);
     check(m === 8'hA2, $sformatf("second poll after the short reset: mode request %02x, want A2", m));
 
+    // Back-to-back short reset while reset_ack is still high from the prior reset:
+    // 1) Standalone black-box ctrl+sync loop: issue short reset #1, wait for ctrl_rst_audio to
+    //    rise then fall (while ctrl_rst_ack is still 1 from its 2-FF sync pipeline), and issue
+    //    a 1-cycle short reset #2 strictly before the next clk_audio edge. Must produce a 2nd
+    //    distinct ctrl_rst_audio pulse and then release cleanly (no missed reset, no deadlock).
+    begin : b2b_rst_chk
+      integer r0, w;
+      r0 = ctrl_rst_rises;
+      @(negedge clk_sys); ctrl_rst_in = 1'b1;
+      repeat (3) @(posedge clk_sys);
+      @(negedge clk_sys); ctrl_rst_in = 1'b0;
+      w = 0;
+      while (!ctrl_rst_audio && w < 40) begin @(posedge clk_audio); w = w + 1; end
+      check(ctrl_rst_audio, "back-to-back reset setup: ctrl_rst_audio never rose for reset #1");
+      @(negedge ctrl_rst_audio);
+      // Right when ctrl_rst_audio falls, ctrl_rst_ack is still high in clk_sys for ~2 clk_sys.
+      @(negedge clk_sys);
+      check(ctrl_rst_ack, "back-to-back reset setup: expected stale ctrl_rst_ack high after ctrl_rst_audio fell");
+      ctrl_rst_in = 1'b1;
+      @(posedge clk_sys);
+      @(negedge clk_sys);
+      ctrl_rst_in = 1'b0;
+      repeat (30) @(posedge clk_audio);
+      check(ctrl_rst_rises == r0 + 2,
+            $sformatf("back-to-back short reset while reset_ack high: got %0d audio resets, want 2",
+                      ctrl_rst_rises - r0));
+      check(!ctrl_rst_audio && !ctrl_rst_hold && !ctrl_rst_ack,
+            "back-to-back short reset deadlocked (reset_hold/audio/ack did not return to 0)");
+    end
+
+    // 2) Back-to-back short resets on the full pc9821_mt32pi_link: must deliver 0xA0 then 0xA2.
+    do @(posedge clk_sys); while ($realtime - audio_edge_t > CYCLE_SYS_NS / 2.0);
+    reset <= 1'b1; sys_clocks(3); reset <= 1'b0;
+    sys_clocks(9);
+    reset <= 1'b1; sys_clocks(3); reset <= 1'b0;
+    sys_clocks(200);
+    pi_poll(m, r, f, acked);
+    check(m === 8'hA0, $sformatf("first poll after back-to-back resets: mode %02x, want A0", m));
+    pi_poll(m, r, f, acked);
+    check(m === 8'hA2, $sformatf("second poll after back-to-back resets: mode %02x, want A2", m));
+
     uart_midi = 1'b1;
     toggles = 0;
     repeat (16) begin
@@ -195,9 +295,14 @@ module tb_pc9821_mt32pi_link;
     mpu_tx = 1'b1;
     uart_midi = 1'b0;
 
-    // ---- the Pi's I2S: the samples and the mix at 0 dB, -6 dB and Off
+    // ---- the Pi's I2S: warm up the cable-rate detector after the idle I2C gap, then verify
+    //      pi_stb (1 single-cycle pulse per frame on commit) and the mix at 0 dB, -6 dB and Off
     level = 5'd31;
-    i2s_frames(16'h1234, 16'hBEEF, 4);
+    i2s_frames(16'h0000, 16'h0000, 1);
+    i2s_frame_checked(16'h5A3C, 16'hC3A5, "I2S frame 0");
+    i2s_frame_checked(16'h1234, 16'hBEEF, "I2S frame 1");
+    i2s_frame_checked(16'h1234, 16'hBEEF, "I2S frame 2");
+    i2s_frame_checked(16'h1234, 16'hBEEF, "I2S frame 3");
     check(pi_l === 16'h1234 && pi_r === 16'hBEEF,
           $sformatf("I2S words %04x/%04x arrive as %04x/%04x", 16'h1234, 16'hBEEF, pi_l, pi_r));
     mix_settle;

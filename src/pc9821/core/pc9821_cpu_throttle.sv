@@ -1,12 +1,36 @@
-`timescale 1ns/1ps
+// Fractional-N CPU clock-enable generator.
+//
+// Port contract:
+// - Clock / reset: single ungated `clk` domain; synchronous active-low `reset_n`.
+//   Reset clears `sel_r` to 4'd0 and `acc` to 0 and drives `cpu_ce` high.
+// - Handshake: `speed_sel` is level-sampled; `cpu_ce` is a registered 1-cycle-ahead
+//   clock enable (`1` = next rising edge enabled, `0` = suppressed).
+// - Latency / mode asymmetry: 2-cycle latency from a `speed_sel` change to `cpu_ce`
+//   (`speed_sel` -> `sel_r` -> `cpu_ce`). During `!reset_n` or in full-speed mode
+//   (`rate_khz(sel_r) == 0` or `>= SYS_CLOCK_HZ / 1000`), `acc` holds 0 and `cpu_ce`
+//   stays constant `1`. After `reset_n` deasserts, `sel_r == 4'd0` gives one full-speed
+//   cycle before throttling engages.
+// - Packing / valid ranges: `SYS_CLOCK_HZ` >= 1000 (elaboration-guarded; default 0
+//   requires explicit override); `speed_sel[3:0]`: 0 = full speed, 1..13 = 33000..500 kHz,
+//   14..15 = reserved (full speed).
+
+`timescale 1ns / 1ps
+`default_nettype none
+
 module pc9821_cpu_throttle #(
     parameter int SYS_CLOCK_HZ = 0
 )(
-    input  logic       clk,         // ungated platform clock
+    input  logic       clk,        // ungated clock
     input  logic       reset_n,
-    input  logic [3:0] speed_sel,   // 0 = full speed (cpu_ce constant 1); 14, 15 reserved = full
-    output logic       cpu_ce       // registered: the CPU gets the edge ending this cycle
+    input  logic [3:0] speed_sel,  // 0 = full speed (cpu_ce constant 1); 14, 15 reserved = full
+    output logic       cpu_ce      // registered: the CPU gets the edge ending this cycle
 );
+
+  generate
+    if (SYS_CLOCK_HZ < 1000) begin : g_bad_sysclk
+      pc9821_cpu_throttle_requires_sys_clock_hz_ge_1000 bad_sysclk ();
+    end
+  endgenerate
 
   function automatic int rate_khz(input logic [3:0] sel);
     case (sel)
@@ -27,7 +51,7 @@ module pc9821_cpu_throttle #(
     endcase
   endfunction
 
-  localparam int CLOCK_RATE_KHZ = SYS_CLOCK_HZ / 1000;
+  localparam int CLOCK_RATE_KHZ = (SYS_CLOCK_HZ >= 1000) ? (SYS_CLOCK_HZ / 1000) : 1;
   localparam int AW = $clog2(CLOCK_RATE_KHZ + 1) + 1;
 
   logic [3:0]    sel_r;
@@ -39,14 +63,22 @@ module pc9821_cpu_throttle #(
   wire          fire    = sum >= AW'(CLOCK_RATE_KHZ);
 
   always_ff @(posedge clk) begin
-    sel_r <= speed_sel;
-    if (!reset_n || full) begin
+    if (!reset_n) begin
+      sel_r  <= 4'd0;
       acc    <= '0;
       cpu_ce <= 1'b1;
     end else begin
-      cpu_ce <= fire;
-      acc    <= fire ? sum - AW'(CLOCK_RATE_KHZ) : sum;
+      sel_r <= speed_sel;
+      if (full) begin
+        acc    <= '0;
+        cpu_ce <= 1'b1;
+      end else begin
+        cpu_ce <= fire;
+        acc    <= fire ? sum - AW'(CLOCK_RATE_KHZ) : sum;
+      end
     end
   end
 
 endmodule
+
+`default_nettype wire

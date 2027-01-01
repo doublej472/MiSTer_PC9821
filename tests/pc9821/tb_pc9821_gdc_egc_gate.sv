@@ -77,6 +77,7 @@ module tb_pc9821_gdc_egc_gate;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        cons_egc_txn, cons_eg_owned, cons_gr_owned, cons_walk_cycle;
 
   pc9821_gvram_dut cons (
       .clk(clk), .reset(reset),
@@ -102,7 +103,9 @@ module tb_pc9821_gdc_egc_gate;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_egc_txn(cons_egc_txn), .dbg_eg_owned(cons_eg_owned),
+      .dbg_gr_owned(cons_gr_owned), .dbg_walk_cycle(cons_walk_cycle));
 
   // ==== CHECKS ====
   // ==== the transparency claim, EVERY cycle: the registered gate is the combinational gate ====
@@ -121,16 +124,15 @@ module tb_pc9821_gdc_egc_gate;
       cpu_line_read = 1'b0; cpu_write = 1'b1; cpu_valid = 1'b1;
       #1;
       if (check_flag) begin
-        if (cons.u_arb.own_egc !== expect_egc) begin
-          $display("FAIL %0s: own_egc=%0b gate=%0b want egc=%0b", what, cons.u_arb.own_egc, gate, expect_egc);
+        if (cons_egc_txn !== expect_egc) begin
+          $display("FAIL %0s: dbg_egc_txn=%0b gate=%0b want egc=%0b", what, cons_egc_txn, gate, expect_egc);
           errors = errors + 1;
         end
       end
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0;
-      while ((cons.u_arb.gstate != 3'd0) || cons.u_arb.m_mode || (cons.u_arb.cs != 4'd0) ||
-             (cons.u_grcg.gstate != 4'd0) || (cons.u_egc.state != 4'd0)) @(posedge clk);
-      repeat (2) @(posedge clk);
+      while (cons_eg_owned || cons_gr_owned || cons_walk_cycle) @(posedge clk);
+      repeat (6) @(posedge clk);
     end
   endtask
 
@@ -160,7 +162,7 @@ module tb_pc9821_gdc_egc_gate;
   initial begin
     repeat (6) @(posedge clk);
     @(negedge clk); reset = 1'b0;
-    repeat (4) @(posedge clk);
+    repeat (40) @(posedge clk);
 
     wr_num3(1'b1);
     wr_7c_bit7(1'b1);

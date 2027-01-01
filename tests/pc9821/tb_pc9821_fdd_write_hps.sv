@@ -71,7 +71,7 @@ module tb_pc9821_fdd_write_hps;
 
   pc9821_dmac u_dma (
     .clk(clk), .reset(reset),
-    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dout_comb(),
+    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dma_1m_mask(1'b0), .dout_comb(),
     .dev_drq({1'b0, fdc_drq, 2'b00}), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(fdc_dma_out),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -102,7 +102,7 @@ module tb_pc9821_fdd_write_hps;
   pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
-      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq), .res_done(),
+      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
       .media_chg({2'b00, fdd_chg}), .frame_tick(frame_tick),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
@@ -319,18 +319,20 @@ module tb_pc9821_fdd_write_hps;
     begin
       n = 0;
       while (!irq && n < maxc) begin @(negedge clk); n = n + 1; end
-      if (!irq) $fatal(1, "TB_PC9821_FDD_WRITE_HPS: %0s: no interrupt - the command hung (DMA reads %0d, ARM reads %0d, ARM writes %0d, fdc x_st %0d, media st %0d, dma state %0d)",
-                       what, dma_reads, arm_reads, arm_writes, fdc.x_st, media.st, u_dma.state);
+      if (!irq) $fatal(1, "TB_PC9821_FDD_WRITE_HPS: %0s: no interrupt - the command hung (DMA reads %0d, ARM reads %0d, ARM writes %0d, fdd_ready %0b, fdd_rdy %0b, fdd_err %0b, blk_rd %0b, blk_wr %0b, blk_busy %0b, fdc_drq %0b)",
+                       what, dma_reads, arm_reads, arm_writes, fdd_ready, fdd_rdy, fdd_err, blk_rd, blk_wr, blk_busy, fdc_drq);
     end
   endtask
+  reg [7:0] tb_treg [0:3];
   task automatic seek_to(input [1:0] u, input [7:0] c);
   // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88), and a data command does not move the head (docs/probes/XE10FD-XE10-F2A.TXT RCCSEL_A), so a data command for another cylinder follows a SEEK, as the BIOS does.
     begin
-      if (fdd_present[u[0]] && (u[1] == 1'b0) && (fdc.treg[u] != c)) begin
+      if (fdd_present[u[0]] && (u[1] == 1'b0) && (tb_treg[u] != c)) begin
         wr8(3'd1, 8'h0F); wr8(3'd1, {6'd0, u}); wr8(3'd1, c);
         wait_irq(2000000, "seek before a data command");
         wr8(3'd1, 8'h08);
         get_result;
+        tb_treg[u] = rs[1];
       end
     end
   endtask
@@ -356,6 +358,7 @@ module tb_pc9821_fdd_write_hps;
     for (i = 0; i < 65536; i = i + 1) gmem[i] = 8'h00;
     for (j = 0; j < 1024; j = j + 1) gmem[16'h4000 + j] = pbuf(j);
 
+    for (i = 0; i < 4; i = i + 1) tb_treg[i] = 8'h00;
     reset = 1; repeat (8) @(negedge clk); reset = 0; repeat (8) @(negedge clk);
     arm_run = 1;
 

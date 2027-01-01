@@ -133,10 +133,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486.sv
 
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
 
-# The ebuf M10K DPRAMs plus Quartus resource-aware RAM inference (default ON) demote
-# the small single-port RAMs (gvram line_buf 8,192b, debug_uart_fifo 4,096b) to registers when
-# the M10K budget looks tight - force the block RAM inference.
-set_global_assignment -name SYNTH_RESOURCE_AWARE_INFERENCE_FOR_BLOCK_RAM OFF
+# Keep Quartus resource-aware RAM inference at its default (ON) so tiny shift-taps and 4-entry
+# FIFOs map to MLABs/registers instead of saturating all 553 M10Ks; large core arrays carry
+# explicit (* ramstyle = "M10K" *) pragmas (line_buf, lbuf, buf_mem, debug_uart_fifo, caches).
 
 # build_profile.py (sdram_out_ddio): the SDRAM DQ output enable is a fabric register - keep this the LAST FAST_OUTPUT_ENABLE_REGISTER line
 set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER OFF -to SDRAM_DQ[*]

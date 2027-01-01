@@ -1,14 +1,18 @@
-// Shared pc9821 I/O fabric decode constants (hit[] indices, iobus access-FSM states).
+// Shared pc9821 I/O fabric decode constants (hit[] indices).
+//
+// Package contract:
+// 1. Clock/reset: none (compile-time constants only).
+// 2. Handshake: none (symbolic constants shared by I/O decode and bus logic).
+// 3. Ownership / compatibility:
+//    - `HX_*` indices are append-only: never renumber existing indices or leave gaps. Append new entries at
+//      `HX_COUNT` and update `HX_COUNT` to match.
+// 4. Packing / valid ranges: `HX_*` spans dense 0-based indices `0 .. HX_COUNT-1` (`HX_COUNT = 116`) for
+//    bit-vector sizing (`hit[HX_COUNT-1:0]`).
+
+`timescale 1ns / 1ps
+`default_nettype none
 
 package pc9821_ports_pkg;
-  localparam [2:0] S_IDLE    = 3'd0;
-  localparam [2:0] S_BYTE    = 3'd1;
-  localparam [2:0] S_FLUSH   = 3'd2;
-  localparam [2:0] S_REPLY   = 3'd3;
-  localparam [2:0] S_HOLD    = 3'd4;
-  localparam [2:0] S_DEVWAIT = 3'd5;
-  localparam [2:0] S_IOWAIT  = 3'd6;
-
   localparam int HX_0001 = 0, HX_0003 = 1, HX_0005 = 2;
   localparam int HX_0007 = 3, HX_0009 = 4, HX_000B = 5, HX_000D = 6, HX_000F = 7, HX_0011 = 8, HX_0019 = 9, HX_001B = 10;
   localparam int HX_0021 = 11, HX_0023 = 12, HX_0025 = 13, HX_0027 = 14, HX_0029 = 15, HX_0031 = 16, HX_0032 = 17, HX_0033 = 18;
@@ -25,4 +29,7 @@ package pc9821_ports_pkg;
   localparam int HX_18F3 = 99, HX_1E8E = 100, HX_7FD9 = 101, HX_7FDB = 102, HX_7FDD = 103, HX_7FDF = 104, HX_9892 = 105, HX_9894 = 106;
   localparam int HX_98D7 = 107, HX_A460 = 108, HX_BFDB = 109;
   localparam int HX_0411 = 110, HX_0413 = 111, HX_045F = 112, HX_0B00 = 113, HX_0B01 = 114, HX_0B02 = 115;
+  localparam int HX_COUNT = HX_0B02 + 1;
 endpackage
+
+`default_nettype wire

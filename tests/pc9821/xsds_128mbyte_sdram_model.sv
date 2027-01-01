@@ -62,7 +62,7 @@
 // LOCAL FIXES 4-8 (PC-9821 core). They add CHECKS the upstream model lacks, against the
 // AS4C32M16SB datasheet (Alliance, Rev 1.4, Table 16; the PDF is not vendored):
 //   4. GRADE: the wrapper selects the Table 16 column, -6 (the upstream default, the parts the
-//      XSDS board carries) or -7 (the slowest part of the supported set, docs/dev/sdram.md), for
+//      XSDS board carries) or -7 (the slowest part of the supported set), for
 //      both chips: tRC/tRFC 60/63, tRCD/tRP 18/21, tRRD/tMRD 12/14, tWR 12/14, tRAS 42, tCK at
 //      CL3 6/7, tCH/tCL 2/2.5 ns.
 //   5. tMRD from a MODE REGISTER SET to ANY following command (upstream checked MRS-to-MRS).

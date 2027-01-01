@@ -70,8 +70,8 @@ module tb_pc9821_pic_equiv;
     end
     if (x[20:16] < 5'd6) ir_in <= ir_in ^ (8'h01 << y[18:16]);
     if (x[24:21] == 4'd0) ir_in <= y[31:24];
-    if (x[28:25] < 4'd2) begin inta <= 1'b1; intacks = intacks + 1; end
-    if (x[31:29] == 3'd0) rd <= 1'b1;
+    if (x[28:25] < 4'd2 && !(x[3:0] < 4'd3)) begin inta <= 1'b1; intacks = intacks + 1; end
+    if (x[31:29] == 3'd0 && !(x[3:0] < 4'd3) && !(x[28:25] < 4'd2)) rd <= 1'b1;
   end
 
   // ==== CHECKS ====

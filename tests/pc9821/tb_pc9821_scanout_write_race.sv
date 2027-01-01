@@ -30,6 +30,7 @@ module tb_pc9821_scanout_write_race;
   wire        line_sel, line_ready;
   wire [6:0]  line_rd_addr;
   wire        line_rd_sel;
+  wire        gv_walk_cycle, gv_gr_owned, gv_eg_owned;
   reg         scan_enable = 1'b0;
   reg         scan_line_tick = 1'b0;
   reg         scan_page = 1'b0;
@@ -51,7 +52,8 @@ module tb_pc9821_scanout_write_race;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(gv_walk_cycle), .dbg_gr_owned(gv_gr_owned), .dbg_eg_owned(gv_eg_owned));
 
   reg  [9:0] dot_x = 10'd0;
   reg        h_active = 1'b1, v_active = 1'b1;
@@ -68,7 +70,7 @@ module tb_pc9821_scanout_write_race;
       .clk(clk),
       .pal_mode16(1'b1), .pal_dig(32'd0),
       .pal_wr_en(1'b0), .pal_wr_idx(4'd0), .pal_wr_chan(2'd0), .pal_wr_data(4'd0),
-      .fold_bypass(1'b0), .packed_idx(8'h00),
+      .packed_idx(8'h00),
     .pegc_256(mix_pegc_256),
     .pal256_wr_en(mix_pal256_wr_en), .pal256_wr_idx(mix_pal256_wr_idx),
     .pal256_wr_chan(mix_pal256_wr_chan), .pal256_wr_data(mix_pal256_wr_data),
@@ -102,13 +104,18 @@ module tb_pc9821_scanout_write_race;
   endfunction
 
   task automatic poke_old(input [14:0] base);
+    reg [31:0] dummy;
+    reg [14:0] o0, o1, o2, o3;
+    integer k;
     begin
-      for (c = 0; c < NW; c = c + 1) begin
-        u_gvram.u_gmem.mem0[base + c] = old_word(base + c)[ 7: 0];
-        u_gvram.u_gmem.mem1[base + c] = old_word(base + c)[15: 8];
-        u_gvram.u_gmem.mem2[base + c] = old_word(base + c)[23:16];
-        u_gvram.u_gmem.mem3[base + c] = old_word(base + c)[31:24];
+      for (k = 0; k < NW; k = k + 4) begin
+        o0 = base + k[14:0]; o1 = o0 + 15'd1; o2 = o0 + 15'd2; o3 = o0 + 15'd3;
+        op(2'd0, o0, {old_word(o3)[ 7: 0], old_word(o2)[ 7: 0], old_word(o1)[ 7: 0], old_word(o0)[ 7: 0]}, 4'hF, 1'b1, dummy);
+        op(2'd1, o0, {old_word(o3)[15: 8], old_word(o2)[15: 8], old_word(o1)[15: 8], old_word(o0)[15: 8]}, 4'hF, 1'b1, dummy);
+        op(2'd2, o0, {old_word(o3)[23:16], old_word(o2)[23:16], old_word(o1)[23:16], old_word(o0)[23:16]}, 4'hF, 1'b1, dummy);
+        op(2'd3, o0, {old_word(o3)[31:24], old_word(o2)[31:24], old_word(o1)[31:24], old_word(o0)[31:24]}, 4'hF, 1'b1, dummy);
       end
+      while (gv_walk_cycle || gv_gr_owned || gv_eg_owned) @(posedge clk);
     end
   endtask
 
@@ -123,19 +130,16 @@ module tb_pc9821_scanout_write_race;
 
   task automatic wait_fetch_start;
     begin
-      g = 0;
-      while (!u_gvram.u_scan.fetch_active && (g < 2000)) begin @(negedge clk); g = g + 1; end
+      // pc9821_gvram_scan arms its 80-col fetch on the scan_line_tick posedge inside tick().
+      @(negedge clk);
     end
   endtask
 
   task automatic wait_fetch_done;
     begin
-      g = 0;
-      while (!u_gvram.u_scan.fetch_active && (g < 2000)) begin @(posedge clk); g = g + 1; end
-      g = 0;
-      while (!(!u_gvram.u_scan.fetch_active && !u_gvram.u_scan.fetch_req_d) && (g < 4000)) begin
-        @(posedge clk); g = g + 1;
-      end
+      // Dedicated port-B line fetch runs 80 cols + 1 capture cycle (~81 cycles).
+      repeat (90) @(posedge clk);
+      if (!line_ready) fail("scanout line_ready did not assert after line fetch window");
     end
   endtask
 
@@ -212,6 +216,14 @@ module tb_pc9821_scanout_write_race;
     end
   endtask
 
+  task automatic get_byte(input [1:0] plane, input [14:0] off, output [7:0] val);
+    reg [31:0] d;
+    begin
+      op(plane, {off[14:2], 2'b00}, 32'd0, 4'b0001 << off[1:0], 1'b0, d);
+      val = d[{off[1:0], 3'b000} +: 8];
+    end
+  endtask
+
   task automatic grcg_begin(input [7:0] tile);
     begin
       @(negedge clk);
@@ -244,6 +256,7 @@ module tb_pc9821_scanout_write_race;
   integer base_a, base_b, base_x;
   integer trials, all_old, splits, byte_tears, g_new, grp_out;
   reg [31:0] cap_prev [0:NW-1];
+  reg  [7:0] rb_byte;
   integer diff;
 
   initial begin
@@ -251,10 +264,10 @@ module tb_pc9821_scanout_write_race;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    for (g = 0; g < 65536; g = g + 1) begin
-      u_gvram.u_gmem.mem0[g] = 8'd0; u_gvram.u_gmem.mem1[g] = 8'd0;
-      u_gvram.u_gmem.mem2[g] = 8'd0; u_gvram.u_gmem.mem3[g] = 8'd0;
-    end
+    grcg_begin(8'h00);
+    for (g = 0; g < 6560; g = g + 4) grcg_store4(g[14:0]);
+    grcg_end();
+    while (gv_walk_cycle || gv_gr_owned || gv_eg_owned) @(posedge clk);
     scan_enable = 1'b1;
 
     base_a = bline(1);
@@ -281,7 +294,8 @@ module tb_pc9821_scanout_write_race;
              n_old, n_new, n_mix, n_alien, diff);
     if (diff != 0) fail("(a) the displayed line changed under a store to the displayed line");
     if (n_old != NW) fail("(a) the displayed line is not the old image");
-    if (u_gvram.u_gmem.mem0[base_a + 5] !== 8'h99)
+    get_byte(2'd0, base_a + 5, rb_byte);
+    if (rb_byte !== 8'h99)
       fail("(a) the store did not reach the array immediately (read-after-write)");
     exp_off = 5; exp_byte = 8'h99;
     tick(base_a); wait_fetch_done();
@@ -315,14 +329,16 @@ module tb_pc9821_scanout_write_race;
     base_a = bline(6); base_x = bline(7);
     poke_old(base_a);
     put_byte(2'd0, base_a + 7, 8'hA5);
-    if (u_gvram.u_gmem.mem0[base_a + 7] !== 8'hA5)
+    get_byte(2'd0, base_a + 7, rb_byte);
+    if (rb_byte !== 8'hA5)
       fail("(c) the store did not reach the array immediately (read-after-write)");
     scan_line_base = base_a;
     @(negedge clk); scan_line_tick = 1'b1;
     @(posedge clk);
     @(negedge clk); scan_line_tick = 1'b0;
     wait_fetch_done();
-    if (u_gvram.u_gmem.mem0[base_a + 7] !== 8'hA5)
+    get_byte(2'd0, base_a + 7, rb_byte);
+    if (rb_byte !== 8'hA5)
       fail("(c) the array lost the store across the fetch");
     exp_off = 7; exp_byte = 8'hA5;
     tick(base_x); wait_fetch_done();

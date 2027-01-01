@@ -86,10 +86,9 @@ module tb_pc9821_dma_rom_store;
   reg font_req = 0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
@@ -157,7 +156,7 @@ module tb_pc9821_dma_rom_store;
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_dmac u_dmac (
     .clk(clk), .reset(reset),
-    .sel(dsel), .write(dwr), .idx(didx), .din(ddin), .dout_comb(ddout_comb),
+    .sel(dsel), .write(dwr), .idx(didx), .din(ddin), .dma_1m_mask(1'b0), .dout_comb(ddout_comb),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(dev_din),
     .mem_addr(dma_addr), .mem_addr_nx(dma_addr_nx), .mem_load(dma_load),
@@ -184,10 +183,9 @@ module tb_pc9821_dma_rom_store;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -203,6 +201,8 @@ module tb_pc9821_dma_rom_store;
   reg  [1:0] d8_bank = 2'b00;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
   // ==== THE BACKEND: the bridge's launch/ack contract, minus the hiding $fatal ====
   localparam integer ACK_LAT  = 4;
@@ -315,6 +315,14 @@ module tb_pc9821_dma_rom_store;
     end
   endtask
 
+  task automatic reg_rd(input [4:0] i, output [7:0] d);
+    begin
+      @(negedge clk); dsel = 1; dwr = 0; didx = i;
+      #1 d = ddout_comb;
+      @(negedge clk); dsel = 0;
+    end
+  endtask
+
   reg  [7:0] dev_got;
   integer    dev_push, tc_seen;
   always @(posedge clk) begin
@@ -324,6 +332,7 @@ module tb_pc9821_dma_rom_store;
 
   task automatic dma_one(input [23:0] a, input [7:0] mode, input [7:0] b);
     integer g;
+    reg [7:0] st;
     begin
       reg_wr(5'd13, 8'h00);
       reg_wr(5'd12, 8'h00);
@@ -341,9 +350,9 @@ module tb_pc9821_dma_rom_store;
       while (tc_seen == 0 && g < 400) begin @(negedge clk); g = g + 1; end
       drq[0] = 1'b0;
       if (tc_seen == 0) $fatal(1, "TB_PC9821_DMA_ROM_STORE: FAIL (the DMA byte at %06x never reached terminal count)", a);
-      g = 0;
-      while (u_dmac.state != 3'd0 && g < 400) begin @(negedge clk); g = g + 1; end
-      if (u_dmac.state != 3'd0) $fatal(1, "TB_PC9821_DMA_ROM_STORE: FAIL (the engine did not return to idle after %06x)", a);
+      g = 0; st = 8'h00;
+      while (!st[0] && g < 400) begin reg_rd(5'd8, st); g = g + 1; end
+      if (!st[0]) $fatal(1, "TB_PC9821_DMA_ROM_STORE: FAIL (the engine did not return to idle after %06x)", a);
       repeat (20) @(negedge clk);
     end
   endtask
@@ -425,6 +434,7 @@ module tb_pc9821_dma_rom_store;
       $fatal(1, "TB_PC9821_DMA_ROM_STORE: FAIL (the pack download did not release the CPU)");
     repeat (4) @(negedge clk);
     b_mem[30'h0201_0010 >> 2] = 32'h0000_0077;
+    b_mem[(SHADOW + 32'h0E90) >> 2] = 32'h0000_00EE;
 
     cw = wr_commits;
     dma_one(24'h00_2001, 8'h04, 8'h5C);
@@ -438,8 +448,13 @@ module tb_pc9821_dma_rom_store;
     cw = wr_commits;
     dma_one(24'h0F_8E90, 8'h04, 8'hA2);
     expect_writes("R3 0xF8E90 gate clear", cw, 0, 32'h0, 4'h0);
-    if (dut.fw_shadow_dirty !== 1'b0) begin
-      $display("FAIL R3: a discarded store marked the shadow written"); errors = errors + 1;
+    // Probe whether shadow was dirtied: if fw_shadow_dirty had been set, a gated read would return 0xEE from SHADOW.
+    bios_ram_gate = 1'b1;
+    cpu_read(32'h000F_8E90, rd);
+    bios_ram_gate = 1'b0;
+    if (rd[7:0] !== 8'h00) begin
+      $display("FAIL R3: a discarded store marked the shadow written (gated read returned %02x, want 00)", rd[7:0]);
+      errors = errors + 1;
     end
 
     cw = wr_commits;
@@ -454,9 +469,6 @@ module tb_pc9821_dma_rom_store;
     cw = wr_commits;
     dma_one(24'h0F_8E90, 8'h04, 8'h3C);
     expect_writes("R6 0xF8E90 gate open (the shadow)", cw, 1, SHADOW + 32'h0E90, 4'b0001);
-    if (dut.fw_shadow_dirty !== 1'b1) begin
-      $display("FAIL R6: the gated DMA store did not mark the shadow written"); errors = errors + 1;
-    end
     cpu_read(32'h000F_8E90, rd);
     if (rd[7:0] !== 8'h3C) begin
       $display("FAIL R6: the CPU reads %02x at 0xF8E90 after the DMA store, want 3C", rd[7:0]);

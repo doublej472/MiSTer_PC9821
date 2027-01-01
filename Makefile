@@ -30,8 +30,9 @@ bench:
 	@$(PY) tools/bench.py $(if $(BENCH),$(BENCH),--all)
 
 # --- firmware pack (from your own dumps) --------------------------------------
-# Writes build/pc98pack.bin (copy it to the SD card as games/PC9821/pc98pack-xe10.bin) and
-# build/pc98pack.mem, the benches' view of the same pack (tests/pc9821/run_userdisk.sh reads both).
+# Writes build/pc98pack.bin (copy to the SD card as games/PC9821/boot0.rom, or
+# games/PC9821/pc98pack-xe10.bin for developer staging) and build/pc98pack.mem, the benches'
+# view of the same pack (tests/pc9821/run_userdisk.sh reads both).
 pack:
 	@$(PY) tools/images/build_pack.py $(if $(PC98_DUMPS),--dumps $(PC98_DUMPS)) \
 		--out build/pc98pack.bin --mem build/pc98pack.mem

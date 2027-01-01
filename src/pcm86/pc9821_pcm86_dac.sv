@@ -1,18 +1,41 @@
 // The PC-9801-86's PCM DAC: an 8x oversampling interpolator, as the board's YM3433B ahead of two PCM61P DACs (MAME
 // src/devices/bus/pc98_cbus/pc9801_86.cpp:104 `// 2x Burr-Brown pcm61p`). The image levels it meets are in
-// docs/probes/XAUD-XE10-decode.txt HF P4S10-P7S10 and docs/probes/XAUD-XE10-HF-wide.txt. It hands pc9821_snd86_analog
-// the pair (y[m-2], y[m-1]) for a first-order hold.
+// docs/probes/XAUD-XE10-decode.txt HF P4S10-P7S10 and docs/probes/XAUD-XE10-HF-wide.txt. It outputs the pair
+// (y[m-2], y[m-1]) for downstream first-order hold reconstruction.
+//
+// Port-group contract:
+//   1. Clock / reset / parameters: single `clk` domain; resetless — all internal registers,
+//      delay RAM, and coefficient ROM power up to `0`. No parameters.
+//   2. Handshake: `sub_phase` changes drive interpolation without backpressure. After initial
+//      phase alignment on the first transition, `sub_phase` must step monotonically `+1 mod 8`
+//      with `>= 105` `clk` cycles of dwell per branch (`start` registers 1 cycle after `tick` and
+//      the 48-tap serial FIR completes `out_r_q` on edge `T+104`, visible on `T+105`, requiring
+//      `clk >= 37.1 MHz` at 352.8 kHz = 8 * 44.1 kHz to avoid L/R skew); a phase reset directly
+//      to `3'd0` is permitted provided consecutive steps do not overrun the FIR queue. Step and
+//      dwell violations trigger sim-only `$fatal`.
+//   3. Latency / mode asymmetry: `pcm_in_l`/`pcm_in_r` are captured on the `clk` cycle where
+//      `sub_phase` transitions to `3'd0` (written into the 48-tap history on the next edge). On
+//      every `sub_phase` transition (`tick`), `prev_l/r <= curr_l/r` and `curr_l/r <= y_l/r`
+//      (the completed FIR result from the previous branch), then a new 105-cycle serial FIR
+//      completion window starts for the new branch (`start` registers 1 cycle after `tick` and
+//      `y_l`/`y_r` are both settled by `T+105`).
+//   4. Packing / valid ranges: `pcm_in_l`/`pcm_in_r` are signed 16-bit two's-complement samples
+//      `[-32768, +32767]`; `sub_phase[2:0]` is the unsigned 8x polyphase branch index `0..7`;
+//      `prev_l/r` and `curr_l/r` are signed 18-bit interpolated outputs (peak magnitude stays
+//      within `+-98304`, well inside signed 18-bit `[-131072, +131071]`).
+
+`timescale 1ns / 1ps
 `default_nettype none
 
 module pc9821_pcm86_dac (
     input  wire               clk,
-    input  wire signed [15:0] x_l,       // pc9821_pcm86 snd_l/r
-    input  wire signed [15:0] x_r,
-    input  wire        [2:0]  phase,     // pc9821_pcm86 snd_phase[14:12]
-    output wire signed [17:0] a_l,
-    output wire signed [17:0] a_r,
-    output wire signed [17:0] b_l,
-    output wire signed [17:0] b_r
+    input  wire signed [15:0] pcm_in_l,  // signed 16-bit PCM input sample, left
+    input  wire signed [15:0] pcm_in_r,  // signed 16-bit PCM input sample, right
+    input  wire        [2:0]  sub_phase, // 8x polyphase branch index 0..7
+    output wire signed [17:0] prev_l,    // previous 8x interpolated sample y[m-2], left  (FOH interval start)
+    output wire signed [17:0] prev_r,    // previous 8x interpolated sample y[m-2], right (FOH interval start)
+    output wire signed [17:0] curr_l,    // latest   8x interpolated sample y[m-1], left  (FOH interval end)
+    output wire signed [17:0] curr_r     // latest   8x interpolated sample y[m-1], right (FOH interval end)
 );
   // BEGIN gen_snd86_filter.py interpolator
   // Branch j of output m = 8n + j: sum over k of PROTO[8k + j] * x[n - k], in units of 2^-16.
@@ -62,19 +85,27 @@ module pc9821_pcm86_dac (
   (* ramstyle = "M10K" *) reg signed [17:0] coef [0:511];
   reg signed [17:0] coef_q;
   integer ci;
-  initial for (ci = 0; ci < 512; ci = ci + 1) coef[ci] = (ci < 384) ? PROTO[ci*18 +: 18] : 18'sd0;
+  initial begin
+    for (ci = 0; ci < 512; ci = ci + 1) begin
+      coef[ci] = (ci < 384) ? PROTO[ci*18 +: 18] : 18'sd0;
+    end
+  end
 
   /* verilator lint_off PROCASSINIT */
-  reg  [2:0] ph_q  = 3'd0;
-  reg  [5:0] wp    = 6'd0;
-  reg        wr    = 1'b0;
-  reg        start = 1'b0;
-  reg  [5:0] saddr = 6'd0;
-  reg  [2:0] sph   = 3'd0;
-  reg signed [19:0] w_l = 20'sd0, w_r = 20'sd0;
-  reg signed [17:0] a_l_q = 18'sd0, a_r_q = 18'sd0, b_l_q = 18'sd0, b_r_q = 18'sd0;
+  reg        [2:0]  ph_q     = 3'd0;
+  reg        [5:0]  wp       = 6'd0;
+  reg               wr       = 1'b0;
+  reg               start    = 1'b0;
+  reg        [5:0]  saddr    = 6'd0;
+  reg        [2:0]  sph      = 3'd0;
+  reg signed [19:0] w_l      = 20'sd0;
+  reg signed [19:0] w_r      = 20'sd0;
+  reg signed [17:0] prev_l_q = 18'sd0;
+  reg signed [17:0] prev_r_q = 18'sd0;
+  reg signed [17:0] curr_l_q = 18'sd0;
+  reg signed [17:0] curr_r_q = 18'sd0;
   /* verilator lint_on PROCASSINIT */
-  wire [2:0] ph   = phase;
+  wire [2:0] ph   = sub_phase;
   wire       tick = (ph != ph_q);
   wire       push = tick && (ph == 3'd0);
 
@@ -87,15 +118,15 @@ module pc9821_pcm86_dac (
     wr    <= push;
     start <= tick;
     sph   <= ph;
-    w_l   <= 20'(x_l);
-    w_r   <= 20'(x_r);
+    w_l   <= 20'(pcm_in_l);
+    w_r   <= 20'(pcm_in_r);
     if (push) wp <= wp + 6'd1;
     saddr <= push ? wp + 6'd1 : wp;
     if (tick) begin
-      a_l_q <= b_l_q;
-      a_r_q <= b_r_q;
-      b_l_q <= y_l;
-      b_r_q <= y_r;
+      prev_l_q <= curr_l_q;
+      prev_r_q <= curr_r_q;
+      curr_l_q <= y_l;
+      curr_r_q <= y_r;
     end
   end
 
@@ -112,10 +143,31 @@ module pc9821_pcm86_dac (
       /* verilator lint_on PINCONNECTEMPTY */
       .out_l(y_l), .out_r(y_r)
   );
-  assign a_l = a_l_q;
-  assign a_r = a_r_q;
-  assign b_l = b_l_q;
-  assign b_r = b_r_q;
+  assign prev_l = prev_l_q;
+  assign prev_r = prev_r_q;
+  assign curr_l = curr_l_q;
+  assign curr_r = curr_r_q;
+
+  // synthesis translate_off
+  /* verilator lint_off PROCASSINIT */
+  reg       chk_started = 1'b0;
+  reg [7:0] chk_dwell   = 8'd255;
+  /* verilator lint_on PROCASSINIT */
+  always @(posedge clk) begin
+    if (tick) begin
+      if (chk_started) begin
+        if ((ph != (ph_q + 3'd1)) && (ph != 3'd0))
+          $fatal(1, "pc9821_pcm86_dac: non-monotonic sub_phase jump %0d -> %0d", ph_q, ph);
+        if ((ph != 3'd0) && (chk_dwell < 8'd105))
+          $fatal(1, "pc9821_pcm86_dac: sub_phase stepped %0d -> %0d after %0d clk (< 105)", ph_q, ph, chk_dwell);
+      end
+      chk_started <= 1'b1;
+      chk_dwell   <= 8'd1;
+    end else if (chk_dwell != 8'd255) begin
+      chk_dwell <= chk_dwell + 8'd1;
+    end
+  end
+  // synthesis translate_on
 
 endmodule
 

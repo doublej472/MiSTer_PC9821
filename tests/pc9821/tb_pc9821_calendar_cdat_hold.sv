@@ -16,7 +16,7 @@ module tb_pc9821_calendar_cdat_hold;
   reg         cmd_we = 0, mode_we = 0, tick_we = 0, tick_rd = 0;
   reg  [7:0]  cmd_din = 0, mode_din = 0, tick_din = 0;
   wire [7:0]  mode_dout, tick_dout;
-  wire        cdat, irq;
+  wire        cdat, irq, timeset_stb;
   integer     errors = 0;
 
   // ==== DUT ====
@@ -27,7 +27,7 @@ module tb_pc9821_calendar_cdat_hold;
       .mode_we(mode_we), .mode_din(mode_din), .mode_dout(mode_dout),
       .tick_we(tick_we), .tick_din(tick_din), .tick_dout(tick_dout),
       .tick_rd(tick_rd),
-      .cdat(cdat), .irq(irq));
+      .cdat(cdat), .irq(irq), .timeset_stb(timeset_stb));
 
   // ==== STIMULUS ====
   task fail(input [8*120-1:0] message);
@@ -75,9 +75,14 @@ module tb_pc9821_calendar_cdat_hold;
   endtask
 
   // The machine's TIME SET writer (BANK7@0x5D62): SHIFT, 48 bits, TIME SET, then REGISTER HOLD, with the TIME SET's
-  // STB landing phi cycles into the chip's 64 Hz stage (4800 cycles here).
+  // STB landing phi cycles into the chip's 64 Hz stage (4800 cycles here, reset to 0 by public rtc_load).
+  integer tb_hz_pre = 0;
   integer set_phase;
-  always @(posedge clk) if (dut.ts_load) set_phase = dut.hz_pre;
+  always @(posedge clk) begin
+    if (timeset_stb) set_phase = tb_hz_pre;
+    if (rtc_load || tb_hz_pre == 4799) tb_hz_pre <= 0;
+    else tb_hz_pre <= tb_hz_pre + 1;
+  end
   task timeset_hold(input integer phi);
     integer i;
     reg [47:0] t;
@@ -85,7 +90,7 @@ module tb_pc9821_calendar_cdat_hold;
       t = 48'h20_63_15_12_30_00;
       send_serial(4'd1);
       for (i = 0; i < 48; i = i + 1) send_data_bit(t[i]);
-      while (dut.hz_pre != (phi + 4800 - 19) % 4800) @(negedge clk);
+      while (tb_hz_pre != (phi + 4800 - 19) % 4800) @(negedge clk);
       send_serial(4'd2);
       send_serial(4'd0);
       if (set_phase < phi - 2 || set_phase > phi + 2) begin
@@ -159,16 +164,19 @@ module tb_pc9821_calendar_cdat_hold;
     check_wave("CDW", 58956 - 48, 58956 + 48);
 
     // CDN: a seconds change seen, then HOLD and the record (:36 `d=25 l0=00 n=5 e=153479,307109`).
+    // In TIME READ mode cdat carries the 1 Hz wave; its falling edge marks the seconds rollover.
     send_serial(4'd3);
-    @(posedge dut.hz_wrap_r);
+    if (!cdat) @(posedge cdat);
+    @(negedge cdat);
     send_serial(4'd0);
     repeat (25) @(negedge clk);
     record(921600);
     check_wave("CDN", 153504 - 200 - 25 - 30, 153504 + 200 - 25);
 
     // CDR: TIME READ puts the same wave on DATA OUT (MAME upd1990a.cpp MODE_TIME_READ `data out pulse: uPD4990A:
-    // 1Hz`); no capture samples it. Sent at a seconds change, so DATA OUT starts low.
-    @(posedge dut.hz_wrap_r);
+    // 1Hz`); no capture samples it. Sent at a seconds change (falling edge of cdat in HOLD), so DATA OUT starts low.
+    if (!cdat) @(posedge cdat);
+    @(negedge cdat);
     send_serial(4'd3);
     repeat (25) @(negedge clk);
     record(921600);
@@ -179,6 +187,11 @@ module tb_pc9821_calendar_cdat_hold;
       $display("TB_PC9821_CALENDAR_CDAT_HOLD: PASS");
       $finish;
     end else $fatal(1, "TB_PC9821_CALENDAR_CDAT_HOLD: FAIL (%0d errors)", errors);
+  end
+
+  initial begin
+    repeat (10_000_000) @(posedge clk);
+    $fatal(1, "TB_PC9821_CALENDAR_CDAT_HOLD: watchdog expired");
   end
 endmodule
 

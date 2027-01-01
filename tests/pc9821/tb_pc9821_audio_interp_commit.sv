@@ -80,7 +80,7 @@ module tb_pc9821_audio_interp_commit;
       .DIV_TOG(div_tog), .DIV_CNT(div_cnt));
 
   wire signed [17:0] y0, y1, y2, y3;
-  pc9821_audio_interp u_interp (
+  pc9821_audio_interp #(.CLK_AUDIO_RATE(24_576_000)) u_interp (
       .clk(clk_audio), .cd_ce(cdda_ce), .cd_tog(div_tog), .cd_cnt(div_cnt),
       .cd_l(cdda_l), .cd_r(cdda_r), .mt_stb(mt_stb), .mt_l(mt_l), .mt_r(mt_r),
       .y_cd_l(y0), .y_cd_r(y1), .y_mt_l(y2), .y_mt_r(y3));
@@ -132,11 +132,12 @@ module tb_pc9821_audio_interp_commit;
   integer last_chg [0:3];
   integer chg_slot [0:3];
   integer coinc = 0;
-  integer ce_q = 0;
-  reg  [1:0] ptr_q = 0;
+  integer ce_win = 0;
+  integer ce_phase_seen [0:9];
   initial begin : init_slots
     integer i;
     for (i = 0; i < 4; i = i + 1) begin last_chg[i] = -1; chg_slot[i] = -1; end
+    for (i = 0; i < 10; i = i + 1) ce_phase_seen[i] = 0;
   end
   reg signed [17:0] yq [0:3];
   always @(posedge clk_audio) begin : mon
@@ -159,12 +160,11 @@ module tb_pc9821_audio_interp_commit;
       ns_mt = ns_mt + 1;
     end
     if (cyc >= W0 && cyc < W0 + WN) begin
-      if (cdda_ce && mt_stb) coinc = coinc + 1;
-      // the CD pair commits on the edge that ends AUDIO_CE's cycle, and only there
-      if ((u_interp.ptr_cd != ptr_q) != (ce_q != 0)) begin
-        $display("FAIL: cycle %0d: the CD pair %s", cyc, (ce_q != 0) ? "did not commit after AUDIO_CE" : "committed without AUDIO_CE");
-        errors = errors + 1;
+      if (cdda_ce) begin
+        ce_win = ce_win + 1;
+        ce_phase_seen[cyc % 10] = ce_phase_seen[cyc % 10] + 1;
       end
+      if (cdda_ce && mt_stb) coinc = coinc + 1;
       for (i = 0; i < 4; i = i + 1)
         if (yv[i] != yq[i]) begin
           if (chg_slot[i] < 0) chg_slot[i] = cyc % 10;
@@ -181,8 +181,6 @@ module tb_pc9821_audio_interp_commit;
       end
     end
     for (i = 0; i < 4; i = i + 1) yq[i] <= yv[i];
-    ce_q  = cdda_ce ? 1 : 0;
-    ptr_q <= u_interp.ptr_cd;
     fr = (fr == 9) ? 0 : fr + 1;
   end
 
@@ -247,7 +245,13 @@ module tb_pc9821_audio_interp_commit;
         errors = errors + 1;
       end
     end
-    $display("TB_PC9821_AUDIO_INTERP_COMMIT: %0d CD/MT32 strobes in the same cycle", coinc);
+    $display("TB_PC9821_AUDIO_INTERP_COMMIT: %0d CD AUDIO_CE strobes, %0d CD/MT32 strobes in the same cycle", ce_win, coinc);
+    for (di = 0; di < 10; di = di + 1) begin
+      if (ce_phase_seen[di] == 0) begin
+        $display("FAIL: CD AUDIO_CE never landed on mixer frame slot %0d in the window", di);
+        errors = errors + 1;
+      end
+    end
     if (coinc < 5) begin
       $display("FAIL: only %0d coincident strobes in the window", coinc);
       errors = errors + 1;

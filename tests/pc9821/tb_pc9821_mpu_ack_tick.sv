@@ -19,19 +19,17 @@ module tb_pc9821_mpu_ack_tick;
   reg         rd = 1'b0;
   reg  [7:0]  din = 8'h00;
   wire [7:0]  dout;
-  /* verilator lint_off UNUSEDSIGNAL */   // the MIDI line and the IRQ are not what this bench measures
+  /* verilator lint_off UNUSEDSIGNAL */   // the MIDI line is not what this bench measures
   wire        uart_tx;
-  wire        irq;
   /* verilator lint_on UNUSEDSIGNAL */
+  wire        irq;
 
   pc9821_mpu #(.SYS_CLOCK_HZ(SYS_HZ)) /* time-scaled instance */ dut (
-      .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
+      .clk(clk), .reset(reset), .cs(cs), .reg_sel(addr[1]), .wr(wr), .rd(rd),
       .din(din), .dout(dout), .uart_tx(uart_tx), .irq(irq));
 
-  // Ticks counted at the timer itself (stimulus bookkeeping: the count the host must see).
-  integer ticks = 0;
-  reg     count_on = 1'b0;
-  always @(posedge clk) if (count_on && dut.hclk_tick_now) ticks <= ticks + 1;
+  integer cyc = 0;
+  always @(posedge clk) cyc <= cyc + 1;
 
   // ==== STIMULUS ====
   task automatic bus_wr(input [15:0] a, input [7:0] b);
@@ -43,11 +41,11 @@ module tb_pc9821_mpu_ack_tick;
     end
   endtask
 
-  // The command write lands in the cycle the tick fires.
-  task automatic cmd_on_tick(input [7:0] b);
+  // Write command `b` on the exact clock cycle `target_cyc`.
+  task automatic cmd_at_cyc(input integer target_cyc, input [7:0] b);
     begin
       @(negedge clk);
-      while (!dut.hclk_tick_now) @(negedge clk);
+      while (cyc < target_cyc) @(negedge clk);
       cs = 1'b1; addr = 16'hE0D2; din = b; wr = 1'b1; rd = 1'b0;
       @(negedge clk);
       wr = 1'b0; cs = 1'b0;
@@ -62,6 +60,31 @@ module tb_pc9821_mpu_ack_tick;
       b = dout;
       @(negedge clk);
       rd = 1'b0; cs = 1'b0;
+    end
+  endtask
+
+  // Wait for the next periodic 0xFD on the public `irq` output and return the cycle `irq` first went high.
+  task automatic wait_next_fd(output integer t_irq);
+    reg [7:0] b;
+    integer guard;
+    begin
+      guard = 0;
+      @(negedge clk);
+      while (!irq && guard < 2_000_000) begin
+        @(negedge clk);
+        guard = guard + 1;
+      end
+      t_irq = cyc;
+      if (!irq) begin
+        errors = errors + 1;
+        $display("FAIL timeout waiting for periodic 0xFD on irq");
+      end else begin
+        bus_rd(16'hE0D0, b);
+        if (b !== 8'hFD) begin
+          errors = errors + 1;
+          $display("FAIL expected periodic 0xFD, got %02h", b);
+        end
+      end
     end
   endtask
 
@@ -119,7 +142,7 @@ module tb_pc9821_mpu_ack_tick;
   endtask
 
   initial begin : run
-    integer k;
+    integer k, t1, t2, period, target_cyc;
     repeat (5) @(posedge clk);
     reset = 1'b0;
     repeat (5) @(posedge clk);
@@ -128,19 +151,24 @@ module tb_pc9821_mpu_ack_tick;
     drain_count;
     bus_wr(16'hE0D2, 8'h95);       // ACK, then the first 0xFD one cycle later
     drain_count;
+
+    // Calibrate the exact periodic H.CLK tick phase and period purely from public `irq` + 0xE0D0.
+    // Because irq rises on the posedge after hclk_tick_now pushes 0xFD, the next hclk_tick_now
+    // fires at cycle `t2 + m * period - 1`.
+    wait_next_fd(t1);
+    wait_next_fd(t2);
+    period = t2 - t1;
+    chk(period > 0, "failed to calibrate periodic H.CLK period");
+
     n_fe = 0; n_fd = 0; n_other = 0;
-    count_on = 1'b1;
-    for (k = 0; k < NCMD; k = k + 1) begin
-      cmd_on_tick(8'h90);          // an ACK-only command
+    for (k = 1; k <= NCMD; k = k + 1) begin
+      target_cyc = t2 + k * period - 1;
+      cmd_at_cyc(target_cyc, 8'h90); // an ACK-only command landed on the exact tick cycle
       drain_count;
     end
-    @(negedge clk);
-    count_on = 1'b0;
-    drain_count;
-    $display("commands=%0d ticks=%0d read: FE=%0d FD=%0d other=%0d", NCMD, ticks, n_fe, n_fd, n_other);
+    $display("commands=%0d ticks=%0d period=%0d read: FE=%0d FD=%0d other=%0d", NCMD, NCMD, period, n_fe, n_fd, n_other);
     chk(n_fe == NCMD, "not one 0xFE per command");
-    chk(ticks >= NCMD, "the bench did not land every command on a tick");
-    chk(n_fd == ticks, "not one 0xFD per clock-to-host tick");
+    chk(n_fd == NCMD, "not one 0xFD per clock-to-host tick");
     chk(n_other == 0, "an unexpected byte was queued");
 
     // A clock-to-host stop (0x94) or a reset (0xFF, setdefaultcondition clears CLKTOHOST) on a
@@ -149,7 +177,10 @@ module tb_pc9821_mpu_ack_tick;
     for (k = 0; k < 2; k = k + 1) begin
       bus_wr(16'hE0D2, 8'h95);
       drain_count;
-      cmd_on_tick(k == 0 ? 8'h94 : 8'hFF);
+      wait_next_fd(t1);
+      wait_next_fd(t2);
+      period = t2 - t1;
+      cmd_at_cyc(t2 + period - 1, k == 0 ? 8'h94 : 8'hFF);
       repeat (4 * (SYS_HZ / 200)) @(posedge clk);   // four tick periods: the clock is stopped
       drain_seq;
       $display("0x%02h on a tick: read %0d byte(s): %02h %02h %02h", k == 0 ? 8'h94 : 8'hFF,

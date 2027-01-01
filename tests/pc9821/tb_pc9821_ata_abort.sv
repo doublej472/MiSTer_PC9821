@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_ABORT:
@@ -51,17 +52,19 @@ module tb_pc9821_ata_abort;
   reg [7:0] block_rd_addr = 0;
   wire [15:0] block_rd_data;
   wire irq;
+  wire xfer;
   wire [7:0] dbg_state;
   wire [31:0] dbg_cmd;
 
   // ==== DUT ====
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk),
       .rst_n(rst_n),
       .io_rd(io_rd),
       .io_wr(io_wr),
-      .io_addr(io_addr),
+      .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg),
       .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted),
@@ -78,6 +81,7 @@ module tb_pc9821_ata_abort;
       .block_rd_addr(block_rd_addr),
       .block_rd_data(block_rd_data),
       .irq(irq),
+      .xfer(xfer),
       .dbg_state(dbg_state),
       .dbg_cmd(dbg_cmd)
   );
@@ -134,11 +138,11 @@ module tb_pc9821_ata_abort;
   task wait_drq;
     begin
       n = 0;
-      while (!dut.status_reg[3] && n < 200000) begin
+      while (!dbg_state[0] && n < 200000) begin
         @(posedge clk);
         n = n + 1;
       end
-      if (!dut.status_reg[3]) fail("ATA DRQ timeout");
+      if (!dbg_state[0]) fail("ATA DRQ timeout");
     end
   endtask
 
@@ -192,7 +196,7 @@ module tb_pc9821_ata_abort;
     @(negedge clk);
     rst_n = 1;
 
-    while (dut.current_cylinders !== 16'd735) @(negedge clk);
+    repeat (80) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
     write_byte(16'h0644, 8'h02);
@@ -202,27 +206,27 @@ module tb_pc9821_ata_abort;
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h064E, 8'h20);
     // A READ SECTORS waiting for its sector reads 0xD0: docs/probes/XAUTO2-XE10-IDEKI.TXT RD_0M.
-    if (dut.status_reg !== 8'hD0) fail("READ did not enter BSY");
+    read_byte(16'h074C, status);
+    if (status !== 8'hD0) fail("READ did not enter BSY");
 
     wait_drq();
     for (w = 0; w < 256; w = w + 1) read_pio_word(word_value);
 
-    if (dut.xfer_state !== 3'd1)
+    if (dbg_state[4:2] !== 3'd1)
       fail("the FSM did not reach X_WAIT_BLOCK (the read-ahead landed during the drain)");
-    if (!dut.prefetch_busy)
-      fail("prefetch_busy was not set when X_WAIT_BLOCK was entered");
+    if (!xfer || ad_reqs != 2)
+      fail("prefetch was not in flight when X_WAIT_BLOCK was entered");
 
     ra_error = 1;
     n = 0;
-    while (dut.xfer_state !== 3'd0 && n < 200) begin
+    while (dbg_state[4:2] !== 3'd0 && n < 200) begin
       @(posedge clk);
       n = n + 1;
     end
     repeat (4) @(posedge clk);
 
-    if (dut.xfer_state !== 3'd0) fail("the abort did not return the FSM to X_IDLE");
-    if (dut.prefetch_busy) fail("the abort left prefetch_busy set (block_in_flight stays true)");
-    if (dut.block_in_flight) fail("block_in_flight is still true after the abort");
+    if (dbg_state[4:2] !== 3'd0) fail("the abort did not return the FSM to X_IDLE");
+    if (xfer) fail("the abort left block transfer / prefetch in flight (xfer still high)");
 
     read_byte(16'h064E, status);
     if (status[7] || status[3] || !status[0]) begin
@@ -234,14 +238,15 @@ module tb_pc9821_ata_abort;
 
     write_byte(16'h074C, 8'h04);
     repeat (8) @(posedge clk);
-    if (dut.status_reg[7]) begin
+    read_byte(16'h074C, status);
+    if (status[7]) begin
       $display("FAIL: SRST left BSY set (status=0x%02x, xfer_state=%0d)",
-               dut.status_reg, dut.xfer_state);
+               status, dbg_state[4:2]);
       errors = errors + 1;
     end
-    if (dut.xfer_state != 3'd0) begin
-      $display("FAIL: SRST did not leave X_IDLE (xfer_state=%0d, block_in_flight=%0b)",
-               dut.xfer_state, dut.block_in_flight);
+    if (dbg_state[4:2] != 3'd0) begin
+      $display("FAIL: SRST did not leave X_IDLE (xfer_state=%0d, xfer=%0b)",
+               dbg_state[4:2], xfer);
       errors = errors + 1;
     end
     write_byte(16'h074C, 8'h00);
@@ -274,8 +279,9 @@ module tb_pc9821_ata_abort;
       errors = errors + 1;
     end
 
+    read_byte(16'h074C, status);
     $display("ABORT: reqs=%0d ra_errored=1 final_status=0x%02x xfer_state=%0d",
-             ad_reqs, dut.status_reg, dut.xfer_state);
+             ad_reqs, status, dbg_state[4:2]);
 
   // ==== VERDICT ====
     if (errors == 0) begin

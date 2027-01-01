@@ -174,6 +174,7 @@ module tb_pc9821_hdmi_ce;
   reg      measure = 1'b0;
   reg      sl_odd = 1'b0, a_hs = 1'b0, a_vs = 1'b0;          // sys/scanlines.v's line counter
   integer  dim_seen = 0;                                     // scaler pixels on a darkened line, any time
+  integer  dbl_il_overlap = 0;                               // V-RTL-20: dbl_active && il_active overlap cycles
   reg      s_vs = 1'b0, s_de = 1'b0;                         // ascal's samples (on CE only)
   reg      sc_de = 1'b0;                                     // the analog stream's DE, every pixel
   integer  n_frames, a_lines, a_px, a_lines_lo, a_lines_hi, px_bad, px_ok, dark_bad, hid_bad, frm_bad;
@@ -201,6 +202,7 @@ module tb_pc9821_hdmi_ce;
     if (a_hs && !hs_o && dbl_active) sl_odd <= ~sl_odd;
     if (a_vs && !vs_o) sl_odd <= 1'b0;
     if (hdmi_ce && de_o && sl_odd) dim_seen++;
+    if (dbl_active && il_active) dbl_il_overlap++;
     vf_q <= vs_frame;
     vo_q <= vs_o;
     if (measure) begin
@@ -239,7 +241,6 @@ module tb_pc9821_hdmi_ce;
           m_lower = !m_flm;
           m_sof = 1'b0;
         end
-        if (de_o && !s_de) m_flm = scaler_f1;
         if (de_o) begin
           integer y;
           reg [11:0] w;
@@ -266,9 +267,13 @@ module tb_pc9821_hdmi_ce;
           a_lines++;
           a_px = 0;
         end
-        s_vs <= vs_o;
-        s_de <= de_o;
       end
+    end
+    // Track ascal's persistent previous-field i_flm and sync/DE state continuously (even between measure windows).
+    if (hdmi_ce) begin
+      if (de_o && !s_de) m_flm = scaler_f1;
+      s_vs <= vs_o;
+      s_de <= de_o;
     end
   end
 
@@ -311,6 +316,54 @@ module tb_pc9821_hdmi_ce;
     sat_vsync();
     for (sat_l = 0; sat_l < 240; sat_l++) sat_line(sat_l >= 20 && sat_l < 220);
     sat_done = 1'b1;
+  end
+
+  // ==== IL-TOGGLE WHILE VS=1 GLITCH CHECK ====
+  // Toggling il while vs=1 and fr=1 must not create a vs_frame edge without a vs edge.
+  reg  g_vs = 1'b0, g_il = 1'b0;
+  wire g_vs_frame;
+  pc9821_hdmi_ce dut_il_glitch (
+    .clk(sclk), .ce(1'b1), .hs(1'b0), .vs(g_vs), .de(1'b0), .dbl(1'b0), .il(g_il),
+    .ce_out(), .vs_frame(g_vs_frame)
+  );
+  integer il_glitch_bad = 0;
+  reg     il_glitch_done = 1'b0;
+  initial begin : il_glitch_proc
+    reg prev_vf;
+    // Pulse 1 (il=0): vs_fall flips fr 0 -> 1, latches il_frame=0.
+    @(negedge sclk); g_il = 1'b0; g_vs = 1'b1;
+    repeat (2) @(negedge sclk);
+    g_vs = 1'b0;
+    repeat (2) @(negedge sclk);
+    // Pulse 2 (fr=1, il_frame=0): vs_frame is 1; toggle il 0 -> 1 while vs=1.
+    g_vs = 1'b1;
+    @(negedge sclk); #1; prev_vf = g_vs_frame;
+    if (prev_vf !== 1'b1) il_glitch_bad++;
+    g_il = 1'b1;
+    repeat (2) begin
+      @(negedge sclk); #1;
+      if (g_vs_frame !== prev_vf) il_glitch_bad++;
+    end
+    // vs_fall flips fr 1 -> 0, latches il_frame=1.
+    g_vs = 1'b0;
+    repeat (2) @(negedge sclk);
+    // Pulse 3 (fr=0, il_frame=1): vs_frame passes; vs_fall flips fr 0 -> 1, keeps il_frame=1.
+    g_vs = 1'b1;
+    repeat (2) @(negedge sclk);
+    g_vs = 1'b0;
+    repeat (2) @(negedge sclk);
+    // Pulse 4 (fr=1, il_frame=1): vs_frame is suppressed (0); toggle il 1 -> 0 while vs=1.
+    g_vs = 1'b1;
+    @(negedge sclk); #1; prev_vf = g_vs_frame;
+    if (prev_vf !== 1'b0) il_glitch_bad++;
+    g_il = 1'b0;
+    repeat (2) begin
+      @(negedge sclk); #1;
+      if (g_vs_frame !== prev_vf) il_glitch_bad++;
+    end
+    g_vs = 1'b0;
+    repeat (2) @(negedge sclk);
+    il_glitch_done = 1'b1;
   end
 
   initial begin
@@ -466,9 +519,27 @@ module tb_pc9821_hdmi_ce;
     check(dbl_active && a_lines_lo == 400 && a_lines_hi == 400 && px_bad == 0 && dim_seen == 0,
           $sformatf("Doubled, guest back to 24 kHz mid-frame: doubled again, 400 lines (%0d..%0d, %0d bad px), %0d darkened pixels taken", a_lines_lo, a_lines_hi, px_bad, dim_seen));
 
+    // ---- V-RTL-20: Doubled -> 15 kHz mid-frame without wait_settled() ----
+    // Trigger on an odd doubled line (sl_odd == 1) so any stranded scanlines.v counter darkens 15 kHz.
+    dim_seen = 0;
+    at_line(200);
+    while (!sl_odd) @(posedge clk_video);
+    dbl_on = 1'b0;
+    want15 = 1'b1;
+    wait_frames(5);
+    run(4);
+    check(dbl_il_overlap == 0, $sformatf("V-RTL-20: dbl_active && il_active never overlapped (%0d cycles)", dbl_il_overlap));
+    check(dim_seen == 0, $sformatf("V-RTL-20: Doubled -> 15 kHz (from sl_odd=1) never stranded scanlines.v darkened (%0d darkened pixels)", dim_seen));
+    check(il_active && !dbl_active && a_lines_lo == 200 && a_lines_hi == 200 && px_bad == 0,
+          $sformatf("V-RTL-20: Doubled -> 15 kHz settled cleanly (%0d..%0d lines, %0d bad px)", a_lines_lo, a_lines_hi, px_bad));
+
     wait (sat_done);
     check(sat_shown_bad == 0 && sat_masked_bad == 0,
           $sformatf("Interlaced, 1300 DE lines without a falling VSYNC: every line past the picture stays masked, and the next field is masked as usual (%0d shown wrongly masked, %0d masked wrongly shown)", sat_shown_bad, sat_masked_bad));
+
+    wait (il_glitch_done);
+    check(il_glitch_bad == 0,
+          $sformatf("il transitions while vs=1, fr=1 produced %0d glitch/unexpected vs_frame state(s)", il_glitch_bad));
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "TB_PC9821_HDMI_CE: %0d check(s) failed", errors);

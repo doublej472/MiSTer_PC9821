@@ -62,8 +62,12 @@ import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
-import numpy as np
-from PIL import Image, ImageDraw
+try:
+    import numpy as np
+    from PIL import Image, ImageDraw
+except ImportError as _e:
+    print(f"SKIP: needs {_e.name}")
+    sys.exit(2)
 
 MIDI = re.compile(r'@osdmidi|@recmidi|^[^|]*(mt32|sf2pi|sc88)')   # SC-88 Pro / MT32-Pi takes
 BLACK = 24          # a channel above this is picture

@@ -54,7 +54,7 @@ module tb_pc9821_ems_itf;
   wire [3:0]  fdd_chg = 4'd0;
   wire        fdd_frame_tick = 1'b0;
 
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000)) bus (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000)) bus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
       .clk(clk), .reset(reset),
       .gdc_clock_5m(1'b0), .triple_fault_reset(1'b0),
@@ -132,19 +132,13 @@ module tb_pc9821_ems_itf;
         n = 0;
         while (!io_cpu_ready && n < 3000) begin @(negedge clk); n = n + 1; end
         if (!io_cpu_ready)
-          $fatal(1, "write %04x wedged waiting cpu_ready (iobus state=%0d)", portnum, bus.state);
+          $fatal(1, "write %04x wedged waiting cpu_ready", portnum);
       end
       @(negedge clk);
       io_cpu_valid = 0;
       io_cpu_write = 0;
       io_cpu_be = 0;
-      begin : st_wait
-        integer n;
-        n = 0;
-        while (bus.state != 0 && n < 3000) begin @(negedge clk); n = n + 1; end
-        if (bus.state != 0)
-          $fatal(1, "write %04x wedged in the iobus FSM (state=%0d)", portnum, bus.state);
-      end
+      @(negedge clk);
     end
   endtask
 

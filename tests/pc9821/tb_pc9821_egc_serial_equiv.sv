@@ -26,7 +26,6 @@ module egc_eq_stack #(
     input  wire [15:0] egc_access, egc_fgbg, egc_ope, egc_fg, egc_mask, egc_bg, egc_sft, egc_leng,
     input  wire        egc_shift_we,
     input  wire [15:0] b_addr,
-    input  wire        b_en,
     output wire [31:0] b_dout,
     output wire [15:0] gma_addr,
     output wire [31:0] gma_din,
@@ -39,7 +38,7 @@ module egc_eq_stack #(
   wire        egc_cl_valid, egc_cl_write, egc_cl_burst, egc_cl_ready, egc_cl_done;
   wire [15:0] egc_cl_addr;
   wire [31:0] egc_cl_wdata;
-  wire  [3:0] egc_cl_datum0, egc_cl_wbe;
+  wire  [3:0] egc_cl_wbe;
   wire [63:0] egc_cl_wdata2;
   wire [31:0] egc_cpu_dout, cl_rdata;
   wire        egc_cpu_ready, egc_cpu_resp_valid;
@@ -65,8 +64,8 @@ module egc_eq_stack #(
   pc9821_gvram_mem u_gmem (
       .clk(clk),
       .a_addr(gma_addr), .a_din(gma_din), .a_be(gma_be),
-      .a_we(gma_we), .a_en(gma_en), .a_dout(gma_dout),
-      .b_addr(b_addr), .b_en(b_en), .b_dout(b_dout));
+      .a_we(gma_we), .a_dout(gma_dout),
+      .b_addr(b_addr), .b_dout(b_dout));
 
   pc9821_gvram_share u_gvr_share (
       .clk(clk), .reset(reset),
@@ -100,18 +99,17 @@ module egc_eq_stack #(
       .grcg_expand_gate(gvr_gate_grcg), .grcg_tcr_gate(gvr_gate_tcr),
       .egc_gate(gvr_gate_egc),
       .grcg_cl_cap(1'b0), .grcg_cl_arm(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
-      .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_wbe(4'd0), .grcg_cl_cap_wdata(32'd0),
-      .grcg_cl_cap_wdata2(64'd0), .grcg_cl_cap_be(4'd0),
+      .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_plane_mask(4'd0), .grcg_cl_cap_wdata(32'd0),
+      .grcg_cl_cap_be(4'd0),
       .grcg_cl_hold_valid(1'b0), .grcg_cl_hold_write(1'b0), .grcg_cl_hold_burst(1'b0),
-      .grcg_cl_hold_addr(16'd0), .grcg_cl_hold_wbe(4'd0), .grcg_cl_hold_wdata(32'd0),
-      .grcg_cl_hold_wdata2(64'd0),
+      .grcg_cl_hold_addr(16'd0), .grcg_cl_hold_plane_mask(4'd0), .grcg_cl_hold_tcr_be(4'd0),
+      .grcg_cl_hold_wdata(32'd0),
       .grcg_cl_hold_be(4'd0), .grcg_cl_hold_rmw(1'b0), .grcg_cl_hold_datum0(4'd0),
       .grcg_cl_hold_mergeable(4'd0), .grcg_cl_tile(32'd0), .grcg_cl_ready(grcg_cl_ready),
       .grcg_cpu_dout(32'd0), .grcg_cpu_ready(1'b0), .grcg_cpu_resp_valid(1'b0),
       .grcg_dbg_busy(1'b0), .grcg_dbg_rmw(1'b0), .grcg_dbg_write(1'b0),
       .egc_cl_valid(egc_cl_valid), .egc_cl_write(egc_cl_write),
       .egc_cl_addr(egc_cl_addr), .egc_cl_wdata(egc_cl_wdata),
-      .egc_cl_datum0(egc_cl_datum0),
       .egc_cl_wbe(egc_cl_wbe), .egc_cl_burst(egc_cl_burst),
       .egc_cl_wdata2(egc_cl_wdata2), .egc_cl_ready(egc_cl_ready),
       .egc_cpu_dout(egc_cpu_dout), .egc_cpu_ready(egc_cpu_ready),
@@ -139,7 +137,9 @@ module egc_eq_stack #(
           .cpu_dout(egc_cpu_dout), .cpu_ready(egc_cpu_ready), .cpu_resp_valid(egc_cpu_resp_valid),
           .cl_valid(egc_cl_valid), .cl_ready(egc_cl_ready),
           .cl_write(egc_cl_write), .cl_addr(egc_cl_addr),
-          .cl_wdata(egc_cl_wdata), .cl_datum0(egc_cl_datum0), .cl_wbe(egc_cl_wbe),
+          /* verilator lint_off PINCONNECTEMPTY */
+          .cl_wdata(egc_cl_wdata), .cl_datum0(), .cl_wbe(egc_cl_wbe),
+          /* verilator lint_on PINCONNECTEMPTY */
           .cl_burst(egc_cl_burst), .cl_wdata2(egc_cl_wdata2),
           .cl_rdata(cl_rdata), .cl_done(egc_cl_done),
           .dbg_busy(egc_busy), .dbg_egc_txn(dbg_egc_txn), .dbg_egc_unit(dbg_egc_unit));
@@ -149,13 +149,13 @@ module egc_eq_stack #(
           .reg_access(egc_access), .reg_fgbg(egc_fgbg), .reg_ope(egc_ope),
           .reg_fg(egc_fg), .reg_mask(egc_mask), .reg_bg(egc_bg),
           .reg_sft(egc_sft), .reg_leng(egc_leng), .reg_shift_we(egc_shift_we),
-          .cpu_page(gvr_page), .cpu_plane(gvr_plane), .cpu_offset(gvr_offset),
+          .cpu_page(gvr_page), .cpu_offset(gvr_offset),
           .cpu_din(gvr_din), .cpu_be(gvr_be), .cpu_write(gvr_write),
           .cpu_valid(gvr_valid && own_egc),
           .cpu_dout(egc_cpu_dout), .cpu_ready(egc_cpu_ready), .cpu_resp_valid(egc_cpu_resp_valid),
           .cl_valid(egc_cl_valid), .cl_ready(egc_cl_ready),
           .cl_write(egc_cl_write), .cl_addr(egc_cl_addr),
-          .cl_wdata(egc_cl_wdata), .cl_datum0(egc_cl_datum0), .cl_wbe(egc_cl_wbe),
+          .cl_wdata(egc_cl_wdata), .cl_wbe(egc_cl_wbe),
           .cl_burst(egc_cl_burst), .cl_wdata2(egc_cl_wdata2),
           .cl_rdata(cl_rdata), .cl_done(egc_cl_done),
           .dbg_busy(egc_busy), .dbg_egc_txn(dbg_egc_txn), .dbg_egc_unit(dbg_egc_unit));
@@ -212,7 +212,7 @@ module tb_pc9821_egc_serial_equiv;
       .egc_access(P``_access), .egc_fgbg(P``_fgbg), .egc_ope(P``_ope), .egc_fg(P``_fg), \
       .egc_mask(P``_mask), .egc_bg(P``_bg), .egc_sft(P``_sft), .egc_leng(P``_leng), \
       .egc_shift_we(P``_shift_we), \
-      .b_addr(P``_baddr), .b_en(1'b1), .b_dout(P``_bdout), \
+      .b_addr(P``_baddr), .b_dout(P``_bdout), \
       .gma_addr(P``_gaddr), .gma_din(P``_gdin), .gma_be(P``_gbe), .gma_we(P``_gwe), \
       .gma_en(P``_gen), .egc_busy(P``_busy));
 

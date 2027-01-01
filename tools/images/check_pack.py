@@ -366,9 +366,25 @@ def main() -> int:
             print(f"- {error}")
         return 1
 
-    print(f"PACK CHECK PASSED: {args.pack.name} "
-          + ("IS the dumps, byte for byte" if dumps is not None
-             else "is self-consistent and meets the firmware's own contracts"))
+    unchecked = []
+    if dumps is not None:
+        if args.banks is None and args.dumps is None:
+            unchecked.append("extended banks 0-2")
+        if rhythm is None:
+            unchecked.append("rhythm ROM")
+        if sound is None and not all(b == 0xFF for b in pack[pack_layout.SOUND_OFFSET:
+                                                             pack_layout.SOUND_OFFSET + pack_layout.SOUND_SIZE]):
+            unchecked.append("SOUND.ROM")
+        if not speak and not all(b == 0xFF for b in pack[pack_layout.SPEAK_OFFSET:
+                                                         pack_layout.SPEAK_OFFSET + pack_layout.SPEAK_SIZE]):
+            unchecked.append("Speak Board ROM")
+    if dumps is None:
+        verdict = "is self-consistent and meets the firmware's own contracts"
+    elif unchecked:
+        verdict = f"matches the given dumps (unchecked: {', '.join(unchecked)})"
+    else:
+        verdict = "IS the dumps, byte for byte"
+    print(f"PACK CHECK PASSED: {args.pack.name} {verdict}")
     if dumps is None:
         print("  checked WITHOUT the dumps: the layout, the vectors, the ANK/font "
               "agreement, the ROM-sum contract and the filler state")

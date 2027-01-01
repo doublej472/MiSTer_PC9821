@@ -29,7 +29,7 @@ module tb_pc9821_dmac_autoinit;
 
   pc9821_dmac dut (
     .clk(clk), .reset(reset),
-    .sel(sel), .write(write), .idx(idx), .din(din), .dout_comb(),
+    .sel(sel), .write(write), .idx(idx), .din(din), .dma_1m_mask(1'b0), .dout_comb(),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(8'h00),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -175,6 +175,34 @@ module tb_pc9821_dmac_autoinit;
           fails = fails + 1;
           j0 = 2 * 259;
         end
+
+    // Write-to-read bypass: CPU writes ch0 address low byte during S_DEV (1 cycle before S_FIN).
+    prog(2'd0, 16'h1000, 8'h00, 16'h0000);
+    reg_wr(5'd12, 8'h00);
+    log_n = 0;
+    reg_wr(5'd14, 8'h00);
+    @(negedge clk); drq[0] = 1'b1;
+    while (!dev_stb) @(negedge clk);
+    sel <= 1'b1; write <= 1'b1; idx <= 5'd0; din <= 8'h55;
+    @(negedge clk);
+    sel <= 1'b0; write <= 1'b0;
+    repeat (30) @(negedge clk);
+    drq[0] = 1'b0;
+    repeat (12) @(negedge clk);
+    reg_wr(5'd15, 8'h0F);
+    check(log_n >= 2 && log[0] === 32'h0000_1000 && log[1] === 32'h0000_1055,
+          "autoinit reload missed a byte written on the S_DEV cycle immediately before S_FIN");
+
+    // Reset clears autoinit origin registers so an unprogrammed autoinit reloads 0.
+    @(negedge clk); reset = 1'b1;
+    repeat (4) @(negedge clk);
+    reset = 1'b0;
+    repeat (2) @(negedge clk);
+    reg_wr(5'd8, 8'h40);
+    reg_wr(5'd11, 8'h18);
+    run(2'd0, 60);
+    check(log_n >= 2 && log[0] === 32'h0000_0000 && log[1] === 32'h0000_0000,
+          "reset did not clear autoinit origin registers");
 
     // ==== VERDICT ====
     if (fails == 0) begin

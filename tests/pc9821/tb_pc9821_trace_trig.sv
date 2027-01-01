@@ -81,9 +81,10 @@ module tb_pc9821_trace_trig;
     end
 
     // A single store in the very cycle a burst's end fires starts a burst of its own.
+    // Neither page input changes here, so public trig == burst_end.
     @(negedge clk); grcg_store = 1'b1;
     @(negedge clk); grcg_store = 1'b0;
-    while (!dut.burst_end) @(negedge clk);
+    while (!trig) @(negedge clk);
     grcg_store = 1'b1;
     @(negedge clk); grcg_store = 1'b0;
     clocks(3 * Q);

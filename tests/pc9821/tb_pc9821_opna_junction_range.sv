@@ -48,8 +48,6 @@ module tb_pc9821_opna_junction_range;
     .adpcmA_l(adpcmA), .adpcmA_r(adpcmA), .adpcmB_l(16'sd0), .adpcmB_r(16'sd0),
     .left(left), .right(right));
 
-  wire signed [19:0] wide_l = dut.u_left.snd;
-
   // ---- the die's arithmetic (fmopna_impl.c) ----
   // one operator's contribution, :5347-5349
   function automatic integer die_op(input integer op14);
@@ -115,10 +113,10 @@ module tb_pc9821_opna_junction_range;
       frame(op14, drum16);
       e_sum  = die_sum(op14, drum16);
       e_rail = die_rail(e_sum);
-      $display("  %0s: op=%0d drums=%0d  die sum=%0d rail=%0d | dut wide=%0d out=%0d",
-               name, op14, drum16, e_sum, e_rail, wide_l, left);
-      if (wide_l !== e_sum)  fail($sformatf("%0s: wide sum %0d, die's 18-bit sum %0d", name, wide_l, e_sum));
-      if (left   !== e_rail) fail($sformatf("%0s: output %0d, die's shifter rail %0d", name, left, e_rail));
+      $display("  %0s: op=%0d drums=%0d  die sum=%0d rail=%0d | dut out L=%0d R=%0d",
+               name, op14, drum16, e_sum, e_rail, left, right);
+      if (left  !== e_rail) fail($sformatf("%0s: left output %0d, die's shifter rail %0d", name, left, e_rail));
+      if (right !== e_rail) fail($sformatf("%0s: right output %0d, die's shifter rail %0d", name, right, e_rail));
     end
   endtask
 
@@ -129,6 +127,10 @@ module tb_pc9821_opna_junction_range;
     check("all-max negative", -8192, -32768);   // die sum -131072, the 18-bit minimum exactly
     check("FM high, drums low", 8191, -32768);
     check("FM low, drums high", -8192, 32767);
+    check("exact +rail", 1000, 20767);          // die sum +32767
+    check("just over +rail", 1000, 20768);      // die sum +32768 -> rails +32767
+    check("exact -rail", -1000, -20768);        // die sum -32768
+    check("just under -rail", -1000, -20769);   // die sum -32769 -> rails -32768
     check("just under +rail", 1000, 20700);
     check("just over -rail", -1000, -20700);
     check("in range", 100, 1000);

@@ -33,12 +33,12 @@ module jtopna(
     output  signed  [19:0] fm_snd_left,
     output          [11:0] psg_snd,
     // LOCAL CHANGE -- the RHYTHM_ROM write seam. The LOCAL-tagged ports and
-    // connections in this file are its differences from upstream (docs/dev/opna-vendoring.md
+    // connections in this file are its differences from upstream (NOTICE part 3
     // lists them). These three inputs wire the write port the
     // RHYTHM_ROM instance below always exposed (upstream leaves it unconnected,
     // so `we` was tied to 0); pc9821_opna drives them from
     // pc9821_rhythm_loader. See src/opna/rhythm_rom/RHYTHM_ROM.v and
-    // docs/dev/opna-vendoring.md.
+    // NOTICE (part 3).
     input           rhythm_we,
     input   [11:0]  rhythm_waddr,
     input   [15:0]  rhythm_wdata,

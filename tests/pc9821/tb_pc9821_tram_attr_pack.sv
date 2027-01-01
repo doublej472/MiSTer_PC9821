@@ -60,7 +60,7 @@ module tb_pc9821_tram_attr_pack;
       .clk(clk), .rst_n(!reset),
       .cpu_addr(tram_addr), .cpu_din(tram_din), .cpu_we(tram_we), .cpu_dout(tram_dout),
       .pixel_ce(vid_ce), .vid_addr(vid_addr), .vid_q(vid_q),
-      .mode1_bit6(mode1_bit6), .cfg_fdd_mode(3'd0));
+      .mode1_bit6(mode1_bit6), .boot_order_sel(3'd0));
   wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
@@ -70,10 +70,9 @@ module tb_pc9821_tram_attr_pack;
   reg font_req = 0;
   wire font_word_valid;
   wire [31:0] font_word_data;
-  wire [31:0] fmem_addr, fmem_din;
-  wire fmem_valid, fmem_write;
-  wire [3:0] fmem_be;
-  wire [7:0] fmem_burstcount;
+  wire [26:0] fmem_addr;
+  wire        fmem_valid;
+  wire  [3:0] fmem_burst;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
@@ -150,10 +149,9 @@ module tb_pc9821_tram_attr_pack;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
   wire peg_line_sel, peg_line_ready;
-  wire [31:0] pmem_addr, pmem_din;
-  wire pmem_valid, pmem_write;
-  wire  [3:0] pmem_be;
-  wire  [7:0] pmem_burstcount;
+  wire [26:0] pmem_addr;
+  wire        pmem_valid;
+  wire  [3:0] pmem_burst;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
@@ -170,6 +168,8 @@ module tb_pc9821_tram_attr_pack;
   reg        mode2_16color = 1'b0;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
+  wire cpu_reset_n = 1'b1;
+  wire cpu_mem_busy;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
   // ==== THE BACKEND: the bridge's launch/ack contract, minus the hiding $fatal ====
   localparam integer ACK_LAT  = 4;

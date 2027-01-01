@@ -1,4 +1,5 @@
 `timescale 1ns/1ps
+`include "pc9821_ide_addr_decode.svh"
 
 // ==== WHAT THIS PROVES ====
 // The ATA's transfer context reaches the stall record's new ALB and ASE fields end to end: ALB is current_lba, the LBA the in-flight or last READ SECTORS started at, and it names the sector a transfer stopped on; ASE packs the task file's {sector_count, error_reg} high half first, so it reads 0101 at reset (the error register's 0x01 diagnostic value), 0400 while a 4-sector read of LBA 0x00123456 runs, and 0404 when the block engine fails that read - error_reg 0x04 ABRT (abort_command, NP2kai cmdabort's 0x41 class) with abort reason 1 (block engine error) in the ATA word above - which is the pair a capture needs to tell 'the guest never issued a command' from 'our own block engine failed'.
@@ -30,10 +31,11 @@ module tb_pc9821_ata_ctx;
   wire [31:0] ata_dbg_lba;
   wire [15:0] ata_dbg_sec;
 
+  `PC9821_ATA_ADDR_DECODE(ata_dec, io_addr)
   pc9821_ata dut (
 
       .clk(clk), .rst_n(rst_n),
-      .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
+      .io_rd(io_rd), .io_wr(io_wr), .tf_sel(ata_dec_tf_sel), .tf_reg(ata_dec_tf_reg), .ctl_sel(ata_dec_ctl_sel), .ctl_addr(ata_dec_ctl_addr), .aux_sel(ata_dec_aux_sel), .aux_reg(ata_dec_aux_reg), .io_din(io_din),
       .io_dout(io_dout),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .block_read(block_read), .block_write(block_write), .block_lba(block_lba),

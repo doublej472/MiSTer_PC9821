@@ -47,10 +47,9 @@ module tb_pc9821_pegc_scan_dot;
   reg  [14:0] scan_line_base = 15'd0;
   wire  [7:0] packed_idx;
   wire        peg_line_sel, peg_line_ready;
-  wire [31:0] p_addr, p_din;
-  wire  [3:0] p_be;
-  wire  [7:0] p_burst;
-  wire        p_valid, p_write, p_ready, p_resp_valid;
+  wire [16:0] p_word_addr;
+  wire  [3:0] p_burst;
+  wire        p_valid, p_ready, p_resp_valid;
   wire [31:0] p_dout;
 
   wire  [6:0] rd_col = h_active ? hdot[9:3] : 7'd0;
@@ -64,9 +63,7 @@ module tb_pc9821_pegc_scan_dot;
       .line_rd_addr(rd_col), .line_rd_sel(peg_line_sel),
       .dot_in_col(hdot[2:0]), .dot_ce(pixel_ce), .line_rd_act(h_active),
       .packed_idx(packed_idx), .line_sel(peg_line_sel), .line_ready(peg_line_ready),
-      .peg_base(PEG_BASE),
-      .mem_addr(p_addr), .mem_valid(p_valid), .mem_write(p_write),
-      .mem_be(p_be), .mem_burstcount(p_burst), .mem_din(p_din),
+      .mem_word_addr(p_word_addr), .mem_valid(p_valid), .mem_burst(p_burst),
       .mem_ready(p_ready), .mem_dout(p_dout), .mem_resp_valid(p_resp_valid)
   );
 
@@ -79,8 +76,8 @@ module tb_pc9821_pegc_scan_dot;
     end else begin
       if (!ld_busy && p_valid && p_ready) begin
         ld_busy <= 1'b1;
-        ld_left <= {1'b0, p_burst};
-        ld_w    <= (p_addr - PEG_BASE) >> 2;
+        ld_left <= {5'd0, p_burst};
+        ld_w    <= p_word_addr[8:0];
       end else if (ld_busy) begin
         ld_w <= ld_w + 9'd1;
         if (ld_left == 9'd1) ld_busy <= 1'b0;
@@ -107,7 +104,7 @@ module tb_pc9821_pegc_scan_dot;
       .line_rd_addr(), .line_rd_sel(),
       .pal_mode16(1'b1), .pal_dig(32'h0000_0000),
       .pal_wr_en(1'b0), .pal_wr_idx(4'd0), .pal_wr_chan(2'd0), .pal_wr_data(4'd0),
-      .pegc_256(1'b1), .fold_bypass(1'b1), .packed_idx(packed_idx),
+      .pegc_256(1'b1), .packed_idx(packed_idx),
       .pal256_wr_en(p256_we), .pal256_wr_idx(p256_widx),
       .pal256_wr_chan(p256_wchan), .pal256_wr_data(p256_wdata),
       .comp_rule(2'b00), .grph_disp(1'b1),

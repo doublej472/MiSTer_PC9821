@@ -100,7 +100,7 @@ module tb_pc9821_fdc_xfdw;
   pc9821_fdc #(.SYS_CLOCK_HZ(SYS_HZ)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
-      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq), .res_done(),
+      .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
@@ -771,6 +771,43 @@ module tb_pc9821_fdc_xfdw;
     res7(8'h40, 8'h04, 8'h10, 8'h48, 8'h00, 8'h08, 0, "W3 MFM WRITE DATA against FM R8");
     expect8(imgD[D_T144 + 7 * 1040 + 7], 8'h10, "W3: FM header del_flg untouched by MFM write");
     expect8(imgD[D_T144 + 7 * 1040 + 8], 8'hB0, "W3: FM header status untouched by MFM write");
+
+    // SPECIFY + SEEK ladder from docs/probes/XAUTO-XE10-FDW.TXT:36-56 (s=C1/AF/DF, 0->1->0->10->0->40->0):
+    // every SEEK reports MSR=0x10 after its parameter, completes with ST0=0x20 and exact PCN (01/00/0A/00/28/00),
+    // and completes strictly faster than the real Xe10's 40-track seek (art=50638 = 164.8 ms at s=C1, :41).
+    begin : xauto_fdw_seek_ladder
+      reg [7:0] srt_tbl [0:2];
+      reg [7:0] cyl_tbl [0:5];
+      integer   si, ci;
+      realtime  t_seek0, dt_seek;
+      srt_tbl[0] = 8'hC1; srt_tbl[1] = 8'hAF; srt_tbl[2] = 8'hDF;
+      cyl_tbl[0] = 8'h01; cyl_tbl[1] = 8'h00; cyl_tbl[2] = 8'h0A;
+      cyl_tbl[3] = 8'h00; cyl_tbl[4] = 8'h28; cyl_tbl[5] = 8'h00;
+      for (si = 0; si < 3; si = si + 1) begin
+        wr8(3'd1, 8'h03); wr8(3'd1, srt_tbl[si]); wr8(3'd1, 8'h02); // SPECIFY (DMA)
+        wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);                         // RECALIBRATE
+        wait_irq("XAUTO-FDW RECAL");
+        wr8(3'd1, 8'h08); get_result;
+        expect8(g_rs[0], 8'h20, "XAUTO-FDW RECAL ST0");
+        expect8(g_rs[1], 8'h00, "XAUTO-FDW RECAL PCN");
+        for (ci = 0; ci < 6; ci = ci + 1) begin
+          t_seek0 = $realtime;
+          wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, cyl_tbl[ci]);
+          rd8(3'd0);
+          expect8(rd_val, 8'h10, "XAUTO-FDW SEEK MSR after parameter");
+          wait_irq("XAUTO-FDW SEEK");
+          dt_seek = $realtime - t_seek0;
+          wr8(3'd1, 8'h08); get_result;
+          expect8(g_rs[0], 8'h20, "XAUTO-FDW SEEK ST0");
+          expect8(g_rs[1], cyl_tbl[ci], "XAUTO-FDW SEEK PCN");
+          if (si == 0 && ci == 4 && dt_seek >= 164_800_000.0) begin
+            $display("  FAIL: XAUTO-FDW s=C1 0->40 seek took %.1f ms, slower than Xe10's 164.8 ms (art=50638)",
+                     dt_seek / 1_000_000.0);
+            fails = fails + 1;
+          end
+        end
+      end
+    end
 
     // ==== VERDICT ====
     if (fails == 0) begin

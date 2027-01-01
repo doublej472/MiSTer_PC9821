@@ -11,6 +11,7 @@ module tb_pc9821_block_io;
   always #5 clk = ~clk;
   reg rst_n = 0;
   reg img_mounted = 0, img_readonly = 0;
+  reg win_flush_en = 1;
   reg [63:0] img_size = 0;
   wire mounted, readonly;
   wire [31:0] capacity;
@@ -23,6 +24,7 @@ module tb_pc9821_block_io;
   wire [7:0] buf_rd_addr;
   reg [15:0] buf_rd_data = 0;
   wire [31:0] sd_lba;
+  wire [5:0] sd_blk_cnt;
   wire sd_rd, sd_wr;
   wire [15:0] sd_buff_din;
   reg sd_ack = 0, sd_buff_wr = 0;
@@ -48,7 +50,7 @@ module tb_pc9821_block_io;
       .req_write(req_write),
       .req_lba(req_lba),
       .req_window(1'b1),
-      .win_flush(img_mounted),
+      .win_flush(win_flush_en && img_mounted),
       .req_done(req_done),
       .req_error(req_error),
       .buf_we(buf_we),
@@ -57,6 +59,7 @@ module tb_pc9821_block_io;
       .buf_rd_addr(buf_rd_addr),
       .buf_rd_data(buf_rd_data),
       .sd_lba(sd_lba),
+      .sd_blk_cnt(sd_blk_cnt),
       .sd_rd(sd_rd),
       .sd_wr(sd_wr),
       .sd_ack(sd_ack),
@@ -85,7 +88,7 @@ module tb_pc9821_block_io;
     integer b, w, nb;
     reg [31:0] base;
     begin
-      nb = dut.sd_blk_cnt + 1;
+      nb = sd_blk_cnt + 1;
       base = sd_lba;
       @(negedge clk);
       sd_ack = 1;
@@ -319,7 +322,7 @@ module tb_pc9821_block_io;
     pulse_request(32'd10); host_serve(4'd1);
     pulse_request(32'd11); host_serve(4'd1);
     pulse_request(32'd12);
-    if (!sd_rd || dut.sd_blk_cnt == 6'd0) fail("window case: the third sequential read did not burst");
+    if (!sd_rd || sd_blk_cnt == 6'd0) fail("window case: the third sequential read did not burst");
     host_serve(4'd1);
     done_count = 0; done_err_count = 0;
     pulse_request(32'd13);
@@ -350,7 +353,7 @@ module tb_pc9821_block_io;
     pulse_request(32'd10); host_serve(4'd1);
     pulse_request(32'd11); host_serve(4'd1);
     pulse_request(32'd12);
-    if (!sd_rd || dut.sd_blk_cnt == 6'd0) fail("write case: the third sequential read did not burst");
+    if (!sd_rd || sd_blk_cnt == 6'd0) fail("write case: the third sequential read did not burst");
     host_serve(4'd1);
     pulse_write_request(32'd16);
     if (!sd_wr || sd_lba !== 32'd16) fail("write case: the write of LBA 16 did not reach hps_io");
@@ -372,6 +375,76 @@ module tb_pc9821_block_io;
           word_index = 256;
         end
     end
+
+    // Standalone (EXT_MEDIA=0) remount with win_flush tied low still flushes the cache window.
+    win_flush_en = 1'b0;
+    pulse_mount(64'd512 * 100, 1'b0);
+    pulse_request(32'd20); host_serve(4'd4);
+    pulse_request(32'd21); host_serve(4'd4);
+    pulse_request(32'd22);
+    if (!sd_rd || sd_blk_cnt == 6'd0) fail("standalone remount case: third sequential read did not burst");
+    host_serve(4'd4);
+    pulse_mount(64'd512 * 100, 1'b0);
+    done_count = 0; done_err_count = 0;
+    pulse_request(32'd23);
+    if (!sd_rd || sd_lba !== 32'd23)
+      fail("standalone remount with win_flush=0 served stale LBA 23 from cache");
+    else begin
+      host_serve(4'd5);
+      if (done_count != 1 || done_err_count != 0) fail("standalone remount fresh read failed");
+      for (word_index = 0; word_index < 256; word_index = word_index + 1)
+        if (cap[word_index] !== hword(4'd5, 32'd23, word_index)) begin
+          fail("standalone remount LBA 23 did not return new image data");
+          word_index = 256;
+        end
+    end
+
+    // Same-cycle req_read + img_mounted (with win_flush=0) must not replay stale cached data.
+    pulse_request(32'd30); host_serve(4'd6);
+    pulse_request(32'd31); host_serve(4'd6);
+    pulse_request(32'd32); host_serve(4'd6);
+    done_count = 0; done_err_count = 0;
+    @(negedge clk);
+    img_size = 64'd512 * 100; img_readonly = 1'b0; img_mounted = 1'b1;
+    req_lba = 32'd33; req_read = 1'b1;
+    @(posedge clk);
+    @(negedge clk);
+    img_mounted = 1'b0; req_read = 1'b0;
+    if (!sd_rd || sd_lba !== 32'd33)
+      fail("same-cycle req_read + img_mounted replayed stale cached LBA 33");
+    else begin
+      host_serve(4'd7);
+      if (done_count != 1 || done_err_count != 0) fail("same-cycle mount+read did not complete cleanly");
+      for (word_index = 0; word_index < 256; word_index = word_index + 1)
+        if (cap[word_index] !== hword(4'd7, 32'd33, word_index)) begin
+          fail("same-cycle mount+read LBA 33 did not return new image data");
+          word_index = 256;
+        end
+    end
+
+    // Same-cycle remount (100->10-sector read-only) + new request must judge against new metadata.
+    pulse_mount(64'd512 * 100, 1'b0);
+    if (!mounted || readonly || capacity !== 32'd100) fail("same-cycle shrink setup: expected 100-sector RW");
+    @(negedge clk);
+    img_size = 64'd512 * 10; img_readonly = 1'b1; img_mounted = 1'b1;
+    req_lba = 32'd50; req_read = 1'b1;
+    @(posedge clk);
+    @(negedge clk);
+    img_mounted = 1'b0; req_read = 1'b0;
+    if (!req_done || !req_error || sd_rd || busy)
+      fail("same-cycle remount 100->10 + read LBA 50 was not rejected immediately");
+    if (!mounted || !readonly || capacity !== 32'd10)
+      fail("same-cycle remount 100->10 did not latch new metadata");
+
+    pulse_mount(64'd512 * 100, 1'b0);
+    @(negedge clk);
+    img_size = 64'd512 * 10; img_readonly = 1'b1; img_mounted = 1'b1;
+    req_lba = 32'd2; req_write = 1'b1;
+    @(posedge clk);
+    @(negedge clk);
+    img_mounted = 1'b0; req_write = 1'b0;
+    if (!req_done || !req_error || sd_wr || busy)
+      fail("same-cycle remount RW->RO + write LBA 2 was not rejected immediately");
 
   // ==== VERDICT ====
 

@@ -74,7 +74,9 @@ module tb_pc9821_iobus;
 
   reg device_rd_hold = 1'b0;
   reg device_wr_wait = 1'b0;
-  reg [10:0] gdc_ff2_state = 11'd0;
+  reg [10:0] gdc_ff2_base = 11'd0;
+  reg [4:0]  gdc_ff2_ext = 5'd0;
+  wire [15:0] gdc_ff2_state = {gdc_ff2_ext, gdc_ff2_base};
   wire        mouse_irq;
   reg  [24:0] ps2_mouse = 25'd0;
 /* verilator lint_off UNUSEDSIGNAL */
@@ -115,19 +117,19 @@ module tb_pc9821_iobus;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1), .FF2_W(16)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   reg  gate_cpu_run = 1'b1, gate_hps_apply_reset = 1'b0, gate_mem_busy = 1'b0;
   wire gate_cpu_reset_n;
   pc9821_cpu_reset_gate u_reset_gate (
     .clk(clk), .reset(reset), .cpu_run(gate_cpu_run), .hps_apply_reset(gate_hps_apply_reset),
-    .cpu_reset_req(cpu_reset_req), .mem_busy(gate_mem_busy), .cpu_reset_n(gate_cpu_reset_n)
+    .cpu_reset_req(cpu_reset_req), .mem_busy(gate_mem_busy), .cpu_drain_busy(1'b0), .cpu_reset_n(gate_cpu_reset_n)
   );
   reg gate_high_while_seeding = 1'b0;
   reg seed_monitor_armed = 1'b0;
   always @(posedge clk)
-    if (seed_monitor_armed && dut.sdip_seq_active && gate_cpu_reset_n) gate_high_while_seeding <= 1'b1;
+    if (seed_monitor_armed && cpu_reset_req && gate_cpu_reset_n) gate_high_while_seeding <= 1'b1;
 
   integer errors = 0;
   integer flush_pulses = 0;
@@ -202,7 +204,7 @@ module tb_pc9821_iobus;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -221,7 +223,7 @@ module tb_pc9821_iobus;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -241,7 +243,7 @@ module tb_pc9821_iobus;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -270,7 +272,7 @@ module tb_pc9821_iobus;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -292,7 +294,7 @@ module tb_pc9821_iobus;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -317,7 +319,7 @@ module tb_pc9821_iobus;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
   // ==== CHECKS ====
@@ -330,7 +332,12 @@ module tb_pc9821_iobus;
     // 0x063C resets to the IDE bank: the Xe10 reads FC (docs/probes/D8BANK-XE10.TXT), and
     // the authentic ITF copies the IDE option ROM out of 0xD8000 before it writes the port.
     if (d8_bank !== 2'd0) fail("0x063C does not reset to the IDE bank (bits 1-0 = 00)");
-    for (integer k = 0; k < 24; k = k + 1) sdip_powerup_shadow[k] = dut.iobus_mem[k];
+    repeat (26) @(posedge clk);
+    write_byte(16'h8F1F, 8'h00);
+    for (integer k = 0; k < 12; k = k + 1) read_raw(16'h841E + (k << 8), sdip_powerup_shadow[k]);
+    write_byte(16'h8F1F, 8'h40);
+    for (integer k = 0; k < 12; k = k + 1) read_raw(16'h841E + (k << 8), sdip_powerup_shadow[12 + k]);
+    write_byte(16'h8F1F, 8'h00);
 
     begin : io_access_time
       localparam integer IO_MIN_HOLD = 4;
@@ -388,8 +395,11 @@ module tb_pc9821_iobus;
     reset = 1; repeat (2) @(posedge clk); reset = 0;
     repeat (2) @(posedge clk);
     // docs/probes/XUNI-XE10-MEMRW.TXT at 32 MiB, in its order; 0x80 and 0x01 last, where they keep
-    // this bench's own writes above.
+    // this bench's own writes above. Also assert read-only stability of 0x0530/0x0531 at cell 0x89
+    // (0xF9/0x1E twice without writing 0x0531: docs/probes/MEMSW-XE10-MEMSW0.TXT:145-146).
     msw_is(8'h79, 8'h10); msw_is(8'hF9, 8'h1E);
+    read_byte(16'h0530, 8'hF9); read_byte(16'h0530, 8'hF9);
+    read_byte(16'h0531, 8'h1E); read_byte(16'h0531, 8'h1E);
     msw_is(8'h00, 8'h10); msw_is(8'h02, 8'h20); msw_is(8'h03, 8'h20);
     msw_is(8'h04, 8'h20); msw_is(8'h05, 8'h20); msw_is(8'h06, 8'h7E); msw_is(8'h07, 8'h7E);
     msw_is(8'h08, 8'h10); msw_is(8'h09, 8'h10);
@@ -417,6 +427,15 @@ module tb_pc9821_iobus;
     write_byte(16'h0037, 8'h04);
     read_byte(16'h0035, 8'hA1);
     write_byte(16'h0037, 8'h05);
+    read_byte(16'h0035, 8'hA5);
+    // V-RTL-12: 8255A / uPD71055 BSR decode ignores bits [6:4] whenever bit 7 is 0 (0x10..0x7F).
+    write_byte(16'h0037, 8'h14);  // clear bit 2 with bits[6:4]=001
+    read_byte(16'h0035, 8'hA1);
+    write_byte(16'h0037, 8'h75);  // set bit 2 with bits[6:4]=111
+    read_byte(16'h0035, 8'hA5);
+    write_byte(16'h0037, 8'h5E);  // clear bit 7 with bits[6:4]=101
+    read_byte(16'h0035, 8'h25);
+    write_byte(16'h0037, 8'h3F);  // set bit 7 with bits[6:4]=011
     read_byte(16'h0035, 8'hA5);
     // docs/probes/KIT13-XE10-PECHO.TXT:56 `X PECHO M37 c0=B8 c1=00 c2=B8`: the mode word 92 clears port C, and the
     // eight bit set/reset writes put it back.
@@ -549,13 +568,22 @@ module tb_pc9821_iobus;
       errors = errors + 1;
     end
 
+    // docs/probes/SHBANK-XE10.TXT ALU 10: 0x043D=0x10 keeps the 0x043F bank latch (bank 3),
+    // and switching from TOP (0x043D=0x02) back to bank 3 via 0x043D=0x10 emits one L1 flush.
     clear_flush_log();
     write_byte(16'h043D, 8'h10);
-    if (top_bank != 4'd8) begin
-      $display("FAIL ITF reselect top_bank=%0d", top_bank);
+    if (top_bank != 4'd3) begin
+      $display("FAIL ALU 10 reselect top_bank=%0d (want bank 3)", top_bank);
       errors = errors + 1;
     end
-    check_flush_once("ITF flush (one whole-L1 request)");
+    write_byte(16'h043D, 8'h02);
+    clear_flush_log();
+    write_byte(16'h043D, 8'h10);
+    if (top_bank != 4'd3) begin
+      $display("FAIL 0x043D=0x10 from TOP top_bank=%0d (want bank 3)", top_bank);
+      errors = errors + 1;
+    end
+    check_flush_once("0x043D=0x10 bank flush (one whole-L1 request)");
 
     if (win0_sel !== 8'h08) begin
       $display("FAIL 0x0461 reset value %02x, expected 08", win0_sel);
@@ -859,7 +887,8 @@ module tb_pc9821_iobus;
     if (d8_bank !== 2'd1) fail("0x063C = FD does not select bank 1");
     write_byte(16'h063C, 8'hFC);
     read_byte(16'h063C, 8'hFC);
-    read_byte(16'h043F, 8'hC4);
+    // Earlier writes left rom_bank_43f=3 (0xE6) and EMS bit=1 (0x22): RISKY-XE10-43F.TXT -> 0x35.
+    read_byte(16'h043F, 8'h35);
 
     read_byte(16'h041E, 8'hFF);
     read_byte(16'h8F1F, 8'hFF);
@@ -945,6 +974,64 @@ module tb_pc9821_iobus;
       write_byte(16'h9894, 8'hF0);
       read_raw(16'h9894, value);
       if (value !== 8'hF8) fail("W989 9894 F0: the put-back moved 0x9894 off the machine's F8");
+      // docs/probes/RISKY-XE10-989B.TXT: low nibble 3:0 is stored when high nibble is 0;
+      // non-zero high nibbles (10, 18, 80, 88, FF) leave the latch unchanged from both F0 and F8.
+      begin : chk_989b
+        reg [15:0] p989;
+        integer pi;
+        for (pi = 0; pi < 2; pi = pi + 1) begin
+          p989 = (pi == 0) ? 16'h9892 : 16'h9894;
+          write_byte(p989, 8'h00); write_byte(p989, 8'h01); read_raw(p989, value);
+          if (value !== 8'hF1) fail("989B: 01 did not read F1");
+          write_byte(p989, 8'h00); write_byte(p989, 8'h02); read_raw(p989, value);
+          if (value !== 8'hF2) fail("989B: 02 did not read F2");
+          write_byte(p989, 8'h00); write_byte(p989, 8'h04); read_raw(p989, value);
+          if (value !== 8'hF4) fail("989B: 04 did not read F4");
+          write_byte(p989, 8'h00); write_byte(p989, 8'h07); read_raw(p989, value);
+          if (value !== 8'hF7) fail("989B: 07 did not read F7");
+          write_byte(p989, 8'h00); write_byte(p989, 8'h0F); read_raw(p989, value);
+          if (value !== 8'hFF) fail("989B: 0F did not read FF");
+          write_byte(p989, 8'h00); write_byte(p989, 8'h18); read_raw(p989, value);
+          if (value !== 8'hF0) fail("989B: 18 after 00 moved latch off F0");
+          write_byte(p989, 8'h08); write_byte(p989, 8'h80); read_raw(p989, value);
+          if (value !== 8'hF8) fail("989B: 80 after 08 moved latch off F8");
+          write_byte(p989, 8'h88); read_raw(p989, value);
+          if (value !== 8'hF8) fail("989B: 88 after 08 moved latch off F8");
+          write_byte(p989, 8'h07); read_raw(p989, value);
+          if (value !== 8'hF7) fail("989B: 07 after 08 did not read F7");
+          write_byte(p989, 8'h00); read_raw(p989, value);
+          if (value !== 8'hF0) fail("989B: 00 did not clear latch back to F0");
+        end
+      end
+
+      // docs/probes/SHBANK-XE10.TXT: 0x043D bit 1 and 0x043F=Ex are two independent latches.
+      // AFT: 043D=02, 043F=E0/EE, 043D=00 shows bank 0/7 (not ITF); RE0: 043D=00, 043F=EE, 043D=00 stays bank 7;
+      // UND: 043D=02, 043F=E0 stays TOP; ALU: 043D=00, 043F=EE, 043D=10/18 stays bank 7, 043D=12 shows TOP.
+      begin : chk_shbank
+        write_byte(16'h043D, 8'h02);
+        write_byte(16'h043F, 8'hE0);
+        if (top_bank !== 4'd9) fail("SHBANK UND E0: 043D=02 043F=E0 did not stay TOP");
+        write_byte(16'h043D, 8'h00);
+        if (top_bank !== 4'd0) fail("SHBANK AFT E0: 043D=02 043F=E0 043D=00 did not show bank 0");
+        write_byte(16'h043D, 8'h02);
+        write_byte(16'h043F, 8'hEE);
+        if (top_bank !== 4'd9) fail("SHBANK UND EE: 043D=02 043F=EE did not stay TOP");
+        write_byte(16'h043D, 8'h00);
+        if (top_bank !== 4'd7) fail("SHBANK AFT EE: 043D=02 043F=EE 043D=00 did not show bank 7");
+        write_byte(16'h043D, 8'h00);
+        if (top_bank !== 4'd7) fail("SHBANK RE0 EE: second 043D=00 did not keep bank 7");
+        write_byte(16'h043D, 8'h10);
+        if (top_bank !== 4'd7) fail("SHBANK ALU 10: 043D=10 did not keep bank 7");
+        write_byte(16'h043D, 8'h18);
+        if (top_bank !== 4'd7) fail("SHBANK ALU 18: 043D=18 did not keep bank 7");
+        write_byte(16'h043D, 8'h12);
+        if (top_bank !== 4'd9) fail("SHBANK ALU 12: 043D=12 did not show TOP");
+        // Restore ITF bank 4
+        write_byte(16'h043D, 8'h00);
+        write_byte(16'h043F, 8'hE8);
+        if (top_bank !== 4'd4) fail("SHBANK restore: 043D=00 043F=E8 did not show ITF bank 4");
+      end
+
       // The POST's bit-3 branch clears both with 00 before its reset (BANK4@0x4AF5-0x4AFE:
       // `mov dx,0x9894`, `mov al,0`, `out dx,al`, `mov dx,0x9892`, `mov al,0`, `out dx,al`).
       write_byte(16'h9894, 8'h00);
@@ -987,7 +1074,8 @@ module tb_pc9821_iobus;
         fail("out 0xF0 moved the ROM window bank");
       read_byte(16'h00F0, 8'hA9);
       read_byte(16'h9892, 8'hF0);
-      read_byte(16'h043F, 8'hC4);
+      // rom_bank_43f=4 (0xE8) and EMS bit=1 (0x22) survive out 0xF0: RISKY-XE10-43F.TXT -> 0xC5.
+      read_byte(16'h043F, 8'hC5);
       if (unmapped_writes != uw0 || unmapped_reads != ur0)
         fail("out 0xF0 traffic counted as unmapped");
       write_byte(16'h00F0, 8'h00);
@@ -1076,7 +1164,12 @@ module tb_pc9821_iobus;
       write_byte(16'h0463, 8'h0C);
       write_byte(16'h1E8E, 8'h81);
       write_byte(16'h043F, 8'h80);
+      write_byte(16'h043F, 8'h22);
+      write_byte(16'hA460, 8'h03);
+      write_byte(16'h043B, 8'h04);
       write_byte(16'h043D, 8'h02);
+      if (ems_state !== 2'd1 || !sound_extend || sys16m_en !== 1'b0)
+        fail("precondition: failed to arm ems_state/sound_extend/sys16m_en before 0x534 reboot");
       if (top_bank != 4'd9) fail("0x043D=0x02 did not map the BIOS top before the reboot");
       write_byte(16'h0037, 8'h92);
       write_byte(16'h0037, 8'h07);
@@ -1105,6 +1198,12 @@ module tb_pc9821_iobus;
       if (win0_sel !== 8'h08 || win0_sel_moved) fail("the 0x534 reboot left window 0 moved");
       read_byte(16'h0463, 8'h0B);
       if (top_shadow_en) fail("the 0x534 reboot left the top-window shadow enabled");
+      // V-RTL-09: soft reboot resets ems_state, 0xA460 sound_extend/a460_b1, and 0x043B sys16m_en_q.
+      if (ems_state !== 2'd0) fail("the 0x534 reboot left ems_state non-zero");
+      if (sound_extend !== 1'b0) fail("the 0x534 reboot left sound_extend set");
+      read_byte(16'hA460, 8'h40);
+      if (sys16m_en !== 1'b1) fail("the 0x534 reboot left sys16m_en disabled");
+      read_byte(16'h043B, 8'hFB);
       if (shadow_reset_pulses != 1)
         fail("the 0x534 reboot did not pulse soft_reboot exactly once");
       shadow_reset_pulses = 0;
@@ -1395,41 +1494,51 @@ module tb_pc9821_iobus;
     end
 
     begin
-      integer k, wrong, partial_seen;
+      integer k, wrong, hold_cycles;
+      reg [7:0] sdip_got;
 
       write_byte(16'h8F1F, 8'h80);
       write_byte(16'h881E, 8'h2A);
       write_byte(16'h891E, 8'h00);
-      @(negedge clk);
-      if (dut.iobus_mem[4] !== 8'h2A || dut.iobus_mem[5] !== 8'h00)
-        fail("the machine-reset seed check is vacuous: the guest writes never moved the store");
+      read_byte(16'h881E, 8'h2A);
+      read_byte(16'h891E, 8'h00);
 
       gate_high_while_seeding = 1'b0;
       seed_monitor_armed = 1'b1;
       reset = 1'b1;
       repeat (3) @(posedge clk);
       reset = 1'b0;
+      @(posedge clk);
       @(negedge clk);
-      if (!dut.sdip_seq_active)
-        fail("the machine-reset strobe did not start the DIP store walk");
       if (!cpu_reset_req)
         fail("the seed walk is running and the CPU's reset hold was NOT requested");
-      partial_seen = 0;
-      while (dut.sdip_seq_active) begin
+      hold_cycles = 0;
+      while (cpu_reset_req) begin
         @(posedge clk);
-        if (!cpu_reset_req)
-          fail("the CPU-reset hold dropped while the seed walk was still running");
-        if (dut.sdip_seq_idx <= 5'd5 && dut.iobus_mem[4] === 8'h2A) partial_seen = 1;
+        hold_cycles = hold_cycles + 1;
+        if (hold_cycles > 64) begin
+          fail("the CPU-reset hold never released after the seed walk");
+          break;
+        end
       end
-      if (!partial_seen)
-        fail("the walk was never observed with the store still partly corrupt: the hold check is vacuous");
+      if (hold_cycles < 18)
+        fail("the CPU-reset hold lasted fewer than 18 cycles on a 3-cycle reset: the hold check is vacuous");
       if (gate_high_while_seeding)
         fail("the CPU's reset_n was high while the store walk was writing it");
 
       @(negedge clk);
       wrong = 0;
-      for (k = 0; k < 24; k = k + 1)
-        if (dut.iobus_mem[k] !== sdip_powerup_shadow[k]) wrong = wrong + 1;
+      write_byte(16'h8F1F, 8'h00);
+      for (k = 0; k < 12; k = k + 1) begin
+        read_raw(16'h841E + (k << 8), sdip_got);
+        if (sdip_got !== sdip_powerup_shadow[k]) wrong = wrong + 1;
+      end
+      write_byte(16'h8F1F, 8'h40);
+      for (k = 0; k < 12; k = k + 1) begin
+        read_raw(16'h841E + (k << 8), sdip_got);
+        if (sdip_got !== sdip_powerup_shadow[12 + k]) wrong = wrong + 1;
+      end
+      write_byte(16'h8F1F, 8'h00);
       if (wrong != 0) begin
         $display("FAIL the machine-reset seed left %0d of 24 store bytes off the power-up image", wrong);
         errors = errors + 1;
@@ -1446,23 +1555,254 @@ module tb_pc9821_iobus;
       repeat (40) @(posedge clk);
       reset = 1'b0;
       repeat (3) @(posedge clk);
-      if (dut.sdip_seq_active)
-        fail("a reset window longer than the walk left the walk running at the release");
       if (cpu_reset_req)
         fail("a reset window longer than the walk still asked for a CPU-reset hold: the boot golden would move");
       wrong = 0;
-      for (k = 0; k < 24; k = k + 1)
-        if (dut.iobus_mem[k] !== sdip_powerup_shadow[k]) wrong = wrong + 1;
+      write_byte(16'h8F1F, 8'h00);
+      for (k = 0; k < 12; k = k + 1) begin
+        read_raw(16'h841E + (k << 8), sdip_got);
+        if (sdip_got !== sdip_powerup_shadow[k]) wrong = wrong + 1;
+      end
+      write_byte(16'h8F1F, 8'h40);
+      for (k = 0; k < 12; k = k + 1) begin
+        read_raw(16'h841E + (k << 8), sdip_got);
+        if (sdip_got !== sdip_powerup_shadow[12 + k]) wrong = wrong + 1;
+      end
+      write_byte(16'h8F1F, 8'h00);
       if (wrong != 0) begin
         $display("FAIL the long-window seed left %0d of 24 store bytes off the power-up image", wrong);
         errors = errors + 1;
       end
       write_byte(16'h8F1F, 8'h80);
       write_byte(16'h881E, 8'h2A);
+      repeat (5) @(posedge clk);
       read_byte(16'h881E, 8'h2A);
+      if (cpu_reset_req)
+        fail("the machine-reset seed is still asserting cpu_reset_req after it completed");
+    end
+
+    // ---- 0x043F readback (docs/probes/RISKY-XE10-43F.TXT, docs/probes/RISKY-XE10-43FSEQ.TXT) ----
+    // Fail-first against the old constant 0xC4 readback.
+    begin : chk_43f_readback
+      // Verbatim 256-row capture replay from docs/probes/RISKY-XE10-43F.TXT in exact probe order:
+      // each entry is {write_val, r1, r3} where r1 is read after 0x043F <- write_val and r3 is read
+      // after the probe's put-back (0x043F <- 0x20, 0x043D <- 0x02). Low 7 bits match 256/256;
+      // bit 7 floats on the Xe10 on bank 2/3 (r1 on E5/E6; r3 on E4/E5/E7), while the core drives
+      // bank[2] deterministically (pc9821_iobus.sv).
+      localparam [23:0] RISKY_43F [0:255] = '{
+        24'h20C4C4, 24'h21C4C4, 24'h22C5C4, 24'h23C5C4, 24'h24C4C4, 24'h25C4C4, 24'h26C5C4, 24'h27C5C4,
+        24'h28C4C4, 24'h29C4C4, 24'h2AC5C4, 24'h2BC5C4, 24'h2CC4C4, 24'h2DC4C4, 24'h2EC5C4, 24'h2FC5C4,
+        24'h80C4C4, 24'h81C4C4, 24'h82C6C6, 24'h83C6C6, 24'h84C4C4, 24'h85C4C4, 24'h86C6C6, 24'h87C6C6,
+        24'h88C4C4, 24'h89C4C4, 24'h8AC6C6, 24'h8BC6C6, 24'h8CC4C4, 24'h8DC4C4, 24'h8EC6C6, 24'h8FC6C6,
+        24'hE00606, 24'hE10606, 24'hE21616, 24'hE31616, 24'hE426A6, 24'hE5A6A6, 24'hE6B636, 24'hE736B6,
+        24'hE8C6C6, 24'hE9C6C6, 24'hEAD6D6, 24'hEBD6D6, 24'hECE6E6, 24'hEDE6E6, 24'hEEF6F6, 24'hEFF6F6,
+        24'hA0F6F6, 24'hA1F6F6, 24'hA2F6F6, 24'hA3F6F6, 24'hA4F6F6, 24'hA5F6F6, 24'hA6F6F6, 24'hA7F6F6,
+        24'hA8F6F6, 24'hA9F6F6, 24'hAAF6F6, 24'hABF6F6, 24'hACF6F6, 24'hADF6F6, 24'hAEF6F6, 24'hAFF6F6,
+        24'hC0F2F2, 24'hC1F2F2, 24'hC2F6F6, 24'hC3F6F6, 24'hC4FAFA, 24'hC5FAFA, 24'hC6FEFE, 24'hC7FEFE,
+        24'hC8F2F2, 24'hC9F2F2, 24'hCAF6F6, 24'hCBF6F6, 24'hCCFAFA, 24'hCDFAFA, 24'hCEFEFE, 24'hCFFEFE,
+        24'h00FEFE, 24'h01FEFE, 24'h02FEFE, 24'h03FEFE, 24'h04FEFE, 24'h05FEFE, 24'h06FEFE, 24'h07FEFE,
+        24'h08FEFE, 24'h09FEFE, 24'h0AFEFE, 24'h0BFEFE, 24'h0CFEFE, 24'h0DFEFE, 24'h0EFEFE, 24'h0FFEFE,
+        24'h10FEFE, 24'h11FEFE, 24'h12FEFE, 24'h13FEFE, 24'h14FEFE, 24'h15FEFE, 24'h16FEFE, 24'h17FEFE,
+        24'h18FEFE, 24'h19FEFE, 24'h1AFEFE, 24'h1BFEFE, 24'h1CFEFE, 24'h1DFEFE, 24'h1EFEFE, 24'h1FFEFE,
+        24'h30FEFE, 24'h31FEFE, 24'h32FFFE, 24'h33FFFE, 24'h34FEFE, 24'h35FEFE, 24'h36FFFE, 24'h37FFFE,
+        24'h38FEFE, 24'h39FEFE, 24'h3AFFFE, 24'h3BFFFE, 24'h3CFEFE, 24'h3DFEFE, 24'h3EFFFE, 24'h3FFFFE,
+        24'h40FEFE, 24'h41FEFE, 24'h42FEFE, 24'h43FEFE, 24'h44FEFE, 24'h45FEFE, 24'h46FEFE, 24'h47FEFE,
+        24'h48FEFE, 24'h49FEFE, 24'h4AFEFE, 24'h4BFEFE, 24'h4CFEFE, 24'h4DFEFE, 24'h4EFEFE, 24'h4FFEFE,
+        24'h50FEFE, 24'h51FEFE, 24'h52FEFE, 24'h53FEFE, 24'h54FEFE, 24'h55FEFE, 24'h56FEFE, 24'h57FEFE,
+        24'h58FEFE, 24'h59FEFE, 24'h5AFEFE, 24'h5BFEFE, 24'h5CFEFE, 24'h5DFEFE, 24'h5EFEFE, 24'h5FFEFE,
+        24'h60FEFE, 24'h61FEFE, 24'h62FEFE, 24'h63FEFE, 24'h64FEFE, 24'h65FEFE, 24'h66FEFE, 24'h67FEFE,
+        24'h68FEFE, 24'h69FEFE, 24'h6AFEFE, 24'h6BFEFE, 24'h6CFEFE, 24'h6DFEFE, 24'h6EFEFE, 24'h6FFEFE,
+        24'h70FEFE, 24'h71FEFE, 24'h72FEFE, 24'h73FEFE, 24'h74FEFE, 24'h75FEFE, 24'h76FEFE, 24'h77FEFE,
+        24'h78FEFE, 24'h79FEFE, 24'h7AFEFE, 24'h7BFEFE, 24'h7CFEFE, 24'h7DFEFE, 24'h7EFEFE, 24'h7FFEFE,
+        24'h90FCFC, 24'h91FCFC, 24'h92FEFE, 24'h93FEFE, 24'h94FCFC, 24'h95FCFC, 24'h96FEFE, 24'h97FEFE,
+        24'h98FCFC, 24'h99FCFC, 24'h9AFEFE, 24'h9BFEFE, 24'h9CFCFC, 24'h9DFCFC, 24'h9EFEFE, 24'h9FFEFE,
+        24'hB0FEFE, 24'hB1FEFE, 24'hB2FEFE, 24'hB3FEFE, 24'hB4FEFE, 24'hB5FEFE, 24'hB6FEFE, 24'hB7FEFE,
+        24'hB8FEFE, 24'hB9FEFE, 24'hBAFEFE, 24'hBBFEFE, 24'hBCFEFE, 24'hBDFEFE, 24'hBEFEFE, 24'hBFFEFE,
+        24'hD0F2F2, 24'hD1F2F2, 24'hD2F6F6, 24'hD3F6F6, 24'hD4FAFA, 24'hD5FAFA, 24'hD6FEFE, 24'hD7FEFE,
+        24'hD8F2F2, 24'hD9F2F2, 24'hDAF6F6, 24'hDBF6F6, 24'hDCFAFA, 24'hDDFAFA, 24'hDEFEFE, 24'hDFFEFE,
+        24'hF00E0E, 24'hF10E0E, 24'hF21E1E, 24'hF31E1E, 24'hF42E2E, 24'hF52E2E, 24'hF63E3E, 24'hF73E3E,
+        24'hF8CECE, 24'hF9CECE, 24'hFADEDE, 24'hFBDEDE, 24'hFCEEEE, 24'hFDEEEE, 24'hFEFEFE, 24'hFFFEFE
+      };
+      reg [7:0] got, wv, exp_r1, exp_r3;
+      integer   idx;
+      // Clean reset baseline: C4 = {bank=4, c4=01, w80=0, ems=0}
+      @(negedge clk); reset = 1'b1; repeat (4) @(posedge clk); @(negedge clk); reset = 1'b0; repeat (2) @(posedge clk);
+      read_byte(16'h043F, 8'hC4);
+      // RISKY-XE10-43FSEQ.TXT representative rows
+      write_byte(16'h043F, 8'h82); read_byte(16'h043F, 8'hC6);
+      write_byte(16'h043F, 8'hC4); read_byte(16'h043F, 8'hCA);
+      write_byte(16'h043F, 8'h80); read_byte(16'h043F, 8'hC8);
+      write_byte(16'h043F, 8'h22); read_byte(16'h043F, 8'hC9);
+      write_byte(16'h043F, 8'hA0); read_byte(16'h043F, 8'hC9);
+      write_byte(16'h043F, 8'hE4); read_byte(16'h043F, 8'h29);
+      write_byte(16'h043F, 8'h20); read_byte(16'h043F, 8'h28);
+      // Full 256-row capture replay in RISKY-XE10-43F.TXT order with 20/02 put-backs
+      @(negedge clk); reset = 1'b1; repeat (4) @(posedge clk); @(negedge clk); reset = 1'b0; repeat (2) @(posedge clk);
+      for (idx = 0; idx < 256; idx = idx + 1) begin
+        wv     = RISKY_43F[idx][23:16];
+        exp_r1 = RISKY_43F[idx][15:8];
+        exp_r3 = RISKY_43F[idx][7:0];
+        write_byte(16'h043F, wv);
+        read_raw(16'h043F, got);
+        if (got[6:0] !== exp_r1[6:0] || ((wv != 8'hE5 && wv != 8'hE6) && got !== exp_r1)) begin
+          $display("FAIL 0x043F capture row %0d val=%02x: read %02x, want %02x", idx, wv, got, exp_r1);
+          errors = errors + 1;
+        end
+        write_byte(16'h043F, 8'h20);
+        write_byte(16'h043D, 8'h02);
+        read_raw(16'h043F, got);
+        if (got[6:0] !== exp_r3[6:0] || ((wv != 8'hE4 && wv != 8'hE5 && wv != 8'hE7) && got !== exp_r3)) begin
+          $display("FAIL 0x043F put-back row %0d val=%02x: read %02x, want %02x", idx, wv, got, exp_r3);
+          errors = errors + 1;
+        end
+      end
+      // Soft reboot (0x534) restores 0x043F readback to C4
+      write_byte(16'h0534, 8'h01);
+      read_byte(16'h043F, 8'hC4);
+    end
+
+    // V-RTL-13: 1-cycle reset lag on p31_lat / seed_src_moved / msw_w19 across OSD RAM-size reset.
+    begin : chk_v_rtl_13
+      // 1) 1-cycle reset after flipping gdc_clock_5m must update port 0x31 immediately (no 1-cycle lag).
+      @(negedge clk); gdc_clock_5m = 1'b0; text_lines_20 = 1'b0; msw_hold = 1'b0; floppy_mode = 2'd1;
+      reset = 1'b1; repeat (30) @(posedge clk); @(negedge clk); reset = 1'b0; repeat (2) @(posedge clk);
+      read_byte(16'h0031, 8'hF3);
+      @(negedge clk); gdc_clock_5m = 1'b1;
+      reset = 1'b1; @(posedge clk); @(negedge clk); reset = 1'b0;
+      @(posedge clk);
+      while (cpu_reset_req) @(posedge clk);
+      read_byte(16'h0031, 8'h73);
+
+      // 2) Strap change on the LAST cycle of a held reset must still re-seed SDIP and port 0x31.
+      @(negedge clk); reset = 1'b1;
+      repeat (30) @(posedge clk);
+      @(negedge clk); gdc_clock_5m = 1'b0; text_lines_20 = 1'b1; msw_hold = 1'b1;
+      @(posedge clk); // last cycle of reset with new straps
+      @(negedge clk); reset = 1'b0;
+      @(posedge clk);
       @(negedge clk);
-      if (dut.iobus_mem[4] !== 8'h2A || dut.sdip_seq_active)
-        fail("the machine-reset seed is still overwriting the store after it completed");
+      if (!cpu_reset_req)
+        fail("V-RTL-13: last-cycle strap change did not launch SDIP seed walk");
+      while (cpu_reset_req) @(negedge clk);
+      read_byte(16'h0031, 8'hEB);
+      read_byte(16'h871E, 8'h9E);
+
+      // 3) Guest write to 0x0530=0x89 (cell 5'h19) must NOT lock out new OSD RAM size after reset,
+      //    while guest NVRAM write to another cell (0x79) still persists across reset.
+      @(negedge clk); gdc_clock_5m = 1'b0; text_lines_20 = 1'b0; msw_hold = 1'b0;
+      cfg_ram_mib = 7'd16;
+      reset = 1'b1; repeat (2) @(posedge clk); @(negedge clk); reset = 1'b0;
+      @(posedge clk);
+      while (cpu_reset_req) @(posedge clk);
+      write_byte(16'h0530, 8'h79); write_byte(16'h0531, 8'h42);
+      write_byte(16'h0530, 8'h89); write_byte(16'h0531, 8'h5A);
+      read_byte(16'h0531, 8'h5A);
+      @(negedge clk); cfg_ram_mib = 7'd32;
+      reset = 1'b1; @(posedge clk); @(negedge clk); reset = 1'b0;
+      @(posedge clk);
+      while (cpu_reset_req) @(posedge clk);
+      msw_is(8'h89, 8'h1E);
+      msw_is(8'h79, 8'h42);
+    end
+
+    // R4 colliding-event check: a guest SDIP write (sdip_guest_we) landing while the 24-cycle
+    // SDIP factory seed walk (sdip_seq_active) is running must stall the walk for 1 cycle rather
+    // than silently skipping the seed write for the active sdip_seq_idx.
+    begin : chk_sdip_guest_we_during_seed
+      integer   k;
+      reg [7:0] sdip_got;
+
+      @(negedge clk);
+      gdc_clock_5m = 1'b0; text_lines_20 = 1'b0; msw_hold = 1'b0; floppy_mode = 2'd1;
+      reset = 1'b1; repeat (30) @(posedge clk); @(negedge clk); reset = 1'b0; repeat (2) @(posedge clk);
+      while (cpu_reset_req) @(posedge clk);
+
+      // Keep sdip_ctrl writable (0x80 persists across 0x0534 soft_reboot) and poison bank A slots 2..11.
+      write_byte(16'h8F1F, 8'h80);
+      for (k = 2; k < 12; k = k + 1)
+        write_byte(16'h841E + (k << 8), ~sdip_powerup_shadow[k]);
+
+      // Launch the 24-cycle SDIP seed walk via soft_reboot (0x0534 = 0x01), then immediately
+      // issue a guest SDIP write to slot 0 (0x841E) so sdip_guest_we collides with sdip_seq_active.
+      write_byte(16'h0534, 8'h01);
+      write_byte(16'h841E, sdip_powerup_shadow[0]);
+
+      while (cpu_reset_req) @(posedge clk);
+      repeat (2) @(posedge clk);
+
+      write_byte(16'h8F1F, 8'h00);
+      for (k = 2; k < 12; k = k + 1) begin
+        read_raw(16'h841E + (k << 8), sdip_got);
+        if (sdip_got !== sdip_powerup_shadow[k]) begin
+          $display("FAIL R4 sdip seed skipped slot %0d (port %04x): got %02x, want %02x",
+                   k, 16'h841E + (k << 8), sdip_got, sdip_powerup_shadow[k]);
+          errors = errors + 1;
+        end
+      end
+    end
+
+    // Real Xe10 0x09A0 full 256-index map (docs/probes/LNX-XE10-P9A0EXT.TXT, LNX-XE10-P6AQ20.TXT)
+    // and 0x09A2 2-bit upper-nibble latch (docs/probes/LNX-XE10-BIOS_IO_SUSPECTS.TXT, LNX-XE10-P6AQ20.TXT).
+    begin : chk_xe10_09a0_09a2
+      integer idx;
+      reg [7:0] exp_9a0;
+      reg [15:0] ur0, uw0;
+
+      // 0x09A0 full 256-index sweep with all gdc_ff2_state/gdc_ff2_ext bits cleared:
+      // 0x00, 0x06, 0x0B, 0x0C, 0x0E, 0x0F -> 0xFF; 0x01..0x05, 0x07..0x0A, 0x0D -> 0x00;
+      // 0x10..0x17 -> 0x00; 0x18..0x1F -> 0xFF; 0x20..0x24 -> 0x00; 0x25..0xFF -> 0xFF.
+      gdc_ff2_base = 11'd0;
+      gdc_ff2_ext  = 5'd0;
+      for (idx = 0; idx < 256; idx = idx + 1) begin
+        write_byte(16'h09A0, idx[7:0]);
+        if (idx == 'h00 || idx == 'h06 || idx == 'h0B || idx == 'h0C || idx == 'h0E || idx == 'h0F ||
+            (idx >= 'h18 && idx <= 'h1F) || (idx >= 'h25))
+          exp_9a0 = 8'hFF;
+        else
+          exp_9a0 = 8'h00;
+        read_byte(16'h09A0, exp_9a0);
+      end
+
+      // 0x09A0 extended indices 0x20..0x23 follow gdc_ff2_ext[3:0] individually,
+      // and q9a0_dis (gdc_ff2_ext[4]) forces ALL 0x09A0 reads to 0xFF.
+      for (idx = 0; idx < 4; idx = idx + 1) begin
+        gdc_ff2_ext = 5'd1 << idx;
+        write_byte(16'h09A0, 8'h20); read_byte(16'h09A0, (idx == 0) ? 8'h01 : 8'h00);
+        write_byte(16'h09A0, 8'h21); read_byte(16'h09A0, (idx == 1) ? 8'h01 : 8'h00);
+        write_byte(16'h09A0, 8'h22); read_byte(16'h09A0, (idx == 2) ? 8'h01 : 8'h00);
+        write_byte(16'h09A0, 8'h23); read_byte(16'h09A0, (idx == 3) ? 8'h01 : 8'h00);
+        write_byte(16'h09A0, 8'h24); read_byte(16'h09A0, 8'h00);
+      end
+      gdc_ff2_ext = 5'b10000;
+      write_byte(16'h09A0, 8'h01); read_byte(16'h09A0, 8'hFF);
+      write_byte(16'h09A0, 8'h08); read_byte(16'h09A0, 8'hFF);
+      write_byte(16'h09A0, 8'h10); read_byte(16'h09A0, 8'hFF);
+      write_byte(16'h09A0, 8'h20); read_byte(16'h09A0, 8'hFF);
+      gdc_ff2_ext = 5'd0;
+      write_byte(16'h09A0, 8'h01); read_byte(16'h09A0, 8'h00);
+
+      // 0x09A2: resets to 0x00, stores bits [7:6] only (& 0xC0), and must not count as unmapped.
+      ur0 = unmapped_reads;
+      uw0 = unmapped_writes;
+      read_byte(16'h09A2, 8'h00);
+      write_byte(16'h09A2, 8'h01); read_byte(16'h09A2, 8'h00);
+      write_byte(16'h09A2, 8'h02); read_byte(16'h09A2, 8'h00);
+      write_byte(16'h09A2, 8'h04); read_byte(16'h09A2, 8'h00);
+      write_byte(16'h09A2, 8'h08); read_byte(16'h09A2, 8'h00);
+      write_byte(16'h09A2, 8'h10); read_byte(16'h09A2, 8'h00);
+      write_byte(16'h09A2, 8'h20); read_byte(16'h09A2, 8'h00);
+      write_byte(16'h09A2, 8'h40); read_byte(16'h09A2, 8'h40);
+      write_byte(16'h09A2, 8'h80); read_byte(16'h09A2, 8'h80);
+      write_byte(16'h09A2, 8'hC0); read_byte(16'h09A2, 8'hC0);
+      write_byte(16'h09A2, 8'h55); read_byte(16'h09A2, 8'h40);
+      write_byte(16'h09A2, 8'hAA); read_byte(16'h09A2, 8'h80);
+      write_byte(16'h09A2, 8'hFF); read_byte(16'h09A2, 8'hC0);
+      write_byte(16'h09A2, 8'h00); read_byte(16'h09A2, 8'h00);
+      if (unmapped_reads != ur0 || unmapped_writes != uw0) begin
+        $display("FAIL 0x09A2 bumped unmapped counters rd=%0d->%0d wr=%0d->%0d",
+                 ur0, unmapped_reads, uw0, unmapped_writes);
+        errors = errors + 1;
+      end
     end
 
     if (errors == 0) begin

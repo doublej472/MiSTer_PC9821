@@ -86,7 +86,8 @@ module tram_pace_probe #(
   localparam integer N = 24;
   integer starts [0:1023];
   integer nstart = 0;
-  wire start_now = (dut.state == 4'd0) && cpu_valid && dut.cpu_start_ok;
+  // In a steady-state back-to-back stream, accept-to-accept (cpu_valid && cpu_ready) equals start-to-start period.
+  wire start_now = cpu_valid && cpu_ready;
   always @(posedge clk)
     if (start_now && nstart < 1024) begin
       starts[nstart] <= cyc;

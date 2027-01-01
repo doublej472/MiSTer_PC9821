@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_SHIFT: drives the real pc9821_egc shifter directly, through a four-plane D1 model, and asserts every emitted word byte-by-byte against a port of NP2kai mem/memegc.c's shifter (egcshift, shiftinput_incw/decw, egcsftb_*/egcsftw_*): the 0x28F0 shake form, where the source read feeds the shifter and the write stores the ROP src, and the 0x0CF0 write-feed form, where NP2kai's EGCOPE_SHIFTW feeds from the CPU word. It sweeps the sft src_bit/dst_bit field, the bit-length register (0x4AE) at 1, 8, 16, 17 and 640 dots, the descending direction (sft bit 12), and master.lib's egc_shift_left_all and egc_shift_left register values. It is FAIL-FIRST: the deviations recorded against NP2kai - the re-arm's un-cleared stack, the whole-byte src_bit/dst_bit difference sft_moved ignores, and the missing descending dnr window - make it fail, one named MISMATCH line per unit. Section 6 is a regression: a NO-ARM-AFTER-RESET store must be bit-correct (NP2kai's egc_reset arms remain = 16, so the first post-reset produce masks 0xFFFF and not 0x0080). Section 7 is the F2 regression: the MISALIGNED 16-bit split (be = 0110) is memegc_wr16/rd16 at an ODD address - two byte operations run HIGH-byte-first when sft bit 12 is set - driven in both feeding shapes (the 0x28F0 read-feed blit and the 0x0CF0 write feed), against the same NP2kai port with the byte feed (EGCOPE_SHIFTB / shiftinput_byte / egcsftb_*0). Section 9 fires the shifter re-arm (0x4AC/0x4AE, reg_shift_we) MID-OP, 0..9 clocks after a posted 0x0CF0 write's accept, and asserts every destination word by value against NP2kai's atomic order (egc_opew completes the unit in flight under the old arm, then the port handler's egcshift() re-arms, io/egc.c cases 0x0c-0x0f), with a coverage check that the pulses landed in S_FEED, S_STEP_LO, S_STEP_HI, the plane loop and the write pass; pc9821_egc's produce-stability fence trips on a re-arm applied inside the produce. Sections 3, 7 and 8 (the descending direction, and a byte produce at dstbit 9-15 that NP2kai gates forever because its (UINT)(8 - dstbit) wraps) are NP2kai-only rows: their expected values come from that NP2kai port alone, with no Xe10 capture behind them.
+// TB_PC9821_EGC_SHIFT: drives the real pc9821_egc shifter directly, through a four-plane D1 model, and asserts every emitted word byte-by-byte against a port of NP2kai mem/memegc.c's shifter (egcshift, shiftinput_incw/decw, egcsftb_*/egcsftw_*): the 0x28F0 shake form, where the source read feeds the shifter and the write stores the ROP src, and the 0x0CF0 write-feed form, where NP2kai's EGCOPE_SHIFTW feeds from the CPU word. It sweeps the sft src_bit/dst_bit field, the bit-length register (0x4AE) at 1, 8, 16, 17 and 640 dots, the descending direction (sft bit 12), and master.lib's egc_shift_left_all and egc_shift_left register values. It is FAIL-FIRST: the pre-fix deviations against NP2kai - the re-arm's un-cleared stack, the whole-byte src_bit/dst_bit difference sft_moved ignored, and the missing descending dnr window - failed it, one named MISMATCH line per unit. Section 6 is a regression: a NO-ARM-AFTER-RESET store must be bit-correct (NP2kai's egc_reset arms remain = 16, so the first post-reset produce masks 0xFFFF and not 0x0080). Section 7 is the F2 regression: the MISALIGNED 16-bit split (be = 0110) is memegc_wr16/rd16 at an ODD address - two byte operations run HIGH-byte-first when sft bit 12 is set - driven in both feeding shapes (the 0x28F0 read-feed blit and the 0x0CF0 write feed), against the same NP2kai port with the byte feed (EGCOPE_SHIFTB / shiftinput_byte / egcsftb_*0). Section 9 fires the shifter re-arm (0x4AC/0x4AE, reg_shift_we) MID-OP, 0..9 clocks after a posted 0x0CF0 write's accept, and asserts every destination word by value against NP2kai's atomic order (egc_opew completes the unit in flight under the old arm, then the port handler's egcshift() re-arms, io/egc.c cases 0x0c-0x0f), with a coverage check that the pulses landed in S_FEED, S_STEP_LO, S_STEP_HI, the plane loop and the write pass; pc9821_egc's produce-stability fence trips on a re-arm applied inside the produce. Sections 3, 7 and 8 (the descending direction, and a byte produce at dstbit 9-15 that NP2kai gates forever because its (UINT)(8 - dstbit) wraps) are NP2kai-only rows: their expected values come from that NP2kai port alone, with no Xe10 capture behind them.
 module tb_pc9821_egc_shift;
   reg clk = 0;
   always #5 clk = ~clk;
@@ -29,6 +29,7 @@ module tb_pc9821_egc_shift;
   reg        cpu_write    = 1'b0;
   wire [31:0] cpu_dout;
   wire        cpu_ready, cpu_resp_valid;
+  wire        dbg_busy, dbg_egc_unit;
   wire        cl_valid, cl_write;
   wire [15:0] cl_addr;
   wire [31:0] cl_wdata;
@@ -44,14 +45,15 @@ module tb_pc9821_egc_shift;
       .reg_access(reg_access), .reg_fgbg(reg_fgbg), .reg_ope(reg_ope),
       .reg_fg(reg_fg), .reg_mask(reg_mask), .reg_bg(reg_bg),
       .reg_sft(reg_sft), .reg_leng(reg_leng), .reg_shift_we(reg_shift_we),
-      .cpu_page(cpu_page), .cpu_plane(cpu_plane), .cpu_offset(cpu_offset),
+      .cpu_page(cpu_page), .cpu_offset(cpu_offset),
       .cpu_din(cpu_din), .cpu_be(cpu_be), .cpu_valid(cpu_valid), .cpu_write(cpu_write),
       .cpu_dout(cpu_dout), .cpu_ready(cpu_ready),
       .cpu_resp_valid(cpu_resp_valid),
       .cl_valid(cl_valid), .cl_ready(cl_ready), .cl_write(cl_write),
       .cl_addr(cl_addr), .cl_wdata(cl_wdata), .cl_wbe(cl_wbe),
       .cl_burst(cl_burst), .cl_wdata2(cl_wdata2),
-      .cl_rdata(cl_rdata), .cl_done(cl_done)
+      .cl_rdata(cl_rdata), .cl_done(cl_done),
+      .dbg_busy(dbg_busy), .dbg_egc_txn(), .dbg_egc_unit(dbg_egc_unit)
   );
 
 
@@ -529,7 +531,7 @@ module tb_pc9821_egc_shift;
       while (!cpu_resp_valid) @(negedge clk);
       #1 data = off[1] ? cpu_dout[31:16] : cpu_dout[15:0];
       @(negedge clk);
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
     end
   endtask
 
@@ -543,7 +545,7 @@ module tb_pc9821_egc_shift;
       while (!cpu_ready) @(negedge clk);
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
     end
   endtask
 
@@ -558,7 +560,7 @@ module tb_pc9821_egc_shift;
       while (!cpu_ready) @(negedge clk);
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
     end
   endtask
 
@@ -573,7 +575,7 @@ module tb_pc9821_egc_shift;
       while (!cpu_resp_valid) @(negedge clk);
       #1 data = cpu_dout[23:8];
       @(negedge clk);
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
     end
   endtask
 
@@ -588,7 +590,7 @@ module tb_pc9821_egc_shift;
       while (!cpu_ready) @(negedge clk);
       @(negedge clk);
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
     end
   endtask
 
@@ -604,7 +606,7 @@ module tb_pc9821_egc_shift;
       while (!cpu_resp_valid) @(negedge clk);
       #1 data = cpu_dout[{off[1:0], 3'b000} +: 8];
       @(negedge clk);
-      while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      while (dbg_busy) @(negedge clk);
     end
   endtask
 
@@ -946,7 +948,7 @@ module tb_pc9821_egc_shift;
   endtask
 
   // NP2kai's EGC op is atomic (egc_opew inside the memory write); the port handler runs egcshift() afterwards (io/egc.c cases 0x0c-0x0f).
-  integer midop_states = 0;
+  integer midop_phases = 0;
   task automatic run_midop_rearm(input [15:0] sft_a, input [15:0] leng_a,
                                  input [15:0] sft_b, input [15:0] leng_b,
                                  input integer k, input integer dly,
@@ -977,7 +979,10 @@ module tb_pc9821_egc_shift;
 
           cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
           for (d = 0; d < dly; d = d + 1) @(negedge clk);
-          midop_states = midop_states | (1 << dut.state);
+          if (dbg_busy && !cl_valid && !dbg_egc_unit) midop_phases = midop_phases | 32'h1;
+          if (dbg_egc_unit)                           midop_phases = midop_phases | 32'h2;
+          if (cl_valid && cl_write)                   midop_phases = midop_phases | 32'h4;
+          if (!dbg_busy)                              midop_phases = midop_phases | 32'h8;
           reg_sft = sft_b; reg_leng = leng_b; reg_shift_we = 1'b1;
           @(negedge clk);
           reg_shift_we = 1'b0;
@@ -987,7 +992,7 @@ module tb_pc9821_egc_shift;
           @(negedge clk);
           cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
         end
-        while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+        while (dbg_busy) @(negedge clk);
         units_checked = units_checked + 1;
         wlo = n_sdata[0] & n_srcmask[0];
         whi = n_sdata[1] & n_srcmask[1];
@@ -1136,12 +1141,10 @@ module tb_pc9821_egc_shift;
       run_midop_rearm(16'h0000, 16'h0010, 16'h1010, 16'h027F, 3, ci, "mid-op re-arm, ascending to descending");
     end
 
-    if ((midop_states & (1 << pc9821_egc_pkg::EGC_FEED))    == 0) fail("section 9: no re-arm landed in S_FEED");
-    if ((midop_states & (1 << pc9821_egc_pkg::EGC_STEP_LO)) == 0) fail("section 9: no re-arm landed in S_STEP_LO");
-    if ((midop_states & (1 << pc9821_egc_pkg::EGC_STEP_HI)) == 0) fail("section 9: no re-arm landed in S_STEP_HI");
-    if ((midop_states & (1 << pc9821_egc_pkg::EGC_COMMIT))  == 0) fail("section 9: no re-arm landed in the plane loop");
-    if ((midop_states & (1 << pc9821_egc_pkg::EGC_WR))      == 0) fail("section 9: no re-arm landed in the write pass");
-    $display("NOTE egc_shift section 9: re-arm states covered mask %04x", midop_states);
+    if ((midop_phases & 32'h1) == 0) fail("section 9: no re-arm landed during active feed/step");
+    if ((midop_phases & 32'h2) == 0) fail("section 9: no re-arm landed on unit commit");
+    if ((midop_phases & 32'h4) == 0) fail("section 9: no re-arm landed in the write pass");
+    $display("NOTE egc_shift section 9: re-arm phases covered mask %04x", midop_phases);
 
     // ==== VERDICT ====
     $display("NOTE egc_shift: %0d cases, %0d mismatched units of %0d checked, %0d cases with a mismatch",

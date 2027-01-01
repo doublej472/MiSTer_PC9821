@@ -14,16 +14,22 @@ module tb_pc9821_disk_change_reset;
   reg        pack_loaded = 1'b0;
   reg        hdd1_mounted = 1'b0;
   reg        bank1_hdd = 1'b0;
+  reg        reset_go = 1'b0;
+  reg        reset_out = 1'b0;
   wire       reset_req;
+  wire [1:0] hdd_quiet;
 
   pc9821_disk_change_reset dut (
       .clk(clk),
-      .reset_async(reset_async),
+      .reset(reset_async),
       .img_mounted(img_mounted),
       .pack_loaded(pack_loaded),
       .hdd1_mounted(hdd1_mounted),
       .ide_bank1_hdd(bank1_hdd),
-      .reset_req(reset_req)
+      .reset_go(reset_go),
+      .reset_out(reset_out),
+      .reset_req(reset_req),
+      .hdd_quiet(hdd_quiet)
   );
 
   integer fails = 0;
@@ -125,9 +131,15 @@ module tb_pc9821_disk_change_reset;
     hdd1_mounted = 1'b1; repeat (3) @(negedge clk); hdd1_mounted = 1'b0; repeat (4) @(negedge clk);
     counting = 1'b0;
     check(pulses == 0, "C5 HDD2 mount/eject with the CD on bank 1 raises no reset");
+    check(hdd_quiet[1] == 1'b0, "C5 HDD2 mount in CD-ROM mode leaves hdd_quiet[1] low");
 
     @(negedge clk); pulses = 0; counting = 1'b1;
-    bank1_hdd = 1'b1; repeat (8) @(negedge clk);
+    bank1_hdd = 1'b1; repeat (2) @(negedge clk);
+    check(hdd_quiet[1] == 1'b1, "C6 bank 1 CD-ROM -> HDD2 asserts hdd_quiet[1] until reset finishes");
+    reset_go = 1'b1; reset_out = 1'b1; @(negedge clk); reset_go = 1'b0; @(negedge clk);
+    reset_out = 1'b0; repeat (2) @(negedge clk);
+    check(hdd_quiet[1] == 1'b0, "C6 hdd_quiet[1] clears once reset_go/reset_out completes");
+    repeat (4) @(negedge clk);
     counting = 1'b0;
     check(pulses == 1, "C6 IDE bank 1 CD-ROM -> HDD2 raises a ONE-cycle reset");
 
@@ -155,6 +167,25 @@ module tb_pc9821_disk_change_reset;
     bank1_hdd = 1'b0; repeat (8) @(negedge clk);
     counting = 1'b0;
     check(pulses == 1, "C7 the first field change after reset_async resets once");
+
+    // C8 (V-RTL-03): synchronous reset ignores an asynchronous glitch between clock edges,
+    // verified purely at public ports (an immediate img_mounted[0] rise before the next posedge clk
+    // still pulses reset_req once; an async reset would have cleared armed and suppressed it).
+    img_mounted = 2'b00;
+    repeat (2) @(negedge clk);
+    @(posedge clk); #1;
+    reset_async = 1;
+    #2;
+    reset_async = 0;
+    #2;
+    pulses      = 0;
+    counting    = 1'b1;
+    img_mounted = 2'b01;
+    repeat (4) @(negedge clk);
+    img_mounted = 2'b00;
+    repeat (2) @(negedge clk);
+    counting    = 1'b0;
+    check(pulses == 1, "C8 glitch between clocks did not suppress immediate next mount reset_req");
 
     if (fails == 0) begin
       // ==== VERDICT ====

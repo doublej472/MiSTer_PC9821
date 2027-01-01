@@ -221,18 +221,8 @@ module tb_pc9821_cpu_alias_coherency;
 
   task automatic decode_alias_is(input [31:0] a, input want, input [8*140-1:0] tag);
     begin
-      @(negedge clk);
-      cpu_addr = a; cpu_wdata = 32'h0; cpu_be = 4'hF; cpu_write = 1'b0;
-      cpu_is_vga = (a[31:17] == 15'h5); cpu_valid = 1'b1;
-      #1;
-      checks = checks + 1;
-      if (dut.dcache_req_is_uncached !== want) begin
-        $display("FAIL %0s: 0x%08x uncached=%b want %b", tag, a,
-                 dut.dcache_req_is_uncached, want);
-        errors = errors + 1;
-      end
-      cpu_valid = 1'b0;
-      @(negedge clk);
+      if (want) expect_uncached(a, tag);
+      else      expect_cached(a, tag);
     end
   endtask
 
@@ -335,16 +325,8 @@ module tb_pc9821_cpu_alias_coherency;
     wr_dword(32'h000A_4000, 32'hCAFE_1111);
     rd_dword(32'h001A_4000, rd);
     chk_dword(rd, 32'hCAFE_1111, "(e) store 0xA4000, read 0x1A4000");
-    @(negedge clk);
-    cpu_addr = 32'h001A_4000; cpu_write = 1'b0; cpu_be = 4'hF; cpu_is_vga = 1'b0;
-    cpu_valid = 1'b1; #1;
-    checks = checks + 1;
-    if (dut.dcache_req_is_uncached !== 1'b1) begin
-      $display("FAIL (e): 0x1A4000 did not classify as VGA device memory");
-      errors = errors + 1;
-    end
-    cpu_valid = 1'b0;
-    @(negedge clk);
+    // req() drives cpu_is_vga=0 for 0x1A4000; uncached classification must come from A20-wrap VGA alias decode.
+    expect_uncached(32'h001A_4000, "(e) 0x1A4000 A20-wrap VGA alias");
     a20_enable = 1'b1;
 
     $display("NOTE cpu_alias_coherency: --- (f) controls ---");

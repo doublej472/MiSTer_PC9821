@@ -7,7 +7,7 @@ The machine as you see it, and how to set up MIDI. What is missing is under
 
 - **Machine**: an NEC PC-9821Xe10 running NEC's own firmware. Like the original, it has no PCI bus.
 - **CPU**: 486-class, without a floating-point unit (FPU). **CPU Speed** can slow it down to 0.5 MHz.
-- **Memory**: 1 MB to 96 MB, depending on [your SDRAM board](setup.md#what-you-need).
+- **Memory**: 2 MB to 96 MB, depending on [your SDRAM board](setup.md#what-you-need) (the menu also offers 1 MB, which cannot boot the Xe10 BIOS).
 - **Clock**: set from MiSTer's clock.
 
 All of the machine's settings are in [the core's menu](options.md).
@@ -35,7 +35,7 @@ boards use port `188` (hexadecimal) and interrupt INT5.
 
 ## MIDI
 
-The core has an **MPU-PC98II** MIDI card (port `E0D0`, IRQ 6). It can play through an
+The core has an **MPU-PC98II** MIDI card (port `E0D0`, INT2 / IRQ 6). It can play through an
 [MT32-Pi](#mt32-pi) or through MiSTer's [MidiLink](https://github.com/bbond007/MiSTer_MidiLink). MidiLink
 sends the music to a software synth (FluidSynth or MUNT), a USB MIDI device or the network.
 
@@ -75,7 +75,9 @@ See [Disk and CD images](images.md) for the file formats.
 
 ## Input
 
-A PC-98 keyboard, a bus mouse and a two-button joypad: see [Keyboard, mouse and joypad](input.md).
+A PC-98 keyboard (with an embedded numpad Shift layer on `Right Ctrl + /`), a bus mouse, up to four
+MiSTer controllers (with selectable `Joypad`, `Keypad`, `Arrows`, `Mouse`, and `Remapped` modes), and
+custom `.kmp` keymaps across keyboard, controllers, and mouse: see [Keyboard, mouse and joypad](input.md).
 
 ## Video output
 

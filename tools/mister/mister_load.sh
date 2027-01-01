@@ -40,8 +40,16 @@ SSHP=""
 MISTER_PASS="${MISTER_PASS-1}"   # the stock MiSTer root password; MISTER_PASS= (empty) uses ssh keys
 if [ -n "$MISTER_PASS" ]; then export SSHPASS="$MISTER_PASS"; SSHP="sshpass -e"; fi
 SSHO="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10"
-# scp -O: the card's sshd has no sftp subsystem, and a modern scp defaults to sftp.
-SCPO="-O $SSHO"
+
+shq() {
+    local q="'\\''"
+    printf "'%s'" "${1//\'/$q}"
+}
+
+remote_put() {
+    local src=$1 dst=$2
+    $SSHP ssh $SSHO "$HOST" "cat > $(shq "$dst")" < "$src"
+}
 
 MACHINES=xe10
 copy=1
@@ -87,21 +95,43 @@ if is_zreg "$CORE"; then zreg_mode=1; fi
 
 if [ "$selftest" = "1" ]; then
     tmp=$(mktemp -d)
-    printf '{"other_setup": -0.100, "other_tns": 0.0, "other_clock": "pll_hdmi", "seed": 3}\n' > "$tmp/ok.json"
-    printf '{"other_setup": -0.340}\n' > "$tmp/edge.json"
-    printf '{"other_setup": -0.600, "other_tns": -23.1}\n' > "$tmp/bad.json"
+    printf '{"other_setup": -0.100, "other_tns": 0.0, "other_clock": "pll_hdmi", "seed": 3, "sdram_io_min": 0.250, "sdram_io_worst": "in_hold@MIN_fast_1100mv_-40c"}\n' > "$tmp/ok.json"
+    printf '{"other_setup": -0.340, "sdram_io_min": 0.000}\n' > "$tmp/edge.json"
+    printf '{"other_setup": -0.600, "other_tns": -23.1, "sdram_io_min": 0.250}\n' > "$tmp/bad.json"
+    printf '{"other_setup": -0.100, "sdram_io_min": -0.010, "sdram_io_worst": "in_hold@MIN_fast_1100mv_-40c"}\n' > "$tmp/badsio.json"
+    printf '{"other_setup": -0.100}\n' > "$tmp/nosio.json"
+    printf '{"other_setup": -0.100, "sdram_io_min": 0.250, "mc_hold_min": -0.020, "mc_hold_worst": "clk_sys@MIN_fast_1100mv_-40c"}\n' > "$tmp/badhold.json"
+    printf '{"other_setup": -0.100, "sdram_io_min": 0.250, "mc_hold_min": 0.120, "mc_removal_min": 0.300, "mc_mpw_min": 0.400}\n' > "$tmp/mcok.json"
     printf '{"note": "no timing"}\n' > "$tmp/none.json"
     fail=0
-    hdmi_gate "$tmp/ok.json" >/dev/null 2>&1 || { echo "selftest FAIL: -0.100 must pass"; fail=1; }
-    hdmi_gate "$tmp/edge.json" >/dev/null 2>&1 || { echo "selftest FAIL: -0.340 must pass"; fail=1; }
+    hdmi_gate "$tmp/ok.json" >/dev/null 2>&1 || { echo "selftest FAIL: -0.100 + 0.250 sdram_io must pass"; fail=1; }
+    hdmi_gate "$tmp/edge.json" >/dev/null 2>&1 || { echo "selftest FAIL: -0.340 + 0.000 sdram_io must pass"; fail=1; }
+    hdmi_gate "$tmp/mcok.json" >/dev/null 2>&1 || { echo "selftest FAIL: positive 4-corner hold/removal/mpw must pass"; fail=1; }
     if hdmi_gate "$tmp/bad.json" >/dev/null 2>&1; then
         echo "selftest FAIL: -0.600 must be refused"; fail=1
     fi
+    if hdmi_gate "$tmp/badsio.json" >/dev/null 2>&1; then
+        echo "selftest FAIL: negative sdram_io_min must be refused"; fail=1
+    fi
+    if hdmi_gate "$tmp/nosio.json" >/dev/null 2>&1; then
+        echo "selftest FAIL: missing sdram_io_min must be refused"; fail=1
+    fi
+    if hdmi_gate "$tmp/badhold.json" >/dev/null 2>&1; then
+        echo "selftest FAIL: negative 4-corner hold must be refused"; fail=1
+    fi
+    if hdmi_gate "$tmp/none.json" >/dev/null 2>&1; then
+        echo "selftest FAIL: missing pll_hdmi margin must be refused"; fail=1
+    fi
+    if hdmi_gate "$tmp/missing.json" >/dev/null 2>&1; then
+        echo "selftest FAIL: absent artifact-timing.json must be refused"; fail=1
+    fi
     allow_marginal_hdmi=1
-    hdmi_gate "$tmp/bad.json" >/dev/null 2>&1 || { echo "selftest FAIL: the escape must override"; fail=1; }
+    hdmi_gate "$tmp/bad.json" >/dev/null 2>&1 || { echo "selftest FAIL: escape must override bad pll_hdmi"; fail=1; }
+    hdmi_gate "$tmp/badsio.json" >/dev/null 2>&1 || { echo "selftest FAIL: escape must override bad sdram_io_min"; fail=1; }
+    hdmi_gate "$tmp/nosio.json" >/dev/null 2>&1 || { echo "selftest FAIL: escape must override missing sdram_io_min"; fail=1; }
+    hdmi_gate "$tmp/badhold.json" >/dev/null 2>&1 || { echo "selftest FAIL: escape must override bad 4-corner hold"; fail=1; }
+    hdmi_gate "$tmp/missing.json" >/dev/null 2>&1 || { echo "selftest FAIL: escape must override absent file"; fail=1; }
     allow_marginal_hdmi=0
-    hdmi_gate "$tmp/none.json" >/dev/null 2>&1 || { echo "selftest FAIL: no margin must warn, not refuse"; fail=1; }
-    hdmi_gate "$tmp/missing.json" >/dev/null 2>&1 || { echo "selftest FAIL: absent file must warn"; fail=1; }
     printf '{"other_setup": -0.1,' > "$tmp/broken.json"
     printf '[1, 2]\n' > "$tmp/list.json"
     printf '{"other_setup": "n/a"}\n' > "$tmp/text.json"
@@ -111,16 +141,16 @@ if [ "$selftest" = "1" ]; then
     allow_marginal_hdmi=1
     hdmi_gate "$tmp/broken.json" >/dev/null 2>&1 || { echo "selftest FAIL: the escape must override an unreadable record"; fail=1; }
     allow_marginal_hdmi=0
-    printf '{"other_tns": 0.0, "other_clock": "pll_hdmi"}\n' > "$tmp/notns.json"
-    out=$(hdmi_gate "$tmp/notns.json" 2>&1) || { echo "selftest FAIL: no setup value must warn, not refuse"; fail=1; }
+    printf '{"other_tns": 0.0, "other_clock": "pll_hdmi", "sdram_io_min": 0.250}\n' > "$tmp/notns.json"
+    out=$(hdmi_gate "$tmp/notns.json" 2>&1) && { echo "selftest FAIL: no setup value must be refused"; fail=1; }
     case $out in *"records no pll_hdmi margin"*) ;; *) echo "selftest FAIL: no setup value read as a margin: $out"; fail=1 ;; esac
-    printf '{"other_tns": -23.1}\n' > "$tmp/negtns.json"
-    out=$(hdmi_gate "$tmp/negtns.json" 2>&1)
+    printf '{"other_tns": -23.1, "sdram_io_min": 0.250}\n' > "$tmp/negtns.json"
+    out=$(hdmi_gate "$tmp/negtns.json" 2>&1) || true
     case $out in *"margin -23.100"*) echo "selftest FAIL: the TNS was read as the margin"; fail=1 ;; esac
     printf 'rbf bytes' > "$tmp/a.rbf"
     sum=$(sha256sum "$tmp/a.rbf" | awk '{print $1}')
-    printf '{"other_setup": -0.100, "rbf_sha256": "%s"}\n' "$sum" > "$tmp/mine.json"
-    printf '{"other_setup": -0.100, "rbf_sha256": "%064d"}\n' 0 > "$tmp/other.json"
+    printf '{"other_setup": -0.100, "sdram_io_min": 0.250, "rbf_sha256": "%s"}\n' "$sum" > "$tmp/mine.json"
+    printf '{"other_setup": -0.100, "sdram_io_min": 0.250, "rbf_sha256": "%064d"}\n' 0 > "$tmp/other.json"
     hdmi_gate "$tmp/mine.json" "$tmp/a.rbf" >/dev/null 2>&1 || { echo "selftest FAIL: a record of this RBF must pass"; fail=1; }
     if hdmi_gate "$tmp/other.json" "$tmp/a.rbf" >/dev/null 2>&1; then
         echo "selftest FAIL: a record of another RBF must be refused"; fail=1
@@ -129,8 +159,8 @@ if [ "$selftest" = "1" ]; then
     hdmi_gate "$tmp/other.json" "$tmp/a.rbf" >/dev/null 2>&1 || { echo "selftest FAIL: the escape must override a foreign record"; fail=1; }
     allow_marginal_hdmi=0
     hdmi_gate "$tmp/ok.json" "$tmp/a.rbf" >/dev/null 2>&1 || { echo "selftest FAIL: a record without rbf_sha256 must pass"; fail=1; }
-    printf '{"other_setup": 0.101, "wedge_class": 1}\n' > "$tmp/wedge.json"
-    printf '{"other_setup": 0.101, "wedge_class": 0}\n' > "$tmp/nowedge.json"
+    printf '{"other_setup": 0.101, "sdram_io_min": 0.250, "wedge_class": 1}\n' > "$tmp/wedge.json"
+    printf '{"other_setup": 0.101, "sdram_io_min": 0.250, "wedge_class": 0}\n' > "$tmp/nowedge.json"
     if hdmi_gate "$tmp/wedge.json" >/dev/null 2>&1; then
         echo "selftest FAIL: a load-wedge-class placement must be refused"; fail=1
     fi
@@ -143,6 +173,10 @@ if [ "$selftest" = "1" ]; then
     done
     for n in PC9821Z486 PC9821Z486-test hdd.img PC9821Z486_20261029.rbf; do
         if is_zreg "$n"; then echo "selftest FAIL: $n is not zreg-named"; fail=1; fi
+    done
+    for s in "Game (Disk 1) [A]'s.img" "path with spaces & \$HOME; rm -rf /" "a'b'c (1).d88"; do
+        eval "got=$(shq "$s")"
+        if [ "$got" != "$s" ]; then echo "selftest FAIL: shq round-trip failed for $s (got $got)"; fail=1; fi
     done
     rm -rf "$tmp"
     if [ "$fail" = "0" ]; then echo "mister_load selftest: PASS"; exit 0; fi
@@ -167,9 +201,7 @@ verify_pack_against_dumps() {
         return 1
     fi
     echo "  verifying $pack against the $m dumps ($dir)"
-    python3 tools/images/check_pack.py --pack "$pack" \
-        --itf "$dir/BANK4.BIN" --bios "$dir/BIOS.ROM" \
-        --ide "$dir/BANK3.BIN" --font "$dir/FONT.ROM" --banks "$dir"
+    python3 tools/images/check_pack.py --pack "$pack" --dumps "$dir"
 }
 
 pack_name() { echo "pc98pack-$1.bin"; }
@@ -195,8 +227,8 @@ if [ "$zreg_mode" = "1" ]; then
     done
 fi
 
-# scp does not create directories.
-$SSHP ssh $SSHO $HOST "mkdir -p /media/fat/_Computer $GAMES /media/fat/config"
+# Ensure target directories exist on the card.
+$SSHP ssh $SSHO "$HOST" "mkdir -p /media/fat/_Computer $(shq "$GAMES") /media/fat/config"
 
 [ "$packs_only" = "1" ] && copy=0
 
@@ -206,21 +238,12 @@ if [ "$copy" = "1" ]; then
     echo "RBF to deploy:"
     echo "  $RBF  $(stat -c%s "$RBF") bytes"
     echo "  sha256 $(sha256sum "$RBF" | awk '{print $1}')"
-    if [ -f output_files/fit-source.sha256 ]; then
-        echo "  built in  $(sed -n 's/^tree: //p' output_files/fit-source.sha256)"
-        echo "  rtl-hash  $(sed -n 's/^rtl-hash: //p' output_files/fit-source.sha256)"
-        echo "  profile   $(sed -n 's/^profile: //p' output_files/fit-source.sha256), clock $(sed -n 's/^clock: //p' output_files/fit-source.sha256) Hz"
-        echo "  (that evidence describes the RTL, not this bitstream: if the RBF was copied here"
-        echo "   by hand, confirm it came from the tree named above)"
-    else
-        echo "  no fit-source.sha256 beside it -- this RBF has no recorded provenance"
-    fi
 
     hdmi_gate output_files/artifact-timing.json "$RBF" || exit 1
     echo "copying RBF -> $DEST"
-    $SSHP scp $SCPO "$RBF" $HOST:$DEST
+    remote_put "$RBF" "$DEST"
     LOCAL_SUM=$(sha256sum "$RBF" | awk '{print $1}')
-    REMOTE_SUM=$($SSHP ssh $SSHO $HOST "sha256sum '$DEST'" | awk '{print $1}')
+    REMOTE_SUM=$($SSHP ssh $SSHO "$HOST" "sha256sum $(shq "$DEST")" | awk '{print $1}')
     [ "$LOCAL_SUM" = "$REMOTE_SUM" ] || { echo "RBF checksum mismatch" >&2; exit 1; }
     echo "  RBF sha256 $LOCAL_SUM verified"
 fi
@@ -248,23 +271,24 @@ for m in $MACHINES; do
         exit 1
     fi
 
-    if [ "$zreg_mode" = "1" ] && ! $SSHP ssh $SSHO $HOST "test -f '$GAMES/$PACK'"; then
+    q_pack=$(shq "$GAMES/$PACK")
+    if [ "$zreg_mode" = "1" ] && ! $SSHP ssh $SSHO "$HOST" "test -f $q_pack"; then
         echo "ERROR: the card has no $GAMES/$PACK, and a zreg core never writes the pack" >&2
         echo "       (it is not a zreg file). Deploy the pack with a normal run first." >&2
         exit 1
     fi
     if [ "$force_pack" = "1" ] ||
-       ! $SSHP ssh $SSHO $HOST "test -f '$GAMES/$PACK'"; then
+       ! $SSHP ssh $SSHO "$HOST" "test -f $q_pack"; then
         echo "copying pack ($m) -> $GAMES/$PACK"
-        $SSHP scp $SCPO "$LOCAL_PACK" $HOST:$GAMES/$PACK
+        remote_put "$LOCAL_PACK" "$GAMES/$PACK"
         LOCAL_SUM=$(sha256sum "$LOCAL_PACK" | awk '{print $1}')
-        REMOTE_SUM=$($SSHP ssh $SSHO $HOST "sha256sum '$GAMES/$PACK'" | awk '{print $1}')
+        REMOTE_SUM=$($SSHP ssh $SSHO "$HOST" "sha256sum $q_pack" | awk '{print $1}')
         [ "$LOCAL_SUM" = "$REMOTE_SUM" ] || {
             echo "pack ($m) checksum mismatch on the card" >&2; exit 1; }
         echo "  sha256 $LOCAL_SUM verified"
     else
         LOCAL_SUM=$(sha256sum "$LOCAL_PACK" | awk '{print $1}')
-        REMOTE_SUM=$($SSHP ssh $SSHO $HOST "sha256sum '$GAMES/$PACK'" | awk '{print $1}')
+        REMOTE_SUM=$($SSHP ssh $SSHO "$HOST" "sha256sum $q_pack" | awk '{print $1}')
         if [ "$LOCAL_SUM" = "$REMOTE_SUM" ]; then
             echo "keeping the pack already on the card -> $GAMES/$PACK"
             echo "  sha256 $REMOTE_SUM matches the local build"
@@ -286,7 +310,7 @@ done
 if [ -n "$IMG" ] && [ "$copy" = "1" ]; then
     [ -f "$IMG" ] || { echo "image not found: $IMG" >&2; exit 1; }
     echo "copying image -> $GAMES/$IMGNAME"
-    $SSHP scp $SCPO "$IMG" $HOST:$GAMES/$IMGNAME
+    remote_put "$IMG" "$GAMES/$IMGNAME"
 fi
 
 FDDNAME0=""; FDDNAME1=""
@@ -297,7 +321,7 @@ for pair in "0:$FDD0" "1:$FDD1"; do
     name=$(basename "$path")
     if [ "$copy" = "1" ]; then
         echo "copying FDD$drv image -> $GAMES/$name"
-        $SSHP scp $SCPO "$path" $HOST:$GAMES/$name
+        remote_put "$path" "$GAMES/$name"
     fi
     if [ "$drv" = "0" ]; then FDDNAME0=$name; else FDDNAME1=$name; fi
 done
@@ -307,7 +331,7 @@ if [ -n "$HDD2" ]; then
     HDD2NAME=$(basename "$HDD2")
     if [ "$copy" = "1" ]; then
         echo "copying HDD2 image -> $GAMES/$HDD2NAME"
-        $SSHP scp $SCPO "$HDD2" $HOST:$GAMES/$HDD2NAME
+        remote_put "$HDD2" "$GAMES/$HDD2NAME"
     fi
 fi
 
@@ -325,15 +349,18 @@ else
     echo "other cores/MGLs on the card (kept; --clean-stale removes them):"
     STALE_ACT='echo "  $f"'
 fi
-$SSHP ssh $SSHO $HOST "
+q_dest=$(shq "$DEST")
+q_mgl_exact=$(shq "/media/fat/$CORE.mgl")
+q_mgl_prefix=$(shq "/media/fat/$CORE-")
+$SSHP ssh $SSHO "$HOST" "
   for f in $RBF_GLOB; do
     [ -e \"\$f\" ] || continue
-    case \"\$f\" in '$DEST') continue ;; esac
+    case \"\$f\" in $q_dest) continue ;; esac
     $STALE_ACT
   done
   for f in $MGL_GLOB; do
     [ -e \"\$f\" ] || continue
-    case \"\$f\" in /media/fat/$CORE.mgl|/media/fat/$CORE-*.mgl) continue ;; esac
+    case \"\$f\" in $q_mgl_exact|$q_mgl_prefix*.mgl) continue ;; esac
     $STALE_ACT
   done"
 
@@ -354,17 +381,19 @@ if [ -n "$HDD2NAME" ]; then HDD2_LINE="	<file delay=\"1\" type=\"s\" index=\"3\"
 # With no stored selection MiSTer passes 0 for every CONF_STR field (MkDocs_MiSTer developer/conf_str.md); it loads
 # /media/fat/config/<setname>.CFG, the 16-byte status blob, at core start (Main_MiSTer user_io.cpp).
 CFG=/media/fat/config/$SETNAME.CFG
-if $SSHP ssh $SSHO $HOST "test -f '$CFG'"; then
+q_cfg=$(shq "$CFG")
+if $SSHP ssh $SSHO "$HOST" "test -f $q_cfg"; then
     echo "$CFG holds the saved OSD settings (kept as they are):"
-    $SSHP ssh $SSHO $HOST "od -An -tx1 '$CFG'"
+    $SSHP ssh $SSHO "$HOST" "od -An -tx1 $q_cfg"
 else
     echo "no $CFG: the core starts with every OSD option at its default"
 fi
 
+q_mgl=$(shq "$MGL")
 for m in $MACHINES; do
     PACK=$(pack_name "$m")
     echo "writing MGL ($m) -> $MGL"
-    $SSHP ssh $SSHO $HOST "cat > $MGL <<'XML'
+    $SSHP ssh $SSHO "$HOST" "cat > $q_mgl && cat $q_mgl" <<XML
 <mistergamedescription>
 	<rbf>_Computer/$CORE</rbf>
 	<setname>$SETNAME</setname>
@@ -372,11 +401,10 @@ $IMG_LINE
 $HDD2_LINE
 $FDD_LINE0
 $FDD_LINE1
-	<file delay=\"1\" type=\"f\" index=\"0\" path=\"$PACK\"/>
+	<file delay="1" type="f" index="0" path="$PACK"/>
 </mistergamedescription>
 XML
-cat $MGL"
 done
 
 echo "load_core via /dev/MiSTer_cmd ($MGL)"
-$SSHP ssh $SSHO $HOST "echo 'load_core $MGL' > /dev/MiSTer_cmd && echo command_sent"
+$SSHP ssh $SSHO "$HOST" "printf '%s\n' $(shq "load_core $MGL") > /dev/MiSTer_cmd && echo command_sent"

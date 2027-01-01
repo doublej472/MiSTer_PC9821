@@ -128,16 +128,16 @@ module tb_pc9821_gvram_latency;
     floor("GRCG RMW store        (GFX2 103.9 ns)",        ns_gr_50 * 1000,   CAP_GRCGP, TOL_PCT);
     floor("GRCG RMW store   @100M(GFX2 103.9 ns)",        ns_gr_100 * 1000,  CAP_GRCGP, TOL_PCT);
 
-    exact("plain dword store : array accesses",            acc_pd_50, 4);
-    exact("plain dword store @100M: array accesses",       acc_pd_100, 4);
-    exact("GRCG RMW dword, mixed datum : array accesses",  acc_rd_50, 8);
-    exact("GRCG RMW dword @100M: array accesses",          acc_rd_100, 8);
-    exact("GRCG RMW 16-bit store : array accesses",        acc_gr_50, 4);
-    exact("GRCG RMW 16-bit store @100M: array accesses",   acc_gr_100, 4);
-    exact("PW4RW row (4 planes x read+write) : array accesses", acc_row_50, 16);
-    exact("PW4RW row @100M : array accesses",              acc_row_100, 16);
-    exact("PLANE_COPY row (read + write) : array accesses", acc_cpy_50, 4);
-    exact("PLANE_COPY row @100M : array accesses",         acc_cpy_100, 4);
+    exact("plain dword store : walk cycles",               acc_pd_50, 4);
+    exact("plain dword store @100M: walk cycles",          acc_pd_100, 4);
+    exact("GRCG RMW dword, mixed datum : walk cycles",     acc_rd_50, 8);
+    exact("GRCG RMW dword @100M: walk cycles",             acc_rd_100, 8);
+    exact("GRCG RMW 16-bit store : walk cycles",           acc_gr_50, 4);
+    exact("GRCG RMW 16-bit store @100M: walk cycles",      acc_gr_100, 4);
+    exact("PW4RW row (4 planes x read+write) : walk cycles", acc_row_50, 24);
+    exact("PW4RW row @100M : walk cycles",                 acc_row_100, 24);
+    exact("PLANE_COPY row (read + write) : walk cycles",   acc_cpy_50, 6);
+    exact("PLANE_COPY row @100M : walk cycles",            acc_cpy_100, 6);
 
     invariant("plain word WRITE", ns_wr_50 * 1000,   ns_wr_100 * 1000);
     invariant("plain word READ",  ns_rd_50 * 1000,   ns_rd_100 * 1000);
@@ -208,7 +208,7 @@ module gvram_latency_probe #(
   reg        egc_shift_we = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
-  wire        dbg_grcg_store;
+  wire        dbg_grcg_store, dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned;
 
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .reset(reset),
@@ -229,14 +229,14 @@ module gvram_latency_probe #(
       .scan_line_base(15'd0), .gfx_odd_line(1'b0),
       .line_rd_addr(7'd0), .line_rd_sel(1'b0),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
-      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(),
+      .dbg_gfx_stats(), .dbg_walk_start(), .dbg_walk_cycle(dbg_walk_cycle),
       .dbg_egc_txn(), .dbg_egc_unit(), .dbg_grcg_store(dbg_grcg_store),
-      .dbg_gr_owned(), .dbg_eg_owned(), .dbg_access_page(), .dbg_scan_page_q());
+      .dbg_gr_owned(dbg_gr_owned), .dbg_eg_owned(dbg_eg_owned), .dbg_access_page(), .dbg_scan_page_q());
 
   integer cyc = 0, acc_cnt = 0;
   always @(posedge clk) begin
     cyc <= cyc + 1;
-    if (dut.gma_en) acc_cnt <= acc_cnt + 1;
+    if (dbg_walk_cycle) acc_cnt <= acc_cnt + 1;
   end
 
   task automatic present(input [1:0] plane, input [14:0] off, input [31:0] din, input [3:0] be,
@@ -273,10 +273,8 @@ module gvram_latency_probe #(
   task automatic drain;
     begin
       drop_req;
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0) ||
-             (dut.u_arb.hold_left != 16'd0)) @(posedge clk);
-      repeat (2) @(posedge clk);
+      while (dbg_walk_cycle || dbg_gr_owned || dbg_eg_owned) @(posedge clk);
+      repeat (64) @(posedge clk);
     end
   endtask
 

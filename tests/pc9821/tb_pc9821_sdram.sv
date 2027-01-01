@@ -38,9 +38,9 @@ module tb_pc9821_sdram;
 
   sdram #(
       .SYS_CLOCK_HZ(FREQ),
-      .FAST_GRADE(1'b1)
+      .FAST_GRADE(1'b0)
   ) dut (
-      .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(refresh_allowed),
+      .clk(clk), .resetn(resetn), .warm_reset(1'b0), .nce(1'b0), .refresh_allowed(refresh_allowed),
       .busy(busy), .sdram_size(sdram_size),
       .valid0(valid0), .ready0(ready0), .wr0(wr0), .addr0(addr0), .din0(din0),
       .din0_hi(32'd0),
@@ -59,7 +59,7 @@ module tb_pc9821_sdram;
   );
 
   sdram_chip_model #(.CAS(CAS), .T_RP(1), .T_WR(1), .REFRESH_INTERVAL(REFRESH_GAP_MAX),
-                   .FREQ_HZ(FREQ), .GRADE(6)) chip (
+                   .FREQ_HZ(FREQ), .GRADE(7)) chip (
       .clk(clk), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );

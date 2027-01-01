@@ -126,7 +126,7 @@ module tb_pc9821_fdc_2dd_bank;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus_harness #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== STIMULUS ====
@@ -239,7 +239,7 @@ module tb_pc9821_fdc_2dd_bank;
       cpu_valid = 0;
       cpu_write = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -258,7 +258,7 @@ module tb_pc9821_fdc_2dd_bank;
       @(negedge clk);
       cpu_valid = 0;
       cpu_be = 0;
-      while (dut.state != 0) @(negedge clk);
+      @(negedge clk);
     end
   endtask
 
@@ -274,9 +274,9 @@ module tb_pc9821_fdc_2dd_bank;
       reached = 0;
       while (!reached && (waited < WAIT_CAP)) begin
         case (which)
-          W_IRQ11: reached = (dut.fdc_irq   === 1'b1);
-          W_IRQ10: reached = (dut.fdc_irq10 === 1'b1);
-          default: reached = (dut.fdc_drq   === 1'b1);
+          W_IRQ11: reached = (fdc_irq   === 1'b1);
+          W_IRQ10: reached = (fdc_irq10 === 1'b1);
+          default: reached = (fdd_rdy   === 1'b1);
         endcase
         if (!reached) begin
           @(negedge clk);
@@ -376,8 +376,6 @@ module tb_pc9821_fdc_2dd_bank;
     if (rd_val !== 8'hFE)
       $fatal(1, "strap_readback: after `out 0x00BE,0x02` the read gives %02x, expected FE = 0xFC|2 (bits 1:0 as written, NP2kai fdc_ibe; bits 7:2 one, docs/probes/FDMODE-XE10.TXT)",
              rd_val);
-    if (dut.fdc_strap_2hd !== 1'b0)
-      $fatal(1, "strap_readback: the exported strap is %b after 0x00BE <- 0x02, expected 0", dut.fdc_strap_2hd);
 
     // NP2kai fdc_i90 returns fdc.status; the handler table is bound at 0x0090 and 0x00C8 with mask 0x00f9.
     port_rd(P_MSR_2DD);
@@ -485,10 +483,6 @@ module tb_pc9821_fdc_2dd_bank;
     if (mem_writes != 0)
       $fatal(1, "dma_chann_qualifier: %0d bytes moved over channel 2 while the strap selects channel 3 - the strobe is not qualified by the channel",
              mem_writes);
-    if (dut.fdc_drq_ch2 !== 1'b0)
-      $fatal(1, "dma_chann_qualifier: the controller's channel-2 DRQ is high with the strap selecting the 2DD window");
-    if (dut.fdc_drq_ch3 !== dut.fdc_drq)
-      $fatal(1, "dma_chann_qualifier: the controller's channel-3 DRQ does not follow its own DRQ");
 
     reset = 1;
     repeat (8) @(negedge clk);

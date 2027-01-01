@@ -47,6 +47,7 @@ module tb_pc9821_gvram_line_page;
   reg        line_rd_sel = 1'b0;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
+  wire        dbg_walk_cycle, dbg_gr_owned, dbg_eg_owned, dbg_access_page;
 
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
@@ -71,7 +72,9 @@ module tb_pc9821_gvram_line_page;
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
+      .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
+      .dbg_walk_cycle(dbg_walk_cycle), .dbg_gr_owned(dbg_gr_owned),
+      .dbg_eg_owned(dbg_eg_owned), .dbg_access_page(dbg_access_page));
 
   integer errors = 0;
   task automatic fail(input [8*160-1:0] what);
@@ -84,10 +87,8 @@ module tb_pc9821_gvram_line_page;
   // ==== STIMULUS ====
   task automatic drain;
     begin
-      while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
-             (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0) ||
-             dut.u_gvr_share.gdc_own_q) @(posedge clk);
-      repeat (3) @(posedge clk);
+      while (dbg_walk_cycle || dbg_gr_owned || dbg_eg_owned) @(posedge clk);
+      repeat (24) @(posedge clk);
     end
   endtask
 
@@ -135,7 +136,7 @@ module tb_pc9821_gvram_line_page;
       granted_mid_walk = 1'b0;
       while ((k < 4 || !vdone || drop_next) && n < 2000) begin
         @(posedge clk); #1; n = n + 1;
-        if (dut.u_gvr_share.gdc_own_q && (dut.u_arb.cs != 4'd0) && dut.u_arb.c_line_mode)
+        if (visit && (k < 4) && (dbg_access_page === vpage))
           granted_mid_walk = 1'b1;
         if (cpu_line_word_valid && k < 4) begin
           line[{k[1:0], 5'b00000} +: 32] = cpu_line_word;

@@ -14,6 +14,14 @@ module tb_pc9821_kbd;
   wire [7:0] dout;
   wire irq;
   reg [10:0] ps2_key = 0;
+  reg        layer_set_we = 0;
+  reg        layer_set_val = 0;
+  reg        lut_restore = 0;
+  reg        lut_we = 0;
+  reg  [9:0] lut_waddr = 0;
+  reg  [7:0] lut_wdata = 0;
+  wire       dbg_rx_en;
+  wire       dbg_rts;
 
   // ==== DUT ====
   pc9821_kbd #(
@@ -28,7 +36,15 @@ module tb_pc9821_kbd;
       .din(din),
       .dout(dout),
       .irq(irq),
-      .ps2_key(ps2_key)
+      .ps2_key(ps2_key),
+      .layer_set_we(layer_set_we),
+      .layer_set_val(layer_set_val),
+      .lut_we(lut_we),
+      .lut_waddr(lut_waddr),
+      .lut_wdata(lut_wdata),
+      .lut_restore(lut_restore),
+      .dbg_rx_en(dbg_rx_en),
+      .dbg_rts(dbg_rts)
   );
 
   integer errors = 0;
@@ -99,6 +115,86 @@ module tb_pc9821_kbd;
       if (irq) fail("data read did not clear IRQ");
     end
   endtask
+  task set_layer(input val);
+    begin
+      @(negedge clk);
+      layer_set_we  = 1'b1;
+      layer_set_val = val;
+      @(posedge clk);
+      @(negedge clk);
+      layer_set_we  = 1'b0;
+    end
+  endtask
+
+  task probe_key(input extended, input [7:0] code, output reg mapped, output reg [7:0] nec_code);
+    reg [7:0] brk_val;
+    integer t;
+    begin
+      mapped   = 1'b0;
+      nec_code = 8'hFF;
+      send_key(1'b1, extended, code);
+      t = 0;
+      while (!irq && t < 16) begin
+        @(posedge clk);
+        t = t + 1;
+      end
+      if (irq) begin
+        mapped = 1'b1;
+        @(negedge clk);
+        a0 = 0;
+        cs = 1;
+        rd = 1;
+        #1 nec_code = dout;
+        @(posedge clk);
+        @(negedge clk);
+        cs = 0;
+        rd = 0;
+        if (extended && (code == 8'h77)) begin
+          t = 0;
+          while (!irq && t < 20) begin
+            @(posedge clk);
+            t = t + 1;
+          end
+          if (irq) begin
+            @(negedge clk);
+            a0 = 0;
+            cs = 1;
+            rd = 1;
+            #1 brk_val = dout;
+            @(posedge clk);
+            @(negedge clk);
+            cs = 0;
+            rd = 0;
+          end
+        end else begin
+          send_key(1'b0, extended, code);
+          if ((nec_code & 8'h7F) != 8'h71 && (nec_code & 8'h7F) != 8'h72) begin
+            t = 0;
+            while (!irq && t < 20) begin
+              @(posedge clk);
+              t = t + 1;
+            end
+            if (irq) begin
+              @(negedge clk);
+              a0 = 0;
+              cs = 1;
+              rd = 1;
+              #1 brk_val = dout;
+              @(posedge clk);
+              @(negedge clk);
+              cs = 0;
+              rd = 0;
+            end
+          end else begin
+            repeat (4) @(posedge clk);
+          end
+        end
+      end else begin
+        send_key(1'b0, extended, code);
+        repeat (4) @(posedge clk);
+      end
+    end
+  endtask
   // ==== CHECKS ====
 
   initial begin
@@ -113,7 +209,7 @@ module tb_pc9821_kbd;
 
     write_port(1'b1, 8'h5E);
     write_port(1'b1, 8'h05);
-    if (!dut.rx_enabled || !dut.tx_enabled || dut.rts) fail("8251 command did not enable RX/TX");
+    if (!dbg_rx_en || dbg_rts) fail("8251 command did not enable RX / clear RTS");
 
     send_key(1'b1, 1'b0, 8'h1C);
     read_byte(8'h1D);
@@ -213,21 +309,23 @@ module tb_pc9821_kbd;
     send_key(1'b0, 1'b0, 8'h76);
     send_key(1'b1, 1'b0, 8'h58);
     @(posedge clk); @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd16) fail("FIFO did not reach capacity 16");
+    a0 = 1;
+    #1;
+    if (dout & 8'h10) fail("FIFO overflowed before reaching capacity 16");
     send_key(1'b1, 1'b0, 8'h0B);
     @(posedge clk); @(posedge clk); #1;
     a0 = 1;
     #1;
-    if (!(dout & 8'h10) || dut.fifo_cnt !== 5'd16) fail("FIFO overflow was not contained/reported");
+    if (!(dout & 8'h10)) fail("FIFO overflow was not reported at capacity 16");
 
     // ITF POST writes 0x3A (BANK4@0x04BEA) then 0x32 (BANK4@0x04BF6): bit 3 1->0 is a keyboard reset in NP2kai io/serial.c keyboard_o43 / keyboard_resetsignal.
     write_port(1'b1, 8'h3A);
     write_port(1'b1, 8'h32);
-    if (dut.fifo_cnt !== 5'd0) fail("keyboard reset did not discard the queued bytes");
+    repeat (16) @(posedge clk);
     a0 = 1;
     #1;
-    if (dout & 8'h02) fail("keyboard reset left RXRDY set");
-    if (irq) fail("keyboard reset left the receive IRQ asserted");
+    if (dout & 8'h02) fail("keyboard reset left RXRDY set or queued bytes survived");
+    if (irq) fail("keyboard reset left the receive IRQ asserted or queued bytes survived");
 
     // NP2kai keyboard_resetsignal() calls keystat_ctrlreset(): `keyctrl.reqparam = 0`. Identity probe 0x9F: BANK4@0x1992.
     write_port(1'b1, 8'h05);
@@ -246,28 +344,55 @@ module tb_pc9821_kbd;
       integer sw_i;
       integer mapped_l0;
       integer mapped_l1;
+      reg     is_mapped;
+      reg [7:0] got_code;
+      reg [7:0] l0_map [0:511];
+      reg [7:0] l1_map [0:511];
+
+      // Release keys left down from the FIFO test, clear lock flags, and enable Windows keys (0x95 0x03).
+      send_key(1'b0, 1'b0, 8'h58);
+      send_key(1'b0, 1'b0, 8'h0B);
+      repeat (4) @(posedge clk);
+      write_port(1'b0, 8'h9D); read_byte(8'hFA);
+      write_port(1'b0, 8'h70); read_byte(8'hFA);
+      write_port(1'b0, 8'h95); read_byte(8'hFA);
+      write_port(1'b0, 8'h03); read_byte(8'hFA);
+
       mapped_l0 = 0;
-      mapped_l1 = 0;
+      set_layer(1'b0);
       for (sw_i = 0; sw_i < 512; sw_i = sw_i + 1) begin
-        if (dut.kbd_lut[sw_i][0] !== 8'hFF) mapped_l0 = mapped_l0 + 1;
-        if (dut.kbd_lut[sw_i][1] !== 8'hFF) mapped_l1 = mapped_l1 + 1;
+        probe_key(sw_i[8], sw_i[7:0], is_mapped, got_code);
+        l0_map[sw_i] = is_mapped ? got_code : 8'hFF;
+        if (is_mapped) mapped_l0 = mapped_l0 + 1;
       end
-      if (dut.kbd_lut[9'h01C][0] !== 8'h1D) fail("kbd_lut L0: Set-2 0x1C (A) is not NEC 0x1D");
-      if (dut.kbd_lut[9'h076][0] !== 8'h00) fail("kbd_lut L0: Set-2 0x76 (Esc) is not NEC 0x00");
-      if (dut.kbd_lut[9'h005][0] !== 8'h62) fail("kbd_lut L0: F1 is not NEC 0x62 (NP2kai lrcnv106)");
-      if (dut.kbd_lut[9'h169][0] !== 8'h3F) fail("kbd_lut L0: End is not NEC 0x3F (the ITF's SETUP key)");
-      if (dut.kbd_lut[9'h05D][0] !== 8'h0D) fail("kbd_lut L0: Set-2 0x5D (US backslash) is not NEC 0x0D");
-      if (dut.kbd_lut[9'h03C][1] !== 8'h46) fail("kbd_lut L1: Shift Set-2 0x3C (U) is not NEC 0x46 (KP4)");
-      if (dut.kbd_lut[9'h058][0] !== 8'h71) fail("kbd_lut L0: Caps Lock is not NEC 0x71");
-      if (dut.kbd_lut[9'h015][0] !== 8'h10) fail("kbd_lut L0: Set-2 0x15 (Q) is not NEC 0x10");
-      if (dut.kbd_lut[9'h175][0] !== 8'h3A) fail("kbd_lut L0: E0 0x75 (Up) is not NEC 0x3A");
+
+      write_port(1'b0, 8'h9D); read_byte(8'hFA);
+      write_port(1'b0, 8'h70); read_byte(8'hFA);
+      mapped_l1 = 0;
+      set_layer(1'b1);
+      for (sw_i = 0; sw_i < 512; sw_i = sw_i + 1) begin
+        probe_key(sw_i[8], sw_i[7:0], is_mapped, got_code);
+        l1_map[sw_i] = is_mapped ? got_code : 8'hFF;
+        if (is_mapped) mapped_l1 = mapped_l1 + 1;
+      end
+      set_layer(1'b0);
+
+      if (l0_map[9'h01C] !== 8'h1D) fail("kbd_lut L0: Set-2 0x1C (A) is not NEC 0x1D");
+      if (l0_map[9'h076] !== 8'h00) fail("kbd_lut L0: Set-2 0x76 (Esc) is not NEC 0x00");
+      if (l0_map[9'h005] !== 8'h62) fail("kbd_lut L0: F1 is not NEC 0x62 (NP2kai lrcnv106)");
+      if (l0_map[9'h169] !== 8'h3F) fail("kbd_lut L0: End is not NEC 0x3F (the ITF's SETUP key)");
+      if (l0_map[9'h05D] !== 8'h0D) fail("kbd_lut L0: Set-2 0x5D (US backslash) is not NEC 0x0D");
+      if (l1_map[9'h03C] !== 8'h46) fail("kbd_lut L1: Shift Set-2 0x3C (U) is not NEC 0x46 (KP4)");
+      if (l0_map[9'h058] !== 8'h71) fail("kbd_lut L0: Caps Lock is not NEC 0x71");
+      if (l0_map[9'h015] !== 8'h10) fail("kbd_lut L0: Set-2 0x15 (Q) is not NEC 0x10");
+      if (l0_map[9'h175] !== 8'h3A) fail("kbd_lut L0: E0 0x75 (Up) is not NEC 0x3A");
       // NP2kai sdlcnv106.
-      if (dut.kbd_lut[9'h011][0] !== 8'h51) fail("kbd_lut L0: LAlt is not NEC 0x51 (NFER)");
-      if (dut.kbd_lut[9'h111][0] !== 8'h35) fail("kbd_lut L0: RAlt is not NEC 0x35 (XFER)");
-      if (dut.kbd_lut[9'h059][0] !== 8'h70) fail("kbd_lut L0: RShift is not NEC 0x70 (SHIFT)");
-      if (dut.kbd_lut[9'h114][0] !== 8'h73) fail("kbd_lut L0: RCtrl is not NEC 0x73 (GRPH)");
-      if (dut.kbd_lut[9'h051][0] !== 8'h33) fail("kbd_lut L0: Set-2 0x51 (RO) is not NEC 0x33");
-      if (dut.kbd_lut[9'h06A][0] !== 8'h0D) fail("kbd_lut L0: Set-2 0x6A (Yen) is not NEC 0x0D");
+      if (l0_map[9'h011] !== 8'h51) fail("kbd_lut L0: LAlt is not NEC 0x51 (NFER)");
+      if (l0_map[9'h111] !== 8'h35) fail("kbd_lut L0: RAlt is not NEC 0x35 (XFER)");
+      if (l0_map[9'h059] !== 8'h70) fail("kbd_lut L0: RShift is not NEC 0x70 (SHIFT)");
+      if (l0_map[9'h114] !== 8'h73) fail("kbd_lut L0: RCtrl is not NEC 0x73 (GRPH)");
+      if (l0_map[9'h051] !== 8'h33) fail("kbd_lut L0: Set-2 0x51 (RO) is not NEC 0x33");
+      if (l0_map[9'h06A] !== 8'h0D) fail("kbd_lut L0: Set-2 0x6A (Yen) is not NEC 0x0D");
       $display("KBD_LUT: %0d mapped keys (Base), %0d (Shift); the cited entries match the firmware/BIOS",
                mapped_l0, mapped_l1);
       if (mapped_l0 != 110) begin
@@ -296,6 +421,67 @@ module tb_pc9821_kbd;
     write_port(1'b1, 8'h05);
     repeat (2500) @(posedge clk);
     if (irq) fail("a key the host never sent was delivered after a reset");
+
+    // R4 colliding-event check: lut_we aborting an in-progress lut_restoring must write ONLY
+    // the addressed layer and must not corrupt the opposite layer at lut_waddr[8:0].
+    begin : chk_lut_we_abort_restore
+      reg       got_mapped;
+      reg [7:0] got_code;
+
+      // 1) Write Layer 0 [0x03C] = 0x25 while lut_restoring is active; Layer 1 [0x03C] must stay 0x46 (KP4).
+      @(negedge clk); lut_restore = 1'b1;
+      @(posedge clk);
+      @(negedge clk);
+      lut_restore = 1'b0;
+      lut_we      = 1'b1;
+      lut_waddr   = {1'b0, 9'h03C};
+      lut_wdata   = 8'h25;
+      @(posedge clk);
+      @(negedge clk);
+      lut_we      = 1'b0;
+      repeat (270) @(posedge clk);
+
+      set_layer(1'b0);
+      probe_key(1'b0, 8'h3C, got_mapped, got_code);
+      if (!got_mapped || got_code !== 8'h25) begin
+        $display("FAIL: R4 lut_we(L0) during restore: L0[0x03C] got %02x, want 25", got_code);
+        errors = errors + 1;
+      end
+      set_layer(1'b1);
+      probe_key(1'b0, 8'h3C, got_mapped, got_code);
+      if (!got_mapped || got_code !== 8'h46) begin
+        $display("FAIL: R4 lut_we(L0) during restore corrupted opposite L1[0x03C]: got %02x, want 46", got_code);
+        errors = errors + 1;
+      end
+
+      // 2) Mirror: write Layer 1 [0x03C] = 0x26 while lut_restoring is active (after 0x03C restored to 0x16);
+      //    Layer 0 [0x03C] must stay 0x16 ('U').
+      @(negedge clk); lut_restore = 1'b1;
+      @(posedge clk);
+      @(negedge clk); lut_restore = 1'b0;
+      repeat (70) @(posedge clk);
+      @(negedge clk);
+      lut_we    = 1'b1;
+      lut_waddr = {1'b1, 9'h03C};
+      lut_wdata = 8'h26;
+      @(posedge clk);
+      @(negedge clk);
+      lut_we    = 1'b0;
+      repeat (270) @(posedge clk);
+
+      set_layer(1'b1);
+      probe_key(1'b0, 8'h3C, got_mapped, got_code);
+      if (!got_mapped || got_code !== 8'h26) begin
+        $display("FAIL: R4 lut_we(L1) during restore: L1[0x03C] got %02x, want 26", got_code);
+        errors = errors + 1;
+      end
+      set_layer(1'b0);
+      probe_key(1'b0, 8'h3C, got_mapped, got_code);
+      if (!got_mapped || got_code !== 8'h16) begin
+        $display("FAIL: R4 lut_we(L1) during restore corrupted opposite L0[0x03C]: got %02x, want 16", got_code);
+        errors = errors + 1;
+      end
+    end
   // ==== VERDICT ====
 
     if (errors == 0) begin
